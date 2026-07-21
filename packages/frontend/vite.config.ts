@@ -37,6 +37,11 @@ export default defineConfig({
                     // PDF.js — heaviest dependency, only needed in viewer
                     if (id.includes('pdfjs-dist')) return 'pdf-vendor'
 
+                    // sigma + graphology — WebGL graph, only needed in the
+                    // lazily-loaded collection Graph tab
+                    if (id.includes('sigma') || id.includes('graphology'))
+                        return 'graph-vendor'
+
                     // Radix UI — UI foundation, updates together
                     if (id.includes('@radix-ui')) return 'ui-vendor'
 

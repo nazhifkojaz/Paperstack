@@ -10,6 +10,10 @@ vi.mock('@/api/collectionInsights', () => ({
   useCollectionInsight: vi.fn(() => ({ data: null })),
   useGenerateInsight: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
 }));
+vi.mock('@/api/collectionGraph', () => ({
+  useCollectionGraph: vi.fn(() => ({ data: null })),
+  useBuildCollectionGraph: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
+}));
 
 describe('CollectionDetailPage', () => {
   const mockUseCollectionOverview = vi.mocked(useCollectionOverview);

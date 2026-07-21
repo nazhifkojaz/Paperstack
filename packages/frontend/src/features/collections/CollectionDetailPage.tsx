@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useCollectionOverview, useCollections } from '@/api/collections';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -12,14 +12,7 @@ import { CollectionTimeline } from './CollectionTimeline';
 import { DuplicatesBanner } from './DuplicatesBanner';
 import { DiscoverTab } from './DiscoverTab';
 
-function ComingSoon({ name }: { name: string }) {
-    return (
-        <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-            <p className="text-lg font-medium">{name}</p>
-            <p className="text-sm mt-1">Coming soon</p>
-        </div>
-    );
-}
+const GraphTab = lazy(() => import('./GraphTab'));
 
 export function CollectionDetailPage() {
     const { collectionId } = useParams<{ collectionId: string }>();
@@ -162,7 +155,11 @@ export function CollectionDetailPage() {
                     </TabsContent>
 
                     <TabsContent value="graph">
-                        <ComingSoon name="Graph" />
+                        <Suspense
+                            fallback={<Skeleton className="h-[520px] w-full mt-4" />}
+                        >
+                            <GraphTab collectionId={collectionId!} />
+                        </Suspense>
                     </TabsContent>
 
                     <TabsContent value="insights">
