@@ -2098,3 +2098,139 @@ class TestCollectionRecommendations:
         assert len(suggestions) == 1
         assert suggestions[0]["openalex_id"] == "W_SHARED"
         assert suggestions[0]["cited_by_count"] == 2
+
+
+class TestCollectionGraph:
+    """Tests for POST/GET /collections/{id}/graph."""
+
+    async def _seed_collection_with_members(self, db_session, test_user, n=2):
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="Graph", position=0
+        )
+        for i in range(n):
+            pdf = await create_test_pdf(
+                db_session,
+                user_id=test_user.id,
+                title=f"Paper {i}",
+                filename=f"graph{i}.pdf",
+            )
+            await create_test_pdf_collection(
+                db_session, pdf_id=pdf.id, collection_id=col.id
+            )
+        await db_session.commit()
+        return col
+
+    async def test_build_returns_202(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_collection_with_members(db_session, test_user, n=2)
+        stub = make_create_task_stub(asyncio.create_task, "run_graph_build")
+        with patch("app.api.routes.collections.asyncio.create_task") as mock_ct:
+            mock_ct.side_effect = stub
+            response = await client.post(
+                f"/v1/collections/{col.id}/graph", headers=auth_headers
+            )
+        assert response.status_code == 202
+        data = response.json()
+        assert data["kind"] == "graph"
+        assert data["status"] == "generating"
+        assert data["is_stale"] is False
+        assert len(stub.background_tasks) == 1
+
+    async def test_build_400_when_fewer_than_2_members(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_collection_with_members(db_session, test_user, n=1)
+        response = await client.post(
+            f"/v1/collections/{col.id}/graph", headers=auth_headers
+        )
+        assert response.status_code == 400
+        assert "at least 2" in response.json()["detail"].lower()
+
+    async def test_build_409_while_generating(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_collection_with_members(db_session, test_user, n=2)
+        db_session.add(
+            CollectionInsight(
+                collection_id=col.id,
+                user_id=test_user.id,
+                kind="graph",
+                status="generating",
+            )
+        )
+        await db_session.commit()
+        response = await client.post(
+            f"/v1/collections/{col.id}/graph", headers=auth_headers
+        )
+        assert response.status_code == 409
+
+    async def test_get_404_before_build(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_collection_with_members(db_session, test_user, n=2)
+        response = await client.get(
+            f"/v1/collections/{col.id}/graph", headers=auth_headers
+        )
+        assert response.status_code == 404
+
+    async def test_get_returns_row_after_build(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_collection_with_members(db_session, test_user, n=2)
+        db_session.add(
+            CollectionInsight(
+                collection_id=col.id,
+                user_id=test_user.id,
+                kind="graph",
+                status="complete",
+                payload={"nodes": [], "edges": [], "paper_count": 2},
+            )
+        )
+        await db_session.commit()
+        response = await client.get(
+            f"/v1/collections/{col.id}/graph", headers=auth_headers
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["kind"] == "graph"
+        assert data["status"] == "complete"
+        assert data["payload"]["paper_count"] == 2
+
+    async def test_add_pdf_flips_graph_stale(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        from sqlalchemy import select as sa_select
+
+        col = await self._seed_collection_with_members(db_session, test_user, n=2)
+        db_session.add(
+            CollectionInsight(
+                collection_id=col.id,
+                user_id=test_user.id,
+                kind="graph",
+                status="complete",
+                is_stale=False,
+            )
+        )
+        await db_session.commit()
+
+        pdf = await create_test_pdf(
+            db_session, user_id=test_user.id, title="New", filename="graphnew.pdf"
+        )
+        await db_session.commit()
+
+        response = await client.post(
+            f"/v1/collections/{col.id}/pdfs",
+            params={"pdf_id": str(pdf.id)},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        fresh = (
+            await db_session.execute(
+                sa_select(CollectionInsight).where(
+                    CollectionInsight.collection_id == col.id,
+                    CollectionInsight.kind == "graph",
+                )
+            )
+        ).scalar_one()
+        assert fresh.is_stale is True

@@ -73,6 +73,14 @@ class Settings(BaseSettings):
     # Near-duplicate detection threshold (cosine similarity) for collections.
     DUPLICATE_SIMILARITY_THRESHOLD: float = 0.95
 
+    # Collection knowledge graph (Phase 5, C1). Nodes are papers, edges are
+    # semantic similarity + citation/shared-reference links, built server-side
+    # and rendered client-side. Tunable without code changes.
+    GRAPH_MAX_NODES: int = 150
+    GRAPH_SEMANTIC_EDGE_FLOOR: float = 0.40
+    GRAPH_SEMANTIC_TOP_K: int = 5
+    GRAPH_SHARED_REF_JACCARD: float = 0.15
+
     # OpenRouter reasoning (thinking) mode
     OPENROUTER_REASONING_ENABLED: bool = True
     OPENROUTER_REASONING_EFFORT: str = "medium"  # "low" | "medium" | "high"

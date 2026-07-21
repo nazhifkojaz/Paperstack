@@ -37,7 +37,7 @@ from app.schemas.summary import (
     ComparisonRow,
     PdfSummaryResponse,
 )
-from app.services import insight_service, summary_service
+from app.services import graph_service, insight_service, summary_service
 from app.services.exceptions import QuotaExhaustedError
 from app.services.quota_service import quota_service
 from app.utils.db_utils import handle_unique_violation
@@ -669,6 +669,64 @@ async def get_collection_comparison(
 _INSIGHT_STALE_THRESHOLD = timedelta(minutes=10)
 
 
+async def _reserve_insight_row(
+    db: AsyncSession,
+    collection_id: uuid.UUID,
+    user_id: uuid.UUID,
+    kind: str,
+) -> CollectionInsight:
+    """Insert-or-lock the ``(collection, kind)`` insight row and mark it as the
+    active generating reservation.
+
+    Uses ``pg_insert ... on_conflict_do_nothing`` then a ``with_for_update()``
+    re-select so concurrent triggers serialize on the row lock. Raises 409 when
+    a generation is already in progress and fresher than
+    ``_INSIGHT_STALE_THRESHOLD``. Resets the row's generation fields but does
+    NOT commit — the caller owns the transaction (and any later step, e.g. quota
+    resolution, may still roll it back).
+    """
+    inserted_id = (
+        await db.execute(
+            pg_insert(CollectionInsight)
+            .values(
+                collection_id=collection_id,
+                user_id=user_id,
+                kind=kind,
+                status="generating",
+            )
+            .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
+            .returning(CollectionInsight.id)
+        )
+    ).scalar_one_or_none()
+    row = (
+        await db.execute(
+            select(CollectionInsight)
+            .where(
+                CollectionInsight.collection_id == collection_id,
+                CollectionInsight.kind == kind,
+            )
+            .with_for_update()
+        )
+    ).scalar_one()
+    if inserted_id is None and row.status == "generating":
+        if row.updated_at and row.updated_at < (
+            datetime.now(timezone.utc) - _INSIGHT_STALE_THRESHOLD
+        ):
+            pass  # stale generating row — allow re-trigger
+        else:
+            raise HTTPException(
+                status_code=409,
+                detail="Insight generation already in progress.",
+            )
+
+    row.status = "generating"
+    row.progress_pct = 0
+    row.is_stale = False
+    row.error_message = None
+    row.payload = None
+    return row
+
+
 async def _trigger_insight(
     collection_id: uuid.UUID,
     current_user: User,
@@ -715,52 +773,15 @@ async def _trigger_insight(
     )
     total_members = total_result.scalar() or 0
 
-    # Step 2: create the reservation row if needed, then lock and re-check it.
-    inserted_id = (
-        await db.execute(
-            pg_insert(CollectionInsight)
-            .values(
-                collection_id=collection_id,
-                user_id=current_user.id,
-                kind=kind,
-                status="generating",
-            )
-            .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
-            .returning(CollectionInsight.id)
-        )
-    ).scalar_one_or_none()
-    row = (
-        await db.execute(
-            select(CollectionInsight)
-            .where(
-                CollectionInsight.collection_id == collection_id,
-                CollectionInsight.kind == kind,
-            )
-            .with_for_update()
-        )
-    ).scalar_one()
-    if inserted_id is None and row.status == "generating":
-        if row.updated_at and row.updated_at < (
-            datetime.now(timezone.utc) - _INSIGHT_STALE_THRESHOLD
-        ):
-            pass  # stale generating row — allow re-trigger
-        else:
-            raise HTTPException(
-                status_code=409,
-                detail="Insight generation already in progress.",
-            )
+    # Step 2: reserve the insight row (insert-or-lock, 409 guard, field reset).
+    row = await _reserve_insight_row(db, collection_id, current_user.id, kind)
 
-    # Step 3: resolve API key (reuse the "summary" quota bucket).
+    # Step 3: resolve API key (reuse the "summary" quota bucket). A 402 here
+    # rolls back the reservation via the request session.
     resolution, _ = await resolve_api_key_with_quota(
         current_user, db, "summary", commit=False
     )
 
-    # Step 4: mark the locked row as the active generation reservation.
-    row.status = "generating"
-    row.progress_pct = 0
-    row.is_stale = False
-    row.error_message = None
-    row.payload = None
     await db.commit()
     await db.refresh(row)
 
@@ -832,6 +853,67 @@ async def get_collection_insight(
     return row
 
 
+# --- Phase 5: Collection knowledge graph (structural build, no LLM) ---
+
+
+@router.post(
+    "/{collection_id}/graph",
+    response_model=CollectionInsightResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def build_collection_graph(
+    collection_id: uuid.UUID,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> CollectionInsightResponse:
+    """Trigger (or re-trigger) the collection knowledge-graph build.
+
+    Reuses the insight reservation machinery but skips the summary-quota/API-key
+    step and the >=2-complete-summaries gate — the build is SQL + OpenAlex only.
+    Requires >=2 member papers.
+    """
+    await _load_owned_collection(db, collection_id, current_user.id)
+
+    member_count = (
+        await db.execute(
+            select(func.count(PdfCollection.pdf_id)).where(
+                PdfCollection.collection_id == collection_id
+            )
+        )
+    ).scalar() or 0
+    if member_count < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="Add at least 2 papers to build a graph.",
+        )
+
+    row = await _reserve_insight_row(db, collection_id, current_user.id, "graph")
+    await db.commit()
+    await db.refresh(row)
+
+    asyncio.create_task(
+        graph_service.run_graph_build(
+            collection_id=collection_id,
+            user_id=current_user.id,
+        )
+    )
+    return row
+
+
+@router.get("/{collection_id}/graph", response_model=CollectionInsightResponse)
+async def get_collection_graph(
+    collection_id: uuid.UUID,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> CollectionInsightResponse:
+    """Fetch the graph row for a collection (404 when none exists)."""
+    await _load_owned_collection(db, collection_id, current_user.id)
+    row = await insight_service._get_insight_row(db, collection_id, "graph")
+    if not row:
+        raise HTTPException(status_code=404, detail="No graph for this collection")
+    return row
+
+
 _DUPLICATES_SQL = sql_text(
     """
     SELECT a.pdf_id AS pdf_a_id, b.pdf_id AS pdf_b_id,
@@ -886,9 +968,6 @@ async def get_collection_duplicates(
     return {"pairs": pairs}
 
 
-_OPENALEX_NOT_FOUND = "!"  # sentinel: DOI checked against OpenAlex, no match
-
-
 @router.get("/{collection_id}/recommendations")
 async def get_collection_recommendations(
     collection_id: uuid.UUID,
@@ -896,8 +975,6 @@ async def get_collection_recommendations(
     current_user: User = Depends(deps.get_current_user),
 ) -> dict:
     """Suggest works frequently cited by this collection but not in it."""
-    import httpx
-
     from app.core.config import settings
     from app.services import openalex_client
 
@@ -929,40 +1006,13 @@ async def get_collection_recommendations(
     members: list[tuple] = [(r[0], r[1], r[2]) for r in rows]
     summaries: dict[uuid.UUID, PdfSummary | None] = {pid: s for pid, _, s in members}
 
-    # 2. Backfill unresolved member DOIs in one OpenAlex request.
-    backfill: list[tuple[uuid.UUID, str, PdfSummary | None]] = []
-    for pdf_id, doi, summary in members:
-        if len(backfill) >= settings.RECOMMENDATIONS_MAX_BACKFILL:
-            break
-        if not doi:
-            continue
-        if summary is not None and summary.openalex_id is not None:
-            continue
-        backfill.append((pdf_id, openalex_client.normalize_doi(doi), summary))
-
-    if backfill:
-        try:
-            works_by_doi = await openalex_client.fetch_works_by_dois(
-                [doi for _, doi, _ in backfill]
-            )
-        except httpx.HTTPError:
-            logger.warning("OpenAlex DOI backfill failed; leaving rows retryable")
-        else:
-            for pdf_id, doi, summary in backfill:
-                if summary is None:
-                    summary = PdfSummary(
-                        pdf_id=pdf_id,
-                        user_id=current_user.id,
-                        status="not_generated",
-                    )
-                    db.add(summary)
-                    summaries[pdf_id] = summary
-                work = works_by_doi.get(doi)
-                if work is None:
-                    summary.openalex_id = _OPENALEX_NOT_FOUND
-                else:
-                    summary.openalex_id = work.openalex_id
-                    summary.referenced_openalex_ids = work.referenced_works
+    # 2. Backfill unresolved member DOIs (shared helper; batches internally).
+    #    Newly-created stub rows are folded back into `summaries` so their refs
+    #    are counted in this same request.
+    created = await openalex_client.backfill_openalex_refs(
+        db, members, current_user.id, settings.RECOMMENDATIONS_MAX_BACKFILL
+    )
+    summaries.update(created)
     await db.commit()
 
     # 3. Frequency map over referenced_works of every member, excluding works
@@ -971,7 +1021,7 @@ async def get_collection_recommendations(
     member_openalex_ids = {
         s.openalex_id
         for s in summaries.values()
-        if s and s.openalex_id and s.openalex_id != _OPENALEX_NOT_FOUND
+        if s and s.openalex_id and s.openalex_id != openalex_client._OPENALEX_NOT_FOUND
     }
     member_dois = {openalex_client.normalize_doi(doi) for _, doi, _ in members if doi}
 

@@ -8,15 +8,29 @@ reduce rate-limit pressure. Reference lists are batch-fetched and cached on
 from __future__ import annotations
 
 import asyncio
+import logging
+import uuid
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import httpx
 
 from app.core.config import settings
+from app.db.models import PdfSummary
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://api.openalex.org"
 _SEMAPHORE = asyncio.Semaphore(1)
 _MAX_BATCH_SIZE = 50
+
+# Sentinel stored in PdfSummary.openalex_id when a DOI was checked against
+# OpenAlex but produced no match (distinguishes "checked, absent" from "never
+# looked up" so backfill is not retried every request).
+_OPENALEX_NOT_FOUND = "!"
 
 
 @dataclass
@@ -106,3 +120,112 @@ async def fetch_works_batch(openalex_ids: list[str]) -> list[OpenAlexWork]:
             resp = await client.get(f"{_BASE_URL}/works", params=params)
     resp.raise_for_status()
     return [_parse_work(w) for w in resp.json().get("results", [])]
+
+
+# --- Shared reference backfill (used by the recommendations route and the
+# collection-graph build) -------------------------------------------------
+
+
+def select_backfill_targets(
+    members: list[tuple[uuid.UUID, str | None, str | None]], cap: int
+) -> list[tuple[uuid.UUID, str]]:
+    """Pick members needing an OpenAlex lookup, as ``(pdf_id, normalized_doi)``.
+
+    ``members`` is ``(pdf_id, raw_doi_or_none, existing_openalex_id_or_none)``.
+    A member with no DOI, or whose ``openalex_id`` is already set (a real id OR
+    the not-found sentinel), is skipped. Capped at ``cap`` targets.
+    """
+    targets: list[tuple[uuid.UUID, str]] = []
+    for pdf_id, doi, openalex_id in members:
+        if len(targets) >= cap:
+            break
+        if not doi:
+            continue
+        if openalex_id is not None:
+            continue
+        targets.append((pdf_id, normalize_doi(doi)))
+    return targets
+
+
+async def fetch_backfill_works(dois: list[str]) -> dict[str, OpenAlexWork] | None:
+    """Resolve DOIs to works, batching in ``_MAX_BATCH_SIZE`` chunks.
+
+    Returns a ``{normalized_doi: OpenAlexWork}`` map on success (``{}`` when the
+    request(s) matched nothing), or ``None`` on HTTP failure so the caller can
+    leave the rows retryable rather than caching a wrong result.
+    """
+    works: dict[str, OpenAlexWork] = {}
+    try:
+        for start in range(0, len(dois), _MAX_BATCH_SIZE):
+            works.update(
+                await fetch_works_by_dois(dois[start : start + _MAX_BATCH_SIZE])
+            )
+    except httpx.HTTPError:
+        logger.warning("OpenAlex DOI backfill failed; leaving rows retryable")
+        return None
+    return works
+
+
+def apply_backfill_works(
+    db: "AsyncSession",
+    targets: list[tuple[uuid.UUID, str]],
+    works_by_doi: dict[str, OpenAlexWork],
+    user_id: uuid.UUID,
+    existing: dict[uuid.UUID, PdfSummary],
+) -> dict[uuid.UUID, PdfSummary]:
+    """Write ``openalex_id``/``referenced_openalex_ids`` onto the target rows.
+
+    ``existing`` maps ``pdf_id -> PdfSummary`` for the live rows already in the
+    session; targets without one get a stub ``PdfSummary`` created and added to
+    ``db``. Returns the ``{pdf_id: PdfSummary}`` of newly-created stubs so the
+    caller can fold them into its own summaries map (existing rows are mutated
+    in place). Does NOT commit — the caller owns the transaction.
+    """
+    created: dict[uuid.UUID, PdfSummary] = {}
+    for pdf_id, norm_doi in targets:
+        summary = existing.get(pdf_id)
+        if summary is None:
+            summary = PdfSummary(pdf_id=pdf_id, user_id=user_id, status="not_generated")
+            db.add(summary)
+            created[pdf_id] = summary
+        work = works_by_doi.get(norm_doi)
+        if work is None:
+            summary.openalex_id = _OPENALEX_NOT_FOUND
+        else:
+            summary.openalex_id = work.openalex_id
+            summary.referenced_openalex_ids = work.referenced_works
+    return created
+
+
+async def backfill_openalex_refs(
+    db: "AsyncSession",
+    members: list[tuple[uuid.UUID, str | None, PdfSummary | None]],
+    user_id: uuid.UUID,
+    cap: int,
+) -> dict[uuid.UUID, PdfSummary]:
+    """One-shot reference backfill for a set of members (recommendations path).
+
+    ``members`` is ``(pdf_id, raw_doi_or_none, existing_PdfSummary_or_none)``.
+    Selects the unresolved members (up to ``cap``), fetches their works in
+    ``_MAX_BATCH_SIZE`` chunks, and writes the results. Returns the
+    ``{pdf_id: PdfSummary}`` of newly-created stub rows so the caller can merge
+    them into its summaries map. On HTTP failure nothing is written (rows stay
+    retryable, no stubs). Holds ``db`` across the HTTP call and does NOT commit —
+    the caller owns the transaction. The graph build instead composes
+    ``select_backfill_targets`` / ``fetch_backfill_works`` / ``apply_backfill_works``
+    so it never holds a session across the network call.
+    """
+    targets = select_backfill_targets(
+        [
+            (pdf_id, doi, summary.openalex_id if summary is not None else None)
+            for pdf_id, doi, summary in members
+        ],
+        cap,
+    )
+    if not targets:
+        return {}
+    works = await fetch_backfill_works([doi for _, doi in targets])
+    if works is None:
+        return {}
+    existing = {pdf_id: s for pdf_id, _, s in members if s is not None}
+    return apply_backfill_works(db, targets, works, user_id, existing)
