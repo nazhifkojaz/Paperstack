@@ -1,39 +1,93 @@
-<!-- code-review-graph MCP tools -->
-## MCP Tools: code-review-graph
+# Paperstack — agent instructions
 
-**IMPORTANT: This project has a knowledge graph. ALWAYS use the
-code-review-graph MCP tools BEFORE using Grep/Glob/Read to explore
-the codebase.** The graph is faster, cheaper (fewer tokens), and gives
-you structural context (callers, dependents, test coverage) that file
-scanning cannot.
+## Knowledge graphs (use before Grep/Glob/Read)
 
-### When to use graph tools FIRST
+This project keeps two knowledge graphs. They do not overlap:
 
-- **Exploring code**: `semantic_search_nodes` or `query_graph` instead of Grep
-- **Understanding impact**: `get_impact_radius` instead of manually tracing imports
-- **Code review**: `detect_changes` + `get_review_context` instead of reading entire files
-- **Finding relationships**: `query_graph` with callers_of/callees_of/imports_of/tests_for
-- **Architecture questions**: `get_architecture_overview` + `list_communities`
+| Graph | Covers | Interface |
+| ----- | ------ | --------- |
+| **code-review-graph** | Code structure only — Tree-sitter parse of the TS/TSX/JS/Python sources: calls, imports, inheritance, test coverage | MCP tools (`mcp__code-review-graph__*`) |
+| **graphify** | Any input, including what code-review-graph cannot see — `docs/design/`, `docs/plans/`, root `*.md` design notes, papers | `/graphify` skill, `graphify query "..."` |
 
-Fall back to Grep/Glob/Read **only** when the graph doesn't cover what you need.
+Both are optional. Nothing in the build, tests, or CI depends on them — skip this
+section entirely and Grep/Read as usual if you would rather not install them.
 
-### Key Tools
+Fresh clone, if you do want them:
+
+```bash
+pipx install code-review-graph        # provides `code-review-graph`, `crg-daemon`
+pipx inject code-review-graph igraph  # else community detection silently
+                                      # degrades to grouping nodes by directory
+pipx install graphifyy                # provides `graphify`
+
+code-review-graph build               # required once: the graph is gitignored,
+                                      # so a clone arrives with no graph at all
+```
+
+`.mcp.json` already registers the MCP server, so `code-review-graph install` is
+**not** needed for that. Run it only to set up the platform hooks, and note it is
+idempotent only because `CLAUDE.md` carries its marker comment — see the note
+there before editing that file.
+
+### code-review-graph
+
+**Use the code-review-graph MCP tools BEFORE Grep/Glob/Read when the question
+is about code.** The graph is cheaper in tokens and gives structural context —
+callers, dependents, test coverage — that file scanning cannot.
 
 | Tool | Use when |
-| ------ | ---------- |
-| `detect_changes` | Reviewing code changes — gives risk-scored analysis |
-| `get_review_context` | Need source snippets for review — token-efficient |
-| `get_impact_radius` | Understanding blast radius of a change |
-| `get_affected_flows` | Finding which execution paths are impacted |
-| `query_graph` | Tracing callers, callees, imports, tests, dependencies |
-| `semantic_search_nodes` | Finding functions/classes by name or keyword |
-| `get_architecture_overview` | Understanding high-level codebase structure |
+| ---- | -------- |
+| `detect_changes_tool` | Reviewing code changes — gives risk-scored analysis |
+| `get_review_context_tool` | Need source snippets for review — token-efficient |
+| `get_impact_radius_tool` | Understanding blast radius of a change |
+| `get_affected_flows_tool` | Finding which execution paths are impacted |
+| `query_graph_tool` | Tracing callers, callees, imports, tests, dependencies |
+| `semantic_search_nodes_tool` | Finding functions/classes by name or keyword |
+| `get_architecture_overview_tool` | Understanding high-level codebase structure |
+| `list_communities_tool` | Finding clusters of related code |
 | `refactor_tool` | Planning renames, finding dead code |
+
+Fall back to Grep/Glob/Read **only** when the graph doesn't cover what you need —
+non-code files, string literals, config, and anything outside the parsed
+languages are legitimate reasons.
+
+The MCP server is wired up in `.mcp.json`, so a fresh clone picks it up. Run
+`code-review-graph install` once per machine to add the SessionStart/PostToolUse
+hooks that report status and keep the graph current; both auto-detect the repo
+from the working directory, so never pass a hardcoded `--repo`.
+
+**Check freshness before trusting it.** Hooks can be absent, and a branch switch
+invalidates the build. Call `list_graph_stats_tool` first: if `head_matches_build`
+is `false`, or `last_updated` is old, refresh before relying on the results:
+
+```bash
+code-review-graph update --repo .        # incremental, only changed files
+code-review-graph build  --repo .        # full re-parse, if the graph looks wrong
+```
+
+`semantic_search_nodes_tool` uses FTS5 keyword matching by default, which needs no
+extra setup. True vector search is opt-in and requires running `embed_graph_tool`
+first; the `local` provider needs `pipx inject code-review-graph
+"code-review-graph[embeddings]"`, while the `openai` / `google` / `minimax` /
+`voyage` providers need only their API-key env vars.
+
+### graphify
+
+Reach for graphify when the question spans **docs, plans, and design rationale**
+rather than call graphs — "why was this designed this way", "what does the plan
+say about X", "how do these documents relate". Output lands in `graphify-out/`
+(gitignored). If `graphify-out/graph.json` exists, query it directly rather than
+rebuilding:
+
+```bash
+graphify query "how does collection rerank work"
+graphify . --update                      # incremental re-extract
+```
 
 ## Code Style
 
-Backend Python code is formatted and linted with **Ruff**. Always run these
-before considering backend changes ready:
+Backend Python code is formatted and linted with **Ruff**, and it is enforced in
+CI. Always run these before considering backend changes ready:
 
 ```bash
 cd packages/backend
@@ -41,8 +95,8 @@ uv run ruff check .
 uv run ruff format .
 ```
 
-Ruff is now enforced on the backend. If you touch Python files, include the
-formatted changes in the same commit/branch.
+If you touch Python files, include the formatted changes in the same
+commit/branch.
 
 ## Testing
 
@@ -62,10 +116,3 @@ pnpm --filter frontend build
 
 Note: The Playwright end-to-end test suite was intentionally removed from this
 project. Do not re-add it unless that decision is explicitly reversed.
-
-### Workflow
-
-1. The graph auto-updates on file changes (via hooks).
-2. Use `detect_changes` for code review.
-3. Use `get_affected_flows` to understand impact.
-4. Use `query_graph` pattern="tests_for" to check coverage.
