@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     # CORS
     FRONTEND_URL: str = "http://localhost:5173"
 
+    # Admin bootstrap. Comma-separated emails; a user whose *verified* provider
+    # email matches is promoted to role='admin' on every login. Promotion is
+    # one-way — removing an email here never demotes an existing admin, so an
+    # env edit can't lock you out mid-incident. Demote via the admin console.
+    ADMIN_EMAILS: str = ""
+
     # Rate Limiting
     RATE_LIMIT_AUTH_OAUTH: str = "10/minute"
     RATE_LIMIT_AUTH_REFRESH: str = "20/minute"
@@ -58,6 +64,9 @@ class Settings(BaseSettings):
     # (bounded by _MAX_THOROUGH_CONCURRENCY in the route module).
     AUTO_HIGHLIGHT_THOROUGH_CONCURRENCY: int = 1
     RATE_LIMIT_API_KEYS: str = "10/minute"
+    # Admin console. Higher than the user-facing limits because the console
+    # fans out several reads per page load, but still bounded.
+    RATE_LIMIT_ADMIN: str = "120/minute"
     RATE_LIMIT_PDF_CHECK_URL: str = "10/minute"
     RATE_LIMIT_REINDEX: str = "5/minute"
 
@@ -69,6 +78,16 @@ class Settings(BaseSettings):
     QUOTA_AUTO_HIGHLIGHT_QUICK_DAILY: int = 5
     QUOTA_AUTO_HIGHLIGHT_THOROUGH_DAILY: int = 3
     QUOTA_SUMMARY_DAILY: int = 10
+
+    # Paid-tier equivalents. These are the code-level fallback; once the
+    # tier_quotas table lands (Phase B) the DB value wins and these remain the
+    # seed + safety net. Users who bring their own key stay unlimited on every
+    # tier, so these only govern in-house (app-key) usage.
+    QUOTA_PAID_CHAT_DAILY: int = 500
+    QUOTA_PAID_EXPLAIN_PARAPHRASE_DAILY: int = 300
+    QUOTA_PAID_AUTO_HIGHLIGHT_QUICK_DAILY: int = 50
+    QUOTA_PAID_AUTO_HIGHLIGHT_THOROUGH_DAILY: int = 30
+    QUOTA_PAID_SUMMARY_DAILY: int = 100
     # Bulk collection summarization: papers processed concurrently (VPS is
     # 2 vCPU — mirror the auto-highlight thorough cap rationale).
     SUMMARY_BULK_CONCURRENCY: int = 2
@@ -181,6 +200,15 @@ class Settings(BaseSettings):
     HTTP_TIMEOUT_CONNECT: float = 10.0  # Connection timeout in seconds
     HTTP_TIMEOUT_READ: float = 120.0  # Read timeout in seconds (for LLM streaming)
     HTTP_MAX_KEEPALIVE: int = 20  # Max idle connections to keep alive
+
+    @property
+    def admin_email_set(self) -> frozenset[str]:
+        """Normalised ADMIN_EMAILS as a lowercase set for case-insensitive matching."""
+        return frozenset(
+            entry.strip().lower()
+            for entry in self.ADMIN_EMAILS.split(",")
+            if entry.strip()
+        )
 
     model_config = SettingsConfigDict(
         env_file=".env", case_sensitive=True, extra="ignore"

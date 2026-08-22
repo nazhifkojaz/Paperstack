@@ -617,7 +617,9 @@ async def bulk_summarize_collection(
         queued.append(candidates[0])
         for pid in candidates[1:]:
             try:
-                await quota_service.check_and_decrement(current_user.id, db, "summary")
+                await quota_service.check_and_decrement(
+                    current_user.id, db, "summary", tier=current_user.tier
+                )
             except QuotaExhaustedError:
                 skipped_quota = len(candidates) - len(queued)
                 break

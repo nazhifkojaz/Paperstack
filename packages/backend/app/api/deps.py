@@ -1,4 +1,5 @@
 from typing import AsyncGenerator, Literal
+import logging
 import uuid
 import httpx
 from fastapi import Depends, HTTPException, Request, status
@@ -10,6 +11,8 @@ from app.core import security
 from app.core.http_client import HTTPClientState
 from app.db.engine import SessionLocal
 from app.db.models import User, UserLLMPreferences
+
+logger = logging.getLogger(__name__)
 
 reusable_oauth2 = OAuth2PasswordBearer(
     tokenUrl="/v1/auth/github/login"  # Used for OpenAPI docs; actual auth is OAuth flow
@@ -38,6 +41,22 @@ async def get_current_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    return user
+
+
+async def require_admin(user: User = Depends(get_current_user)) -> User:
+    """Single choke point for the /admin surface.
+
+    Returns 403 rather than 404 for an authenticated non-admin: the routes are
+    a known, documented surface, so masking their existence buys nothing and
+    makes legitimate debugging harder.
+    """
+    if user.role != "admin":
+        logger.warning("Admin access denied for user %s (role=%s)", user.id, user.role)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
     return user
 
 
@@ -132,7 +151,9 @@ async def resolve_api_key_with_quota(
         return resolution, quota_service.unlimited()
 
     try:
-        quota_result = await quota_service.check_and_decrement(user.id, db, feature)
+        quota_result = await quota_service.check_and_decrement(
+            user.id, db, feature, tier=user.tier
+        )
     except QuotaExhaustedError as exc:
         raise HTTPException(status_code=402, detail=str(exc))
 

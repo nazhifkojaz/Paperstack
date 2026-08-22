@@ -1626,7 +1626,9 @@ async def get_quota(
     current_user: User = Depends(get_current_user),
 ):
     """Get current usage quota and API key status."""
-    snapshot = await quota_service.get_all_quotas(current_user.id, db)
+    snapshot = await quota_service.get_all_quotas(
+        current_user.id, db, tier=current_user.tier
+    )
 
     return QuotaResponse(
         chat_remaining=snapshot.chat_remaining,
@@ -1643,4 +1645,5 @@ async def get_quota(
         has_own_key=snapshot.has_own_key,
         providers=snapshot.providers,
         openrouter_key_mode=snapshot.openrouter_key_mode,
+        tier=snapshot.tier,
     )
