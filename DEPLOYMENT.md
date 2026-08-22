@@ -683,31 +683,55 @@ RATE_LIMIT_AUTO_HIGHLIGHT_ANALYZE=20/minute
 
 ### Collection reranker (D1)
 
-Collection chat can re-order retrieved chunks with a cross-encoder reranker so a
-single long paper cannot dominate the top-k context. The entire map-reduce +
-rerank path is gated on `RERANKER_MODEL`, which **defaults to `None`** — i.e. the
-shipped default still has the pre-D1 "one paper dominates the top-8" behavior.
-
-To turn the reranker on in production, set the model (and, for OpenRouter, an
-optional `:free` fallback that is consulted only on a 402 out-of-credits):
+Collection chat re-orders retrieved chunks with a cross-encoder reranker so a
+single long paper cannot dominate the top-k context. The map-reduce + rerank path
+is gated on `RERANKER_MODEL`, which **defaults to `voyageai/rerank-2.5-lite`** via
+OpenRouter, with the free NVIDIA Nemotron reranker as the out-of-credits fallback.
+These are the shipped defaults — you only need this block to override them:
 
 ```env
-# Cross-encoder reranker for collection chat. Unset (default) = disabled.
-# "openrouter" backend calls OpenRouter /v1/rerank (billed per call, no extra deps);
+# Cross-encoder reranker for collection chat. Set RERANKER_MODEL= (empty) to disable
+# and fall back to the pre-D1 "one paper dominates the top-8" ranking.
+# "openrouter" backend calls OpenRouter /v1/rerank (no extra deps);
 # "local" loads a HuggingFace cross-encoder (torch + sentence-transformers, heavier image).
-RERANKER_MODEL=cohere/rerank-v3.5
+RERANKER_MODEL=voyageai/rerank-2.5-lite
 RERANKER_BACKEND=openrouter
-RERANKER_FALLBACK_MODEL=
+RERANKER_FALLBACK_MODEL=nvidia/llama-nemotron-rerank-vl-1b-v2:free
 RERANKER_POOL_K=50
 COLLECTION_RERANK_PER_PDF_CAP=6
 ```
 
-**Billing implication.** With `RERANKER_BACKEND=openrouter`, every collection-chat
-retrieval issues an additional billed `/v1/rerank` call over a `RERANKER_POOL_K`
-candidate pool. Decide the production value deliberately: leave it unset to avoid
-the extra spend (accepting the pre-D1 ranking), or set a model and budget for the
-per-query rerank cost. The `local` backend avoids per-call billing but needs a
-GPU/CPU-heavy image and more memory.
+**Why this model.** On Voyage's published benchmarks (93 datasets, NDCG@10
+averaged over 4 first-stage retrievers) `rerank-2.5-lite` beats Cohere Rerank v3.5
+by 7.16% and Qwen3-Reranker-8B by 1.47%, at a fraction of the cost of either. It
+also supports instruction-following by prepending natural language to the query —
+not currently used, but available with no schema change if collection-chat
+retrieval ever wants domain steering.
+
+**Billing implication.** Every collection-chat retrieval issues one additional
+billed `/v1/rerank` call over a `RERANKER_POOL_K` candidate pool. Voyage bills per
+token at $0.02/M, counted as `(query_tokens x n_docs) + sum(doc_tokens)`. At
+`RERANKER_POOL_K=50` and ~400-token chunks that is roughly 22.5k tokens per
+message, i.e. **~$0.45 per 1,000 collection-chat messages**.
+
+Because this is per-token and not per-search, **cost scales with
+`RERANKER_POOL_K`** — doubling the pool to 100 roughly doubles the rerank bill.
+(Cohere's per-search pricing is flat up to 100 docs, so it is the better choice if
+you ever want a large pool.) The `local` backend avoids per-call billing entirely
+but needs a GPU/CPU-heavy image and more memory than this VPS has.
+
+**On the fallback.** `RERANKER_FALLBACK_MODEL` is consulted *only* on a 402
+(out of credits) from the primary, so in normal operation it never fires.
+Nemotron is a vision-RAG reranker (10K context) used here on text only — treat it
+as degraded-mode continuity, not a quality peer. Note also that `:free` OpenRouter
+slugs draw on the same daily free-tier request budget tracked by
+`openrouter_usage_service`, but rerank calls are **not** counted by that tracker
+(it increments per user request in `deps.py`, not per upstream call). If the
+fallback ever starts firing regularly, that accounting gap is worth closing.
+
+Any rerank failure — bad key, 402 on both models, timeout, transport error —
+raises `RerankError`, which the chat orchestrator catches and degrades to plain
+hybrid retrieval. Reranking is never load-bearing for correctness.
 
 ### Start and verify
 
