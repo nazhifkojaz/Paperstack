@@ -1,0 +1,917 @@
+# Paperstack VPS Deployment Guide
+
+This guide deploys Paperstack at:
+
+```text
+https://paperstack.nazhif.dev
+```
+
+Recommended production shape:
+
+- Neon for PostgreSQL.
+- Docker Compose for the Paperstack frontend and backend.
+- Host Nginx as the public reverse proxy.
+- Certbot for Let's Encrypt TLS.
+- GitHub remains the source of truth.
+
+Containerizing is the better default for this VPS because you plan to run other projects on it. Each project can own its dependencies, ports, env files, and deploy cycle without polluting the host Python/Node environment.
+
+## 1. Local Prerequisites
+
+You need these on your local machine:
+
+```text
+SSH client
+Git access to the Paperstack GitHub repository
+Your VPS public IP address
+Your domain DNS dashboard
+```
+
+Confirm you can SSH into the VPS. Most VPS providers start with `root` access:
+
+```bash
+ssh root@<your-vps-ip>
+```
+
+If your provider gives you a non-root user instead, use that user in the first SSH command.
+
+## 2. DNS
+
+Create a DNS record for Paperstack:
+
+```text
+Type: A
+Name: paperstack
+Value: <your-vps-ipv4>
+TTL: Auto or 300
+```
+
+If your VPS has IPv6, add this too:
+
+```text
+Type: AAAA
+Name: paperstack
+Value: <your-vps-ipv6>
+TTL: Auto or 300
+```
+
+Verify DNS from your local machine:
+
+```bash
+dig paperstack.nazhif.dev
+```
+
+Continue once it resolves to your VPS.
+
+## 3. First VPS Login And User Setup
+
+SSH into the VPS:
+
+```bash
+ssh root@<your-vps-ip>
+```
+
+Create a deploy user:
+
+```bash
+adduser deploy
+usermod -aG sudo deploy
+```
+
+Copy your SSH key to the deploy user. From your local machine, run:
+
+```bash
+ssh-copy-id deploy@<your-vps-ip>
+```
+
+Test the deploy user login:
+
+```bash
+ssh deploy@<your-vps-ip>
+```
+
+Optional hardening after deploy-user SSH works:
+
+```bash
+sudo nano /etc/ssh/sshd_config
+```
+
+Recommended SSH settings:
+
+```text
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+```
+
+Restart SSH after editing:
+
+```bash
+sudo systemctl restart ssh
+```
+
+Keep one existing SSH session open while testing a new login, so you do not lock yourself out.
+
+## 4. Install Server Packages
+
+SSH as `deploy`:
+
+```bash
+ssh deploy@<your-vps-ip>
+```
+
+Update packages:
+
+```bash
+sudo apt update
+sudo apt upgrade -y
+```
+
+Install base tools:
+
+```bash
+sudo apt install -y ca-certificates curl git gnupg nginx certbot python3-certbot-nginx ufw
+```
+
+Install Docker from Docker's official apt repository:
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+printf '%s\n' "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && printf '%s' "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+Allow the deploy user to run Docker:
+
+```bash
+sudo usermod -aG docker deploy
+```
+
+Log out and back in so the Docker group applies:
+
+```bash
+exit
+ssh deploy@<your-vps-ip>
+```
+
+Verify Docker:
+
+```bash
+docker --version
+docker compose version
+docker run --rm hello-world
+```
+
+Configure firewall:
+
+```bash
+sudo ufw allow OpenSSH
+sudo ufw allow 'Nginx Full'
+sudo ufw enable
+sudo ufw status
+```
+
+## 5. Clone Paperstack
+
+Create the app directory:
+
+```bash
+sudo mkdir -p /opt/paperstack
+sudo chown deploy:deploy /opt/paperstack
+```
+
+If the GitHub repo is public, clone with HTTPS:
+
+```bash
+git clone https://github.com/<your-github-user>/<your-repo>.git /opt/paperstack
+```
+
+If the GitHub repo is private, create a deploy key on the VPS:
+
+```bash
+ssh-keygen -t ed25519 -C "paperstack-vps" -f ~/.ssh/paperstack_deploy
+cat ~/.ssh/paperstack_deploy.pub
+```
+
+Add the printed public key to GitHub:
+
+```text
+Repository > Settings > Deploy keys > Add deploy key
+Title: paperstack-vps
+Allow write access: disabled
+```
+
+Add SSH config on the VPS:
+
+```bash
+nano ~/.ssh/config
+```
+
+Use:
+
+```sshconfig
+Host github.com-paperstack
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/paperstack_deploy
+    IdentitiesOnly yes
+```
+
+Clone with the deploy key:
+
+```bash
+git clone git@github.com-paperstack:<your-github-user>/<your-repo>.git /opt/paperstack
+```
+
+Replace `<your-github-user>/<your-repo>` with the real GitHub repository path.
+
+## 6. Production Environment File
+
+Create the backend env file on the VPS:
+
+```bash
+nano /opt/paperstack/packages/backend/.env
+```
+
+Use production values:
+
+```env
+DATABASE_URL=postgresql+asyncpg://<user>:<password>@<neon-host>/<database>?ssl=require
+
+GITHUB_CLIENT_ID=...
+GITHUB_CLIENT_SECRET=...
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+
+JWT_SECRET=...
+JWT_ALGORITHM=HS256
+JWT_ACCESS_EXPIRE_MINUTES=30
+JWT_REFRESH_EXPIRE_DAYS=30
+
+FRONTEND_URL=https://paperstack.nazhif.dev
+BACKEND_URL=https://paperstack.nazhif.dev
+ENCRYPTION_KEY=...
+
+OPENROUTER_API_KEY=...
+```
+
+Important env notes:
+
+- Do not set `DEV_DATABASE_URL` in production. The app prefers `DEV_DATABASE_URL` over `DATABASE_URL` when it exists.
+- Keep `JWT_SECRET` stable unless you intentionally want to invalidate existing sessions.
+- Keep `ENCRYPTION_KEY` stable. Rotating it breaks encrypted OAuth/API tokens unless you migrate them.
+- Keep `packages/backend/.env` only on the VPS. Do not commit it.
+- Use your working Neon async SQLAlchemy URL. If the SSL query parameter fails, use Neon's current SQLAlchemy asyncpg format for your connection string.
+
+Generate secrets on the VPS if needed:
+
+```bash
+openssl rand -hex 32
+openssl rand -hex 32
+```
+
+## 7. Google OAuth For Public Login
+
+In Google Cloud Console, configure the OAuth client:
+
+```text
+Authorized JavaScript origins:
+https://paperstack.nazhif.dev
+http://localhost:5173
+
+Authorized redirect URIs:
+https://paperstack.nazhif.dev/v1/auth/google/callback
+http://localhost:8000/v1/auth/google/callback
+
+Authorized domain:
+nazhif.dev
+```
+
+To allow non-testers:
+
+1. Open Google Cloud Console.
+2. Go to **APIs & Services** > **OAuth consent screen**.
+3. Use `External` user type for normal Google accounts.
+4. Complete app name, support email, developer contact email, and authorized domain `nazhif.dev`.
+5. Add only the scopes the app uses.
+6. Publish the OAuth app so its status is **In production**.
+
+Scopes used by this project:
+
+```text
+openid
+email
+profile
+https://www.googleapis.com/auth/drive.file
+```
+
+After publishing, users no longer need to be listed as test users.
+
+Google may still show an unverified-app warning or request app verification. If verification is required, prepare:
+
+- Public homepage: `https://paperstack.nazhif.dev`
+- Privacy policy URL
+- Terms of service URL, if applicable
+- Explanation that Paperstack uses Google Drive only for files the user chooses or creates through the app
+- Demo video, if Google requests one
+
+## 8. Production Compose Files
+
+This repo includes production Docker files:
+
+```text
+docker-compose.prod.yml
+packages/backend/Dockerfile
+packages/frontend/Dockerfile
+packages/frontend/nginx.conf
+.dockerignore
+```
+
+The Compose file exposes containers only on localhost:
+
+```text
+Frontend container: 127.0.0.1:3001 -> container port 80
+Backend container:  127.0.0.1:8001 -> container port 8000
+```
+
+That pattern works well for multiple projects on one VPS. Each project gets its own localhost ports, and host Nginx routes public domains to the right project.
+
+## 9. Build And Start Containers
+
+Go to the repo:
+
+```bash
+cd /opt/paperstack
+```
+
+Build images:
+
+```bash
+docker compose -f docker-compose.prod.yml build
+```
+
+Run database migrations against Neon:
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm api uv run alembic upgrade head
+```
+
+Run this even when the database is hosted by Neon. Neon provides PostgreSQL, but Alembic still creates and updates this app's schema inside that database. The command is safe to re-run when the database is already at the latest migration; Alembic will report that there is nothing new to apply.
+
+Start the app:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Check containers:
+
+```bash
+docker compose -f docker-compose.prod.yml ps
+```
+
+Optional Compose syntax check without printing env secrets:
+
+```bash
+PAPERSTACK_ENV_FILE=/dev/null docker compose -f docker-compose.prod.yml config
+```
+
+Do not paste normal `docker compose config` output publicly, because Compose expands `env_file` values.
+
+Check logs:
+
+```bash
+docker compose -f docker-compose.prod.yml logs -f api
+docker compose -f docker-compose.prod.yml logs -f web
+```
+
+Test the backend locally on the VPS:
+
+```bash
+curl http://127.0.0.1:8001/health
+```
+
+Expected response:
+
+```json
+{"status":"ok","version":"0.1.0"}
+```
+
+## 10. Configure Host Nginx
+
+Create the Nginx site:
+
+```bash
+sudo nano /etc/nginx/sites-available/paperstack
+```
+
+Use this config:
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name paperstack.nazhif.dev;
+
+    client_max_body_size 50M;
+
+    location /v1/ {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    location /health {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Enable the site:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/paperstack /etc/nginx/sites-enabled/paperstack
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+If `/etc/nginx/sites-enabled/default` still catches the domain, remove the default site:
+
+```bash
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+## 11. Enable HTTPS
+
+Run Certbot:
+
+```bash
+sudo certbot --nginx -d paperstack.nazhif.dev
+```
+
+Choose the redirect-to-HTTPS option when prompted.
+
+Verify renewal:
+
+```bash
+sudo certbot renew --dry-run
+```
+
+## 12. Smoke Test Production
+
+Check health from your local machine:
+
+```bash
+curl https://paperstack.nazhif.dev/health
+```
+
+Open the app:
+
+```text
+https://paperstack.nazhif.dev
+```
+
+Test login:
+
+```text
+https://paperstack.nazhif.dev/login
+```
+
+Expected OAuth callback shape:
+
+```text
+https://paperstack.nazhif.dev/auth/callback#access_token=...
+```
+
+The frontend should then navigate to `/library`.
+
+## 13. Automated Deploys From GitHub
+
+The workflow in `.github/workflows/ci-cd.yml` runs these checks for pull requests
+targeting `main` and for pushes to `main`:
+
+```text
+Backend Ruff lint and format checks
+Backend pytest suite
+Alembic migration chain against pgvector PostgreSQL
+Frontend ESLint checks
+Frontend Vitest suite
+Frontend production build
+Production Docker image builds
+```
+
+After all checks pass on a push to `main`, GitHub Actions connects to the VPS,
+checks out the exact commit that passed CI, builds the production images, applies
+Alembic migrations, starts the containers, and checks both the private and public
+health endpoints. Deployments are serialized so two releases cannot modify
+production at the same time. After the internal health check passes, superseded
+Docker images carrying Paperstack's project label are pruned without affecting
+images from other VPS applications.
+
+The workflow applies migrations automatically but never downgrades them. Before
+merging a destructive or difficult-to-reverse migration, create a Neon snapshot
+or branch. A migration failure stops the deployment before the new containers
+replace the running application, but a successful migration is not rolled back
+if a later health check fails.
+
+### GitHub production environment
+
+Create an environment named `production` under:
+
+```text
+Repository > Settings > Environments > New environment
+```
+
+Restrict the environment's deployment branches to `main`. Leave required
+reviewers disabled for the fully automatic deployment selected for this project.
+
+Add these environment secrets:
+
+| Secret | Value |
+| --- | --- |
+| `VPS_HOST` | VPS hostname or IP address |
+| `VPS_USER` | `deploy` |
+| `VPS_SSH_PRIVATE_KEY` | Private half of a dedicated GitHub Actions SSH key |
+| `VPS_SSH_KNOWN_HOSTS` | Verified SSH host-key line for the VPS |
+
+If SSH does not use port 22, add an environment variable named `VPS_PORT` with
+the correct port. Repository-level secrets and variables with the same names also
+work, but environment-level values keep production access scoped to the
+`production` deployment job.
+
+Create a dedicated CI deployment key on a trusted machine:
+
+```bash
+ssh-keygen -t ed25519 -C "paperstack-github-actions" -f paperstack_github_actions
+ssh-copy-id -i paperstack_github_actions.pub deploy@<your-vps-ip>
+```
+
+Store the contents of `paperstack_github_actions` as
+`VPS_SSH_PRIVATE_KEY`. Do not commit either key. Obtain the VPS host key and
+verify its fingerprint against the key shown by the VPS provider or the server's
+`/etc/ssh/ssh_host_ed25519_key.pub` before storing the `known_hosts` line:
+
+```bash
+ssh-keyscan -H <your-vps-ip>
+```
+
+The VPS still needs its existing read-only GitHub deploy key because the deploy
+job runs `git fetch` inside `/opt/paperstack`.
+
+### Protect main
+
+Create a branch protection rule or ruleset for `main` under:
+
+```text
+Repository > Settings > Rules > Rulesets
+```
+
+Require pull requests and require the `CI passed` status check. Also block force
+pushes and branch deletion. GitHub Actions reports `CI passed` only after every
+backend, frontend, and production-image job succeeds.
+
+### Manual deploy
+
+SSH into the VPS:
+
+```bash
+ssh deploy@<your-vps-ip>
+```
+
+Deploy the latest GitHub version:
+
+```bash
+cd /opt/paperstack
+git switch main
+git pull --ff-only origin main
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml run --rm api uv run alembic upgrade head
+docker compose -f docker-compose.prod.yml up -d
+docker image prune -f --filter "label=dev.nazhif.paperstack.managed=true"
+```
+
+Check status and logs:
+
+```bash
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs --tail=100 api
+sudo nginx -t
+```
+
+## 14. Deploying the Latest Major Update
+
+This release includes onboarding UX improvements, contextual retrieval, auto-highlight resilience changes, and a new training-data logging schema. It also switches the embedding model from 2048-dim Nemotron vectors to 1024-dim Qwen3-Embedding-8B vectors.
+
+### Pre-deploy backup
+
+Before deploying this update, create a Neon snapshot or branch. The embedding migration truncates the `pdf_chunks` table and resets PDF index status, so existing PDFs must be re-indexed lazily on next access.
+
+```bash
+cd /opt/paperstack
+pg_dump "$DATABASE_URL" > paperstack-pre-update-$(date +%F-%H%M).sql
+```
+
+### Pull and build
+
+```bash
+cd /opt/paperstack
+git switch main
+git pull --ff-only origin main
+docker compose -f docker-compose.prod.yml build --no-cache
+```
+
+Use `--no-cache` so the frontend build picks up the new `VITE_API_URL=/v1` arg and the backend installs any updated Python dependencies.
+
+### Run migrations
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm api uv run alembic upgrade head
+```
+
+The migration `d9e2f3a8b1c4` will:
+
+- Truncate `pdf_chunks`.
+- Reset `pdf_index_status` to `not_indexed`.
+- Recreate the embedding column as `halfvec(1024)`.
+
+Migration `e2a4c6f8b0d1` will create the new `training_data` schema and tables.
+
+If the migration fails, do not start the app. Restore from backup and investigate.
+
+### Review new environment variables
+
+Open `/opt/paperstack/packages/backend/.env` and add or review these optional variables introduced or relevant in this release:
+
+```env
+# Contextual retrieval (default True)
+CONTEXTUAL_RETRIEVAL_ENABLED=true
+
+# Training-data logging (default False, opt-in)
+TRAINING_DATA_LOGGING_ENABLED=false
+TRAINING_DATA_DEFAULT_ELIGIBLE=false
+TRAINING_DATA_CONSENT_VERSION=
+
+# Auto-highlight resilience
+AUTO_HIGHLIGHT_THOROUGH_CONCURRENCY=2
+RATE_LIMIT_AUTO_HIGHLIGHT_ANALYZE=20/minute
+```
+
+### Collection reranker (D1)
+
+Collection chat can re-order retrieved chunks with a cross-encoder reranker so a
+single long paper cannot dominate the top-k context. The entire map-reduce +
+rerank path is gated on `RERANKER_MODEL`, which **defaults to `None`** — i.e. the
+shipped default still has the pre-D1 "one paper dominates the top-8" behavior.
+
+To turn the reranker on in production, set the model (and, for OpenRouter, an
+optional `:free` fallback that is consulted only on a 402 out-of-credits):
+
+```env
+# Cross-encoder reranker for collection chat. Unset (default) = disabled.
+# "openrouter" backend calls OpenRouter /v1/rerank (billed per call, no extra deps);
+# "local" loads a HuggingFace cross-encoder (torch + sentence-transformers, heavier image).
+RERANKER_MODEL=cohere/rerank-v3.5
+RERANKER_BACKEND=openrouter
+RERANKER_FALLBACK_MODEL=
+RERANKER_POOL_K=50
+COLLECTION_RERANK_PER_PDF_CAP=6
+```
+
+**Billing implication.** With `RERANKER_BACKEND=openrouter`, every collection-chat
+retrieval issues an additional billed `/v1/rerank` call over a `RERANKER_POOL_K`
+candidate pool. Decide the production value deliberately: leave it unset to avoid
+the extra spend (accepting the pre-D1 ranking), or set a model and budget for the
+per-query rerank cost. The `local` backend avoids per-call billing but needs a
+GPU/CPU-heavy image and more memory.
+
+### Start and verify
+
+```bash
+docker compose -f docker-compose.prod.yml up -d
+curl https://paperstack.nazhif.dev/health
+```
+
+Smoke test:
+
+1. Log in via Google or GitHub.
+2. Upload a new PDF and confirm indexing completes.
+3. Open an existing PDF and start a chat or run auto-highlight. The first operation will trigger re-indexing, so expect slightly higher latency.
+4. If `TRAINING_DATA_LOGGING_ENABLED=true`, verify chat interactions complete without errors.
+
+### Monitor re-indexing load
+
+Because all existing PDF embeddings were cleared, expect elevated CPU, database, and LLM API usage as users open old PDFs. Watch logs closely after deploy:
+
+```bash
+docker compose -f docker-compose.prod.yml logs -f api
+```
+
+## 15. Rollback
+
+Find a previous commit:
+
+```bash
+cd /opt/paperstack
+git log --oneline -10
+```
+
+Rollback code and rebuild:
+
+```bash
+git checkout <commit-sha>
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Only run database migrations forward. Do not casually downgrade production migrations unless you have a database backup and a tested rollback plan.
+
+Return to the branch later:
+
+```bash
+git switch main
+git pull --ff-only origin main
+```
+
+## 16. Backups
+
+Neon stores the production database, so configure backups/snapshots in Neon.
+
+Before risky migrations:
+
+```text
+Create a Neon branch or snapshot
+Run migrations
+Smoke test login, upload, library, viewer, chat
+```
+
+The VPS stores only app code, Docker images, logs, and env files. Back up this file securely:
+
+```text
+/opt/paperstack/packages/backend/.env
+```
+
+Do not store this env file in GitHub.
+
+## 17. Running More Projects On The Same VPS
+
+Use the same pattern for each project:
+
+```text
+/opt/project-a
+/opt/project-b
+/opt/paperstack
+```
+
+Assign unique localhost ports per project:
+
+```text
+Paperstack frontend: 127.0.0.1:3001
+Paperstack backend:  127.0.0.1:8001
+Next project web:    127.0.0.1:3002
+Next project api:    127.0.0.1:8002
+```
+
+Create one Nginx site per domain:
+
+```text
+/etc/nginx/sites-available/paperstack
+/etc/nginx/sites-available/another-project
+```
+
+This keeps Nginx as the single public entry point on ports `80` and `443`, while Docker services stay private on `127.0.0.1`.
+
+If the VPS grows to many projects, consider replacing host Nginx with Caddy or Traefik for automatic container-aware routing. For now, host Nginx is simpler and reliable.
+
+## 18. Local Development After Deployment
+
+Local development still works without Docker:
+
+```env
+FRONTEND_URL=http://localhost:5173
+BACKEND_URL=http://localhost:8000
+VITE_API_URL=/v1
+```
+
+Run locally from the repo root:
+
+```bash
+pnpm dev
+```
+
+Local app URL:
+
+```text
+http://localhost:5173/
+```
+
+Old GitHub Pages path is no longer used:
+
+```text
+http://localhost:5173/Paperstack
+```
+
+## 19. Troubleshooting
+
+If containers fail to build:
+
+```bash
+docker compose -f docker-compose.prod.yml build --no-cache
+docker compose -f docker-compose.prod.yml logs --tail=100
+```
+
+If the frontend build fails with `ERR_PNPM_IGNORED_BUILDS` for `esbuild`, make sure your VPS has the latest repo version. `package.json` should include `"packageManager": "pnpm@10.31.0"`, and `pnpm-workspace.yaml` should include:
+
+```yaml
+onlyBuiltDependencies:
+  - esbuild
+```
+
+Then rebuild:
+
+```bash
+git switch main
+git pull --ff-only origin main
+docker compose -f docker-compose.prod.yml build --no-cache web
+```
+
+If backend fails to start:
+
+```bash
+docker compose -f docker-compose.prod.yml logs -f api
+docker compose -f docker-compose.prod.yml run --rm api uv run python -c "from app.core.config import settings; print(settings.FRONTEND_URL)"
+```
+
+If migrations fail, check:
+
+```text
+DATABASE_URL
+Neon SSL settings
+Neon pgvector support
+Alembic migration output
+```
+
+If Google login fails, check:
+
+```text
+GOOGLE_CLIENT_ID
+GOOGLE_CLIENT_SECRET
+BACKEND_URL=https://paperstack.nazhif.dev
+Google authorized redirect URI
+OAuth consent publishing status
+```
+
+If frontend API calls fail, check:
+
+```text
+VITE_API_URL=/v1 build arg in docker-compose.prod.yml
+Nginx /v1/ proxy target 127.0.0.1:8001
+Backend container logs
+FRONTEND_URL=https://paperstack.nazhif.dev
+```
+
+If direct frontend routes return 404, check:
+
+```text
+packages/frontend/nginx.conf has try_files fallback
+Host Nginx location / proxies to 127.0.0.1:3001
+Frontend container is running
+```
+
+If PDF uploads fail with HTTP 413, increase:
+
+```nginx
+client_max_body_size 50M;
+```
+
+If Certbot fails, check DNS and Nginx:
+
+```bash
+dig paperstack.nazhif.dev
+sudo nginx -t
+sudo systemctl status nginx
+```
