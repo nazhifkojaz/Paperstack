@@ -10,7 +10,6 @@ import {
 import { CategorySelectionDialog } from './CategorySelectionDialog';
 import { ApiKeyDialog } from './ApiKeyDialog';
 import { toast } from 'sonner';
-import { GlobalQuotaWarning } from '@/components/GlobalQuotaWarning';
 
 interface AutoHighlightButtonProps {
     pdfId: string;
@@ -178,8 +177,6 @@ export const AutoHighlightButton = ({ pdfId }: AutoHighlightButtonProps) => {
                     )}
                 </div>
             )}
-
-            <GlobalQuotaWarning message={quota?.global_warning} />
 
             <CategorySelectionDialog
                 open={showCategoryDialog}

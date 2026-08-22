@@ -270,8 +270,9 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                     <div>
                         <h3 className="text-sm font-medium">AI Models</h3>
                         <p className="text-xs text-muted-foreground mt-1">
-                            App key mode supports free models. BYOK mode uses
-                            your OpenRouter key for every LLM request.
+                            App key mode serves free models through the app&apos;s
+                            OpenCode subscription. BYOK mode uses your OpenRouter
+                            key for every LLM request.
                         </p>
                     </div>
 
