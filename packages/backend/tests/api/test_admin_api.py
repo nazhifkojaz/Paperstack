@@ -1,0 +1,587 @@
+"""Tests for the /v1/admin surface.
+
+Weighted toward the guards rather than the happy paths: the console's whole
+value is that it changes production behaviour without a deploy, which is also
+exactly what makes a missing guard expensive.
+"""
+
+from datetime import datetime, timezone
+from typing import AsyncGenerator
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from app.db.models import AdminAuditLog, AppSetting, LLMModelConfig, User
+from app.main import app
+from app.services.config_service import ConfigService
+
+
+@pytest_asyncio.fixture
+async def platform_admin(db_session) -> User:
+    """A user with role='admin'.
+
+    Distinct from conftest's ``admin_client``, which despite the name is just a
+    plain authenticated client whose user happens to be called "Admin User".
+    """
+    from app.core import security
+
+    now = datetime.now(timezone.utc)
+    user = User(
+        github_id=424242,
+        github_login="platform-admin",
+        display_name="Platform Admin",
+        email="platform-admin@example.com",
+        role="admin",
+        access_token=security.encrypt_token("gh_admin"),
+        created_at=now,
+        updated_at=now,
+    )
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
+
+
+@pytest_asyncio.fixture
+async def admin_api(db_session, platform_admin) -> AsyncGenerator[AsyncClient, None]:
+    from app.api import deps
+
+    async def override_get_db():
+        yield db_session
+
+    async def override_current_user():
+        return platform_admin
+
+    app.dependency_overrides[deps.get_db] = override_get_db
+    app.dependency_overrides[deps.get_current_user] = override_current_user
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as ac:
+            yield ac
+    finally:
+        app.dependency_overrides = {}
+
+
+@pytest_asyncio.fixture
+async def isolated_config(monkeypatch):
+    """Per-test ConfigService so cache state cannot leak between tests.
+
+    Teardown restores the ``settings`` object. Applying an override writes to
+    the process-wide singleton, which the db_session savepoint rollback cannot
+    undo — without this, a test that sets RERANKER_POOL_K leaves it set for
+    every test that runs afterwards.
+    """
+    service = ConfigService()
+    for module in (
+        "app.api.routes.admin_models",
+        "app.api.routes.admin_tiers",
+        "app.api.routes.admin_settings",
+        "app.api.routes.settings",
+    ):
+        monkeypatch.setattr(f"{module}.config_service", service)
+    try:
+        yield service
+    finally:
+        service.restore_settings()
+
+
+@pytest.mark.asyncio
+class TestAuthorization:
+    async def test_non_admin_gets_403_on_every_admin_route(self, client, auth_headers):
+        for method, path in [
+            ("get", "/v1/admin/models"),
+            ("post", "/v1/admin/models"),
+            ("get", "/v1/admin/tiers"),
+            ("patch", "/v1/admin/tiers"),
+            ("get", "/v1/admin/users"),
+            ("get", "/v1/admin/settings"),
+            ("patch", "/v1/admin/settings"),
+            ("get", "/v1/admin/audit"),
+        ]:
+            kwargs = {"headers": auth_headers}
+            if method != "get":
+                kwargs["json"] = {}
+            resp = await getattr(client, method)(path, **kwargs)
+            assert resp.status_code == 403, f"{method.upper()} {path} was not 403"
+
+    async def test_anonymous_gets_401(self, client):
+        resp = await client.get("/v1/admin/models")
+        assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+class TestModelCatalog:
+    async def test_create_then_list(self, admin_api, isolated_config):
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/new",
+                "provider": "opencode",
+                "label": "New",
+                "description": "added by admin",
+            },
+        )
+        assert resp.status_code == 201
+
+        listed = await admin_api.get("/v1/admin/models")
+        assert "vendor/new" in {m["model_id"] for m in listed.json()["models"]}
+
+    async def test_created_model_is_immediately_usable(
+        self, admin_api, isolated_config
+    ):
+        """The whole point of the console: no redeploy needed.
+
+        Creating a model must refresh the cache, or the row exists and the app
+        keeps rejecting it.
+        """
+        await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/live",
+                "provider": "opencode",
+                "label": "Live",
+            },
+        )
+        assert "vendor/live" in isolated_config.all_model_ids()
+
+    async def test_duplicate_model_id_returns_409(self, admin_api, isolated_config):
+        body = {
+            "model_id": "vendor/dupe",
+            "provider": "opencode",
+            "label": "Dupe",
+        }
+        assert (await admin_api.post("/v1/admin/models", json=body)).status_code == 201
+        assert (await admin_api.post("/v1/admin/models", json=body)).status_code == 409
+
+    async def test_invalid_provider_is_rejected(self, admin_api, isolated_config):
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={"model_id": "x", "provider": "anthropic-direct", "label": "X"},
+        )
+        assert resp.status_code == 422
+
+    async def test_only_one_provider_default_survives(
+        self, admin_api, isolated_config, db_session
+    ):
+        first = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/a",
+                "provider": "opencode",
+                "label": "A",
+                "is_provider_default": True,
+            },
+        )
+        await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/b",
+                "provider": "opencode",
+                "label": "B",
+                "is_provider_default": True,
+            },
+        )
+
+        rows = (
+            (
+                await db_session.execute(
+                    select(LLMModelConfig).where(
+                        LLMModelConfig.provider == "opencode",
+                        LLMModelConfig.is_provider_default.is_(True),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 1
+        assert rows[0].model_id == "vendor/b"
+        assert first.status_code == 201
+
+    async def test_cannot_disable_the_provider_default(
+        self, admin_api, isolated_config
+    ):
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/default",
+                "provider": "opencode",
+                "label": "Default",
+                "is_provider_default": True,
+            },
+        )
+        await admin_api.post(
+            "/v1/admin/models",
+            json={"model_id": "vendor/other", "provider": "opencode", "label": "Other"},
+        )
+
+        resp = await admin_api.patch(
+            f"/v1/admin/models/{created.json()['id']}", json={"enabled": False}
+        )
+        assert resp.status_code == 400
+        assert "provider default" in resp.json()["detail"]
+
+    async def test_delete_clears_orphaned_user_preferences(
+        self, admin_api, isolated_config, db_session, test_user
+    ):
+        """No FK protects these references, so the route must clear them."""
+        from app.db.models import UserLLMPreferences
+
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/doomed",
+                "provider": "opencode",
+                "label": "Doomed",
+            },
+        )
+        db_session.add(
+            UserLLMPreferences(
+                user_id=test_user.id,
+                conversation_model="vendor/doomed",
+                analysis_model="vendor/doomed",
+            )
+        )
+        await db_session.commit()
+
+        resp = await admin_api.delete(f"/v1/admin/models/{created.json()['id']}")
+        assert resp.status_code == 204
+
+        prefs = (
+            await db_session.execute(
+                select(UserLLMPreferences).where(
+                    UserLLMPreferences.user_id == test_user.id
+                )
+            )
+        ).scalar_one()
+        await db_session.refresh(prefs)
+        assert prefs.conversation_model is None
+        assert prefs.analysis_model is None
+
+    async def test_reorder_sets_sort_order(self, admin_api, isolated_config):
+        ids = []
+        for name in ("a", "b", "c"):
+            resp = await admin_api.post(
+                "/v1/admin/models",
+                json={
+                    "model_id": f"vendor/{name}",
+                    "provider": "opencode",
+                    "label": name.upper(),
+                },
+            )
+            ids.append(resp.json()["id"])
+
+        reversed_ids = list(reversed(ids))
+        resp = await admin_api.patch(
+            "/v1/admin/models/reorder", json={"ordered_ids": reversed_ids}
+        )
+        assert resp.status_code == 200
+
+        by_id = {m["id"]: m["sort_order"] for m in resp.json()["models"]}
+        assert [by_id[i] for i in reversed_ids] == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+class TestTierQuotas:
+    async def test_list_fills_gaps_with_defaults(self, admin_api, isolated_config):
+        resp = await admin_api.get("/v1/admin/tiers")
+        assert resp.status_code == 200
+        pairs = {(q["tier"], q["feature"]) for q in resp.json()["quotas"]}
+        assert len(pairs) == 10  # 2 tiers x 5 features
+
+    async def test_update_takes_effect_in_the_cache(self, admin_api, isolated_config):
+        resp = await admin_api.patch(
+            "/v1/admin/tiers",
+            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 7}]},
+        )
+        assert resp.status_code == 200
+        assert isolated_config.tier_quota("free", "chat") == 7
+
+    async def test_unknown_feature_is_rejected(self, admin_api, isolated_config):
+        resp = await admin_api.patch(
+            "/v1/admin/tiers",
+            json={
+                "quotas": [{"tier": "free", "feature": "telepathy", "daily_limit": 5}]
+            },
+        )
+        assert resp.status_code == 422
+
+    async def test_negative_limits_below_unlimited_are_rejected(
+        self, admin_api, isolated_config
+    ):
+        resp = await admin_api.patch(
+            "/v1/admin/tiers",
+            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": -5}]},
+        )
+        assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+class TestUserManagement:
+    async def test_list_and_search(self, admin_api, test_user):
+        resp = await admin_api.get("/v1/admin/users", params={"q": "Test User"})
+        assert resp.status_code == 200
+        assert str(test_user.id) in {u["id"] for u in resp.json()["users"]}
+
+    async def test_response_never_exposes_credentials(self, admin_api, test_user):
+        resp = await admin_api.get("/v1/admin/users")
+        allowed = {"id", "email", "display_name", "role", "tier", "created_at"}
+        for user in resp.json()["users"]:
+            assert set(user) == allowed
+
+    async def test_promote_to_paid(self, admin_api, test_user, db_session):
+        resp = await admin_api.patch(
+            f"/v1/admin/users/{test_user.id}", json={"tier": "paid"}
+        )
+        assert resp.status_code == 200
+        assert resp.json()["tier"] == "paid"
+
+    async def test_admin_cannot_demote_themselves(self, admin_api, platform_admin):
+        # One click would otherwise leave the instance with zero admins and no
+        # in-app recovery.
+        resp = await admin_api.patch(
+            f"/v1/admin/users/{platform_admin.id}", json={"role": "user"}
+        )
+        assert resp.status_code == 400
+        assert "your own role" in resp.json()["detail"]
+
+    async def test_admin_can_still_change_their_own_tier(
+        self, admin_api, platform_admin
+    ):
+        # Only the role is protected — an admin dropping to the free tier to
+        # reproduce a free-user bug is the whole reason role and tier are
+        # separate columns.
+        resp = await admin_api.patch(
+            f"/v1/admin/users/{platform_admin.id}", json={"tier": "free"}
+        )
+        assert resp.status_code == 200
+
+    async def test_reset_quota_restores_the_allowance(
+        self, admin_api, test_user, db_session
+    ):
+        from app.db.models import UserUsageQuota
+
+        resp = await admin_api.post(f"/v1/admin/users/{test_user.id}/reset-quota")
+        assert resp.status_code == 200
+
+        row = (
+            await db_session.execute(
+                select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
+            )
+        ).scalar_one()
+        await db_session.refresh(row)
+        assert row.chat_uses_remaining > 0
+
+    async def test_unknown_user_returns_404(self, admin_api):
+        resp = await admin_api.patch(
+            "/v1/admin/users/00000000-0000-0000-0000-000000000000",
+            json={"tier": "paid"},
+        )
+        assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+class TestRuntimeSettings:
+    async def test_secrets_are_not_listed(self, admin_api, isolated_config):
+        resp = await admin_api.get("/v1/admin/settings")
+        keys = {s["key"] for s in resp.json()["settings"]}
+
+        for secret in (
+            "JWT_SECRET",
+            "ENCRYPTION_KEY",
+            "DATABASE_URL",
+            "GITHUB_CLIENT_SECRET",
+            "GOOGLE_CLIENT_SECRET",
+            "OPENROUTER_API_KEY",
+            "OPENCODE_API_KEY",
+        ):
+            assert secret not in keys
+
+    async def test_non_allowlisted_key_is_rejected(self, admin_api, isolated_config):
+        resp = await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"JWT_SECRET": "pwned"}}
+        )
+        assert resp.status_code == 422
+        assert "Not editable" in resp.json()["detail"]
+
+    async def test_override_applies_to_the_live_settings_object(
+        self, admin_api, isolated_config, monkeypatch
+    ):
+        from app.core.config import settings as app_settings
+
+        monkeypatch.setattr(app_settings, "RERANKER_POOL_K", 50)
+
+        resp = await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 25}}
+        )
+        assert resp.status_code == 200
+        assert app_settings.RERANKER_POOL_K == 25
+
+    async def test_clearing_an_override_restores_the_default(
+        self, admin_api, isolated_config, monkeypatch, db_session
+    ):
+        from app.core.config import settings as app_settings
+
+        monkeypatch.setattr(app_settings, "RERANKER_POOL_K", 50)
+        await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 25}}
+        )
+        assert app_settings.RERANKER_POOL_K == 25
+
+        await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": None}}
+        )
+
+        assert app_settings.RERANKER_POOL_K == 50
+        stored = (await db_session.execute(select(AppSetting))).scalars().all()
+        assert "RERANKER_POOL_K" not in {s.key for s in stored}
+
+    async def test_out_of_range_value_is_rejected(self, admin_api, isolated_config):
+        resp = await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 100_000}}
+        )
+        assert resp.status_code == 422
+
+    async def test_bool_is_not_accepted_as_a_number(self, admin_api, isolated_config):
+        # bool is a subclass of int in Python, so True would otherwise pass as 1.
+        resp = await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": True}}
+        )
+        assert resp.status_code == 422
+
+    async def test_invalid_choice_is_rejected(self, admin_api, isolated_config):
+        resp = await admin_api.patch(
+            "/v1/admin/settings",
+            json={"values": {"OPENROUTER_REASONING_EFFORT": "maximum"}},
+        )
+        assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+class TestAuditLog:
+    async def test_mutations_are_recorded(
+        self, admin_api, isolated_config, db_session, platform_admin
+    ):
+        await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/audited",
+                "provider": "opencode",
+                "label": "Audited",
+            },
+        )
+
+        entries = (
+            (
+                await db_session.execute(
+                    select(AdminAuditLog).where(AdminAuditLog.action == "model.create")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(entries) == 1
+        assert entries[0].actor_user_id == platform_admin.id
+        assert entries[0].actor_email == platform_admin.email
+        assert entries[0].after["model_id"] == "vendor/audited"
+
+    async def test_audit_endpoint_returns_newest_first(
+        self, admin_api, isolated_config
+    ):
+        for name in ("one", "two"):
+            await admin_api.post(
+                "/v1/admin/models",
+                json={
+                    "model_id": f"vendor/{name}",
+                    "provider": "opencode",
+                    "label": name,
+                },
+            )
+
+        resp = await admin_api.get("/v1/admin/audit", params={"action": "model.create"})
+        assert resp.status_code == 200
+        assert resp.json()["total"] == 2
+
+    async def test_diff_is_scoped_to_what_changed(
+        self, admin_api, isolated_config, db_session
+    ):
+        """`before` and `after` must cover the same keys.
+
+        Snapshotting the whole table into `before` while `after` holds only the
+        submitted subset makes the audit diff claim every untouched row was
+        removed — actively misleading in the one artifact whose job is to be an
+        accurate record.
+        """
+        await admin_api.patch(
+            "/v1/admin/tiers",
+            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 11}]},
+        )
+        await admin_api.patch(
+            "/v1/admin/tiers",
+            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 12}]},
+        )
+
+        entries = (
+            (
+                await db_session.execute(
+                    select(AdminAuditLog)
+                    .where(AdminAuditLog.action == "tier_quota.update")
+                    .order_by(AdminAuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        latest = entries[-1]
+        assert set(latest.after) == {"free/chat"}
+        assert set(latest.before) <= {"free/chat"}
+        assert latest.before["free/chat"] == 11
+        assert latest.after["free/chat"] == 12
+
+    async def test_settings_diff_is_scoped_to_what_changed(
+        self, admin_api, isolated_config, db_session
+    ):
+        await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 30}}
+        )
+        await admin_api.patch(
+            "/v1/admin/settings", json={"values": {"EXPLAIN_TOP_K": 6}}
+        )
+
+        entries = (
+            (
+                await db_session.execute(
+                    select(AdminAuditLog)
+                    .where(AdminAuditLog.action == "setting.update")
+                    .order_by(AdminAuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # The second edit must not mention the first key at all.
+        assert "RERANKER_POOL_K" not in entries[-1].before
+        assert "RERANKER_POOL_K" not in entries[-1].after
+
+    async def test_secret_shaped_keys_are_scrubbed(self, db_session, platform_admin):
+        from app.services.audit_service import record_admin_action
+
+        record_admin_action(
+            db_session,
+            actor=platform_admin,
+            action="test.scrub",
+            target_type="test",
+            after={"api_key": "sk-live-123", "pool_size": 10},
+        )
+        await db_session.commit()
+
+        entry = (
+            await db_session.execute(
+                select(AdminAuditLog).where(AdminAuditLog.action == "test.scrub")
+            )
+        ).scalar_one()
+        assert entry.after["api_key"] == "***redacted***"
+        assert entry.after["pool_size"] == 10

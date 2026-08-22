@@ -1,0 +1,295 @@
+"""Admin CRUD over the LLM model catalog.
+
+Every mutation here does three things, in one transaction:
+
+1. changes the row,
+2. writes an audit entry,
+3. refreshes the config cache.
+
+Skipping (3) is the classic failure: the edit lands in the database and shows
+up in the console while the running app keeps serving the previous catalog.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_db, require_admin
+from app.core.config import settings
+from app.db.models import LLMModelConfig, User, UserLLMPreferences
+from app.middleware.rate_limit import limiter
+from app.schemas.admin import (
+    AdminModelCreate,
+    AdminModelListResponse,
+    AdminModelReorder,
+    AdminModelResponse,
+    AdminModelUpdate,
+)
+from app.services.audit_service import model_snapshot, record_admin_action
+from app.services.config_service import config_service
+
+router = APIRouter()
+
+
+async def _get_or_404(db: AsyncSession, model_uuid: uuid.UUID) -> LLMModelConfig:
+    row = (
+        await db.execute(select(LLMModelConfig).where(LLMModelConfig.id == model_uuid))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Model not found")
+    return row
+
+
+async def _clear_other_defaults(
+    db: AsyncSession, provider: str, keep_id: uuid.UUID | None
+) -> None:
+    """Enforce at most one default per provider, inside the caller's transaction."""
+    stmt = (
+        update(LLMModelConfig)
+        .where(
+            LLMModelConfig.provider == provider,
+            LLMModelConfig.is_provider_default.is_(True),
+        )
+        .values(is_provider_default=False)
+    )
+    if keep_id is not None:
+        stmt = stmt.where(LLMModelConfig.id != keep_id)
+    await db.execute(stmt)
+
+
+async def _assert_not_last_default(
+    db: AsyncSession, row: LLMModelConfig, *, action: str
+) -> None:
+    """Refuse to strand a provider with no usable default.
+
+    Without this, disabling or deleting the flagged default silently falls the
+    provider back to the built-in — which for OpenRouter is a `:free` slug and
+    for OpenCode may be a model the admin just turned off. Making the admin
+    name a replacement keeps that decision explicit.
+    """
+    if not row.is_provider_default:
+        return
+    remaining = (
+        await db.execute(
+            select(LLMModelConfig.id).where(
+                LLMModelConfig.provider == row.provider,
+                LLMModelConfig.id != row.id,
+                LLMModelConfig.enabled.is_(True),
+            )
+        )
+    ).first()
+    if remaining is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Cannot {action} the only enabled model for provider "
+                f"'{row.provider}'. Add or enable a replacement first."
+            ),
+        )
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            f"Cannot {action} '{row.model_id}' while it is the default for "
+            f"'{row.provider}'. Flag another model as the provider default first."
+        ),
+    )
+
+
+@router.get("/models", response_model=AdminModelListResponse)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def list_models(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Full catalog, including disabled rows (the console needs to show them)."""
+    rows = (
+        (
+            await db.execute(
+                select(LLMModelConfig).order_by(
+                    LLMModelConfig.provider,
+                    LLMModelConfig.sort_order,
+                    LLMModelConfig.model_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return AdminModelListResponse(
+        models=[AdminModelResponse.model_validate(r) for r in rows]
+    )
+
+
+@router.post(
+    "/models", response_model=AdminModelResponse, status_code=status.HTTP_201_CREATED
+)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def create_model(
+    request: Request,
+    data: AdminModelCreate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    row = LLMModelConfig(**data.model_dump())
+    db.add(row)
+
+    if data.is_provider_default:
+        await db.flush()
+        await _clear_other_defaults(db, data.provider, row.id)
+
+    record_admin_action(
+        db,
+        actor=admin,
+        action="model.create",
+        target_type="llm_model",
+        target_id=data.model_id,
+        after=data.model_dump(),
+    )
+
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409, detail=f"Model '{data.model_id}' already exists"
+        )
+
+    await db.refresh(row)
+    await config_service.refresh(db)
+    return AdminModelResponse.model_validate(row)
+
+
+@router.patch("/models/reorder", response_model=AdminModelListResponse)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def reorder_models(
+    request: Request,
+    data: AdminModelReorder,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Set sort_order from the given sequence.
+
+    Declared before /models/{model_uuid} so the literal path wins the route
+    match — otherwise "reorder" is parsed as a UUID and 422s.
+    """
+    rows = (
+        (
+            await db.execute(
+                select(LLMModelConfig).where(LLMModelConfig.id.in_(data.ordered_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found = {r.id for r in rows}
+    missing = [str(i) for i in data.ordered_ids if i not in found]
+    if missing:
+        raise HTTPException(
+            status_code=404, detail=f"Unknown model ids: {', '.join(missing)}"
+        )
+
+    by_id = {r.id: r for r in rows}
+    for position, model_uuid in enumerate(data.ordered_ids):
+        by_id[model_uuid].sort_order = position
+
+    record_admin_action(
+        db,
+        actor=admin,
+        action="model.reorder",
+        target_type="llm_model",
+        after={"ordered_ids": [str(i) for i in data.ordered_ids]},
+    )
+    await db.commit()
+    await config_service.refresh(db)
+
+    return await list_models(request, db=db, _=admin)
+
+
+@router.patch("/models/{model_uuid}", response_model=AdminModelResponse)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def update_model(
+    request: Request,
+    model_uuid: uuid.UUID,
+    data: AdminModelUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    row = await _get_or_404(db, model_uuid)
+    before = model_snapshot(row)
+    updates = data.model_dump(exclude_unset=True)
+
+    if updates.get("enabled") is False:
+        await _assert_not_last_default(db, row, action="disable")
+
+    for field, value in updates.items():
+        setattr(row, field, value)
+
+    if updates.get("is_provider_default"):
+        await _clear_other_defaults(db, row.provider, row.id)
+
+    record_admin_action(
+        db,
+        actor=admin,
+        action="model.update",
+        target_type="llm_model",
+        target_id=row.model_id,
+        before=before,
+        after=model_snapshot(row),
+    )
+    await db.commit()
+    await db.refresh(row)
+    await config_service.refresh(db)
+    return AdminModelResponse.model_validate(row)
+
+
+@router.delete("/models/{model_uuid}", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def delete_model(
+    request: Request,
+    model_uuid: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Hard-delete a catalog row.
+
+    ``user_llm_preferences`` stores model ids as plain strings with no foreign
+    key, so a delete would otherwise orphan every preference pointing at it.
+    Those references are nulled in the same transaction, which resolves the
+    affected users to their provider default on the next request.
+
+    Prefer disabling over deleting; this exists for genuinely retired models.
+    """
+    row = await _get_or_404(db, model_uuid)
+    await _assert_not_last_default(db, row, action="delete")
+    before = model_snapshot(row)
+
+    orphaned = 0
+    for column in (
+        UserLLMPreferences.conversation_model,
+        UserLLMPreferences.analysis_model,
+    ):
+        result = await db.execute(
+            update(UserLLMPreferences)
+            .where(column == row.model_id)
+            .values({column.key: None})
+        )
+        orphaned += result.rowcount or 0
+
+    await db.execute(delete(LLMModelConfig).where(LLMModelConfig.id == model_uuid))
+    record_admin_action(
+        db,
+        actor=admin,
+        action="model.delete",
+        target_type="llm_model",
+        target_id=row.model_id,
+        before=before,
+        after={"cleared_user_preferences": orphaned},
+    )
+    await db.commit()
+    await config_service.refresh(db)

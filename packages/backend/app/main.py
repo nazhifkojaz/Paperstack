@@ -1,10 +1,13 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
 from app.core.http_client import HTTPClientState
+from app.db.engine import SessionLocal
+from app.services.config_service import config_service, refresh_config_periodically
 from app.middleware.security import SecurityHeadersMiddleware
 from app.middleware.rate_limit import limiter, rate_limit_exceeded_handler
 from app.api.routes import (
@@ -20,6 +23,13 @@ from app.api.routes import (
 )
 from app.api.routes import settings as settings_routes
 from app.api.routes import auto_highlight, chat
+from app.api.routes import (
+    admin_audit,
+    admin_models,
+    admin_settings,
+    admin_tiers,
+    admin_users,
+)
 
 
 @asynccontextmanager
@@ -29,8 +39,23 @@ async def lifespan(app: FastAPI):
     Initializes shared resources on startup and cleans up on shutdown.
     """
     HTTPClientState.init_http_clients(app)
-    yield
-    await HTTPClientState.close_http_clients(app)
+
+    # Warm the runtime-config cache before serving, so the first request reads
+    # the live catalog rather than the built-in fallback. A failure here is
+    # logged and swallowed inside refresh() — the app still boots on the
+    # fallback catalog rather than refusing to start on a database blip.
+    async with SessionLocal() as session:
+        await config_service.refresh(session)
+
+    refresh_task = asyncio.create_task(refresh_config_periodically(SessionLocal))
+
+    try:
+        yield
+    finally:
+        refresh_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await refresh_task
+        await HTTPClientState.close_http_clients(app)
 
 
 app = FastAPI(
@@ -95,6 +120,19 @@ app.include_router(
 app.include_router(
     api_keys.router, prefix=f"{settings.API_V1_STR}/settings", tags=["settings"]
 )
+
+# Admin console. Every route in these modules depends on require_admin; the
+# shared prefix is presentational, not the authorization boundary.
+for _admin_router in (
+    admin_models.router,
+    admin_tiers.router,
+    admin_users.router,
+    admin_settings.router,
+    admin_audit.router,
+):
+    app.include_router(
+        _admin_router, prefix=f"{settings.API_V1_STR}/admin", tags=["admin"]
+    )
 app.include_router(
     auto_highlight.router,
     prefix=f"{settings.API_V1_STR}/auto-highlight",
