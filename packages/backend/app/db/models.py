@@ -32,10 +32,24 @@ class Base(DeclarativeBase):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'admin')", name="ck_users_role"),
+        CheckConstraint("tier IN ('free', 'paid')", name="ck_users_tier"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
+    # Authorization: gates the /admin console. Orthogonal to `tier` on purpose,
+    # so an admin can sit on the free tier and reproduce what free users see.
+    role: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'user'")
+    )  # 'user' | 'admin'
+    # Entitlement: governs daily in-house quotas and model access. Set manually
+    # by an admin — there is no billing integration.
+    tier: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'free'")
+    )  # 'free' | 'paid'
     # Deprecated: GitHub OAuth moved to UserOAuthAccount
     github_id: Mapped[Optional[int]] = mapped_column(
         BigInteger, unique=True, nullable=True
@@ -58,6 +72,134 @@ class User(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
+    )
+
+
+class LLMModelConfig(Base):
+    """Live model catalog. Seeded from app.constants.models, edited from /admin.
+
+    Rows are never required: config_service falls back to the built-in catalog
+    when this table is empty, so a fresh or unreachable database still serves
+    chat rather than presenting a user with no selectable models.
+    """
+
+    __tablename__ = "llm_models"
+    __table_args__ = (
+        CheckConstraint(
+            "provider IN ('opencode', 'openrouter')",
+            name="ck_llm_models_provider",
+        ),
+        CheckConstraint("min_tier IN ('free', 'paid')", name="ck_llm_models_min_tier"),
+        Index("idx_llm_models_enabled_sort", "enabled", "sort_order"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    model_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("''")
+    )
+    # BYOK-only: served with the user's own OpenRouter key. These are never
+    # tier-gated — the user pays the provider directly, so they cost us nothing.
+    requires_byok: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    # Minimum tier that may select this model. Only meaningful for app-key
+    # (non-BYOK) models; see config_service.models_for_tier.
+    min_tier: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'free'")
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    is_provider_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
+    )
+
+
+class TierQuota(Base):
+    """Per-(tier, feature) daily allowance. -1 means unlimited."""
+
+    __tablename__ = "tier_quotas"
+    __table_args__ = (
+        UniqueConstraint("tier", "feature", name="uq_tier_quotas_tier_feature"),
+        CheckConstraint("tier IN ('free', 'paid')", name="ck_tier_quotas_tier"),
+        CheckConstraint("daily_limit >= -1", name="ck_tier_quotas_daily_limit"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tier: Mapped[str] = mapped_column(String(16), nullable=False)
+    feature: Mapped[str] = mapped_column(String(40), nullable=False)
+    daily_limit: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
+    )
+
+
+class AppSetting(Base):
+    """Runtime override for one allowlisted knob from app.core.config.
+
+    Only keys in the Phase C allowlist are ever written here. Secrets are not
+    merely uneditable but unreadable through the admin API, which reads this
+    table rather than the Settings object.
+    """
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    updated_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
+    )
+
+
+class AdminAuditLog(Base):
+    """Forensic trail for admin mutations.
+
+    Once config is editable at runtime there is no git blame to consult when
+    "the models changed and chat broke" — the before/after payloads are the
+    only record of what happened.
+    """
+
+    __tablename__ = "admin_audit_log"
+    __table_args__ = (
+        Index("idx_admin_audit_created", "created_at"),
+        Index("idx_admin_audit_actor", "actor_user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    # SET NULL rather than CASCADE: deleting an admin must not erase the record
+    # of what they changed.
+    actor_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    target_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    before: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
+    after: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
     )
 
 
