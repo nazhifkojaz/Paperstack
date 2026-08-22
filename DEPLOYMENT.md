@@ -255,6 +255,7 @@ FRONTEND_URL=https://paperstack.nazhif.dev
 BACKEND_URL=https://paperstack.nazhif.dev
 ENCRYPTION_KEY=...
 
+OPENCODE_API_KEY=...
 OPENROUTER_API_KEY=...
 ```
 
@@ -264,6 +265,7 @@ Important env notes:
 - Keep `JWT_SECRET` stable unless you intentionally want to invalidate existing sessions.
 - Keep `ENCRYPTION_KEY` stable. Rotating it breaks encrypted OAuth/API tokens unless you migrate them.
 - Keep `packages/backend/.env` only on the VPS. Do not commit it.
+- `OPENCODE_API_KEY` (OpenCode Go plan) serves free-tier chat completions and must be present **before** deploying the OpenCode provider code — without it every free-tier AI request fails with 402. `OPENROUTER_API_KEY` stays for embeddings, the reranker, and BYOK.
 - Use your working Neon async SQLAlchemy URL. If the SSL query parameter fails, use Neon's current SQLAlchemy asyncpg format for your connection string.
 
 Generate secrets on the VPS if needed:
