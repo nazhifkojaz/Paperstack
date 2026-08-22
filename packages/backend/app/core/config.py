@@ -151,9 +151,7 @@ class Settings(BaseSettings):
     # as degraded-mode quality, not a peer of the primary.
     RERANKER_MODEL: str | None = "voyageai/rerank-2.5-lite"
     RERANKER_BACKEND: str = "openrouter"
-    RERANKER_FALLBACK_MODEL: str | None = (
-        "nvidia/llama-nemotron-rerank-vl-1b-v2:free"
-    )
+    RERANKER_FALLBACK_MODEL: str | None = "nvidia/llama-nemotron-rerank-vl-1b-v2:free"
     RERANKER_POOL_K: int = 50
 
     # In collection chat, cap how many pool candidates a single PDF may
