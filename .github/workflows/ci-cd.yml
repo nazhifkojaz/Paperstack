@@ -1,0 +1,235 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: paperstack
+          POSTGRES_PASSWORD: paperstack
+          POSTGRES_DB: paperstack
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paperstack -d paperstack"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://paperstack:paperstack@localhost:5432/paperstack
+      DEV_DATABASE_URL: postgresql+asyncpg://paperstack:paperstack@localhost:5432/paperstack
+      JWT_SECRET: ci_test_jwt_secret
+      ENCRYPTION_KEY: ci_test_encryption_key_32_bytes
+      GITHUB_CLIENT_ID: ci_test_github_client_id
+      GITHUB_CLIENT_SECRET: ci_test_github_client_secret
+      GOOGLE_CLIENT_ID: ci_test_google_client_id
+      GOOGLE_CLIENT_SECRET: ci_test_google_client_secret
+    defaults:
+      run:
+        working-directory: packages/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: packages/backend/uv.lock
+
+      - name: Verify lockfile
+        run: uv lock --check
+
+      - name: Install dependencies
+        run: uv sync --locked --extra test
+
+      - name: Validate migration chain
+        run: uv run alembic upgrade head
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Check formatting
+        run: uv run ruff format --check .
+
+      - name: Test
+        run: uv run pytest
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.31.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm --filter frontend lint
+
+      - name: Test
+        run: pnpm --filter frontend test --run
+
+      - name: Build
+        run: pnpm --filter frontend build
+
+  production-images:
+    name: Production images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PAPERSTACK_ENV_FILE: /dev/null
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build production images
+        run: docker compose -f docker-compose.prod.yml build
+
+  quality-gate:
+    name: CI passed
+    if: always()
+    needs: [backend, frontend, production-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BACKEND_RESULT: ${{ needs.backend.result }}
+      FRONTEND_RESULT: ${{ needs.frontend.result }}
+      IMAGES_RESULT: ${{ needs.production-images.result }}
+    steps:
+      - name: Verify required jobs
+        run: |
+          if [[ "$BACKEND_RESULT" != "success" || \
+                "$FRONTEND_RESULT" != "success" || \
+                "$IMAGES_RESULT" != "success" ]]; then
+            echo "One or more required CI jobs failed."
+            exit 1
+          fi
+
+  deploy:
+    name: Deploy production
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://paperstack.nazhif.dev
+    concurrency:
+      group: paperstack-production
+      cancel-in-progress: false
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+      VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+      VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+    steps:
+      - name: Configure SSH
+        run: |
+          required=(VPS_HOST VPS_USER VPS_SSH_PRIVATE_KEY VPS_SSH_KNOWN_HOSTS)
+          for name in "${required[@]}"; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing required production secret: $name"
+              exit 1
+            fi
+          done
+
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/paperstack_deploy
+          chmod 600 ~/.ssh/paperstack_deploy
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Deploy tested commit
+        run: |
+          ssh \
+            -i ~/.ssh/paperstack_deploy \
+            -p "$VPS_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" \
+            "DEPLOY_SHA=$GITHUB_SHA bash -se" <<'DEPLOY'
+          set -euo pipefail
+
+          cd /opt/paperstack
+
+          if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+            echo "Refusing to deploy over tracked changes in /opt/paperstack."
+            exit 1
+          fi
+
+          git fetch --prune origin main
+          if ! git merge-base --is-ancestor "$DEPLOY_SHA" FETCH_HEAD; then
+            echo "Refusing to deploy a commit that is not on origin/main."
+            exit 1
+          fi
+          git checkout --detach "$DEPLOY_SHA"
+
+          compose=(docker compose -f docker-compose.prod.yml)
+          "${compose[@]}" build
+          "${compose[@]}" run --rm api uv run alembic upgrade head
+          "${compose[@]}" up -d --remove-orphans
+
+          healthy=false
+          for _ in $(seq 1 24); do
+            if curl --fail --silent --show-error \
+              http://127.0.0.1:8001/health >/dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 5
+          done
+
+          if [[ "$healthy" != "true" ]]; then
+            "${compose[@]}" ps
+            "${compose[@]}" logs --tail=100 api web
+            exit 1
+          fi
+
+          "${compose[@]}" ps
+          docker image prune --force \
+            --filter "label=dev.nazhif.paperstack.managed=true"
+          DEPLOY
+
+      - name: Verify public health endpoint
+        run: |
+          curl \
+            --fail \
+            --show-error \
+            --silent \
+            --retry 6 \
+            --retry-all-errors \
+            --retry-delay 5 \
+            https://paperstack.nazhif.dev/health
+
+      - name: Clean up SSH material
+        if: always()
+        run: rm -f ~/.ssh/paperstack_deploy ~/.ssh/known_hosts
