@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: packages/backend/Dockerfile
+      labels:
+        dev.nazhif.paperstack.managed: "true"
     env_file:
       - ${PAPERSTACK_ENV_FILE:-packages/backend/.env}
     ports:
@@ -19,6 +21,8 @@ services:
     build:
       context: .
       dockerfile: packages/frontend/Dockerfile
+      labels:
+        dev.nazhif.paperstack.managed: "true"
       args:
         VITE_API_URL: /v1
     ports:
