@@ -170,13 +170,17 @@ jobs:
 
       - name: Deploy tested commit
         run: |
+          # pipefail so the ssh exit status survives the pipe into tee below.
+          set -o pipefail
+          deploy_log="$RUNNER_TEMP/paperstack-deploy.log"
+
           ssh \
             -i ~/.ssh/paperstack_deploy \
             -p "$VPS_PORT" \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$VPS_USER@$VPS_HOST" \
-            "DEPLOY_SHA=$GITHUB_SHA bash -se" <<'DEPLOY'
+            "DEPLOY_SHA=$GITHUB_SHA bash -se" <<'DEPLOY' | tee "$deploy_log"
           set -euo pipefail
 
           cd /opt/paperstack
@@ -195,7 +199,14 @@ jobs:
 
           compose=(docker compose -f docker-compose.prod.yml)
           "${compose[@]}" build
-          "${compose[@]}" run --rm api uv run alembic upgrade head
+
+          # This whole script arrives on stdin (ssh ... bash -se <<'DEPLOY').
+          # "docker compose run" attaches stdin by default, so without -T and an
+          # explicit </dev/null it CONSUMES THE REST OF THIS SCRIPT: migrations
+          # apply, everything below is silently skipped, and the job still exits
+          # 0. Do not remove either guard.
+          "${compose[@]}" run --rm -T api uv run alembic upgrade head </dev/null
+
           "${compose[@]}" up -d --remove-orphans
 
           healthy=false
@@ -217,7 +228,19 @@ jobs:
           "${compose[@]}" ps
           docker image prune --force \
             --filter "label=dev.nazhif.paperstack.managed=true"
+
+          # Sentinel: proves the script ran to the end rather than being
+          # truncated by a command that swallowed stdin. Asserted below.
+          echo "PAPERSTACK_DEPLOY_COMPLETE"
           DEPLOY
+
+          if ! grep -q "PAPERSTACK_DEPLOY_COMPLETE" "$deploy_log"; then
+            echo "::error::Deploy script did not run to completion. Output ended"
+            echo "::error::early, which usually means a remote command consumed"
+            echo "::error::stdin and ate the rest of the script. Containers may"
+            echo "::error::NOT have been swapped even though migrations applied."
+            exit 1
+          fi
 
       - name: Verify public health endpoint
         run: |
