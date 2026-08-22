@@ -39,8 +39,15 @@ class Settings(BaseSettings):
     RATE_LIMIT_AUTH_ME: str = "60/minute"
     RATE_LIMIT_AUTH_LOGOUT: str = "30/minute"
 
-    # LLM Provider (in-house key)
+    # LLM Providers (in-house keys). OpenCode Go serves free-tier chat
+    # completions; OpenRouter remains for BYOK, embeddings, rerank, and the
+    # free-tier fallback default for BYOK users without a model preference.
     OPENROUTER_API_KEY: str | None = None
+    OPENCODE_API_KEY: str | None = None
+    # OpenCode model retried once when the primary Go model is rate-limited,
+    # times out, or 5xxes. Ox Alpha is free on the Go plan, so it survives
+    # dollar-cap exhaustion. None disables the fallback.
+    OPENCODE_FALLBACK_MODEL: str | None = "ox-alpha-free"
 
     # Auto-highlight rate limits
     RATE_LIMIT_AUTO_HIGHLIGHT_QUOTA: str = "30/minute"
@@ -55,10 +62,6 @@ class Settings(BaseSettings):
     RATE_LIMIT_REINDEX: str = "5/minute"
 
     # Embedding — server key reused from OPENROUTER_API_KEY
-
-    # OpenRouter free-tier daily request limit (for soft-gating at 90%).
-    OPENROUTER_FREE_TIER_LIMIT: int = 1000
-    GLOBAL_QUOTA_WARNING_PCT: int = 90
 
     # Daily free-tier quotas for users without their own LLM API key
     QUOTA_CHAT_DAILY: int = 50

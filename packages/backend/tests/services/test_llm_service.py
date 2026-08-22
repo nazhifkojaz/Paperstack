@@ -4,12 +4,15 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 import httpx
 
+from app.core.config import settings
 from app.services.llm_service import (
     LLMService,
+    OPENCODE_BASE_URL,
     _parse_highlights_json,
     _parse_synthesis_json,
     _parse_gaps_json,
     DEFAULT_FREE_MODEL,
+    DEFAULT_OPENROUTER_MODEL,
 )
 from app.services.exceptions import LLMProviderError, LLMRateLimitError
 
@@ -67,7 +70,7 @@ class TestCallOpenRouter:
         assert result == "LLM response text"
 
         call_args = mock_client.post.call_args
-        assert call_args[1]["json"]["model"] == DEFAULT_FREE_MODEL
+        assert call_args[1]["json"]["model"] == DEFAULT_OPENROUTER_MODEL
 
     async def test_error_response_raises_provider_error(self):
         mock_response = MagicMock()
@@ -249,3 +252,197 @@ class TestParseGapsJson:
         assert len(data["contradictions"]) == 1
         assert data["gaps"] == []
         assert data["lineages"] == []
+
+
+# --- call_opencode / call_llm dispatch + fallback ---
+
+
+def _ok_response(content: str) -> MagicMock:
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.raise_for_status = MagicMock()
+    resp.json.return_value = {"choices": [{"message": {"content": content}}]}
+    return resp
+
+
+class TestCallOpencode:
+    async def test_success_posts_to_opencode(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_ok_response("OpenCode reply"))
+
+        svc = LLMService(http_client=mock_client)
+        result = await svc.call_opencode("sys", "user", "oc-key")
+
+        assert result == "OpenCode reply"
+        call_args = mock_client.post.call_args
+        assert call_args[0][0] == f"{OPENCODE_BASE_URL}/chat/completions"
+        assert call_args[1]["headers"]["Authorization"] == "Bearer oc-key"
+        assert call_args[1]["json"]["model"] == DEFAULT_FREE_MODEL
+        assert "reasoning" not in call_args[1]["json"]
+
+    async def test_error_body_raises_provider_error(self):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status = MagicMock()
+        resp.json.return_value = {"error": {"message": "cap exhausted"}}
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=resp)
+
+        svc = LLMService(http_client=mock_client)
+        with pytest.raises(LLMProviderError, match="cap exhausted"):
+            await svc.call_opencode("sys", "user", "oc-key")
+
+
+class TestCallLlmDispatch:
+    async def test_openrouter_provider_routes_to_openrouter(self):
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_openrouter = AsyncMock(return_value="or-reply")
+
+        result = await svc.call_llm(
+            "openrouter", "sys", "user", "key", reasoning_effort="medium"
+        )
+
+        assert result == "or-reply"
+        kwargs = svc.call_openrouter.await_args.kwargs
+        assert kwargs["model"] == DEFAULT_OPENROUTER_MODEL
+        assert kwargs["reasoning_effort"] == "medium"
+
+    async def test_opencode_provider_routes_to_opencode(self):
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_opencode = AsyncMock(return_value="oc-reply")
+
+        result = await svc.call_llm("opencode", "sys", "user", "key")
+
+        assert result == "oc-reply"
+        assert svc.call_opencode.await_args.kwargs["model"] == DEFAULT_FREE_MODEL
+
+    async def test_unknown_provider_raises(self):
+        svc = LLMService(http_client=AsyncMock())
+        with pytest.raises(ValueError, match="Unknown provider"):
+            await svc.call_llm("gemini", "sys", "user", "key")
+
+    async def test_rate_limit_falls_back_to_fallback_model(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_opencode = AsyncMock(
+            side_effect=[LLMRateLimitError("opencode"), "fallback reply"]
+        )
+
+        result = await svc.call_llm(
+            "opencode", "sys", "user", "key", model="deepseek-v4-pro"
+        )
+
+        assert result == "fallback reply"
+        assert svc.call_opencode.await_count == 2
+        assert svc.call_opencode.await_args.kwargs["model"] == "ox-alpha-free"
+
+    async def test_server_error_falls_back(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_opencode = AsyncMock(
+            side_effect=[LLMProviderError("opencode", 503, "down"), "fallback reply"]
+        )
+
+        result = await svc.call_llm("opencode", "sys", "user", "key")
+
+        assert result == "fallback reply"
+        assert svc.call_opencode.await_count == 2
+
+    async def test_client_error_does_not_fall_back(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_opencode = AsyncMock(
+            side_effect=LLMProviderError("opencode", 400, "bad request")
+        )
+
+        with pytest.raises(LLMProviderError, match="bad request"):
+            await svc.call_llm("opencode", "sys", "user", "key")
+        assert svc.call_opencode.await_count == 1
+
+    async def test_disabled_fallback_raises(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", None)
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_opencode = AsyncMock(side_effect=LLMRateLimitError("opencode"))
+
+        with pytest.raises(LLMRateLimitError):
+            await svc.call_llm("opencode", "sys", "user", "key")
+        assert svc.call_opencode.await_count == 1
+
+    async def test_primary_equal_to_fallback_not_retried(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_opencode = AsyncMock(side_effect=LLMRateLimitError("opencode"))
+
+        with pytest.raises(LLMRateLimitError):
+            await svc.call_llm("opencode", "sys", "user", "key", model="ox-alpha-free")
+        assert svc.call_opencode.await_count == 1
+
+
+class TestStreamLlm:
+    async def test_opencode_stream_yields_tokens(self):
+        async def fake_stream():
+            yield "a"
+            yield "b"
+
+        svc = LLMService(http_client=AsyncMock())
+        svc.stream_opencode = MagicMock(return_value=fake_stream())
+
+        tokens = [t async for t in svc.stream_llm("opencode", "sys", [], "key")]
+
+        assert tokens == ["a", "b"]
+        assert svc.stream_opencode.call_args.kwargs["model"] == DEFAULT_FREE_MODEL
+
+    async def test_pre_token_failure_falls_back(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+
+        async def failing_stream():
+            raise LLMRateLimitError("opencode")
+            yield  # pragma: no cover
+
+        async def fallback_stream():
+            yield "fb"
+
+        svc = LLMService(http_client=AsyncMock())
+        svc.stream_opencode = MagicMock(
+            side_effect=[failing_stream(), fallback_stream()]
+        )
+
+        tokens = [t async for t in svc.stream_llm("opencode", "sys", [], "key")]
+
+        assert tokens == ["fb"]
+        assert svc.stream_opencode.call_count == 2
+        assert svc.stream_opencode.call_args.kwargs["model"] == "ox-alpha-free"
+
+    async def test_mid_stream_failure_not_retried(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+
+        async def mid_fail_stream():
+            yield "x"
+            raise LLMProviderError("opencode", 500, "boom")
+
+        svc = LLMService(http_client=AsyncMock())
+        svc.stream_opencode = MagicMock(return_value=mid_fail_stream())
+
+        received = []
+        with pytest.raises(LLMProviderError, match="boom"):
+            async for t in svc.stream_llm("opencode", "sys", [], "key"):
+                received.append(t)
+
+        assert received == ["x"]
+        assert svc.stream_opencode.call_count == 1
+
+    async def test_openrouter_stream_dispatch(self):
+        async def fake_stream(*args, **kwargs):
+            yield "or"
+
+        svc = LLMService(http_client=AsyncMock())
+        svc.stream_openrouter = fake_stream
+
+        tokens = [t async for t in svc.stream_llm("openrouter", "sys", [], "key")]
+        assert tokens == ["or"]
+
+    async def test_unknown_provider_raises(self):
+        svc = LLMService(http_client=AsyncMock())
+        with pytest.raises(ValueError, match="Unknown provider"):
+            async for _ in svc.stream_llm("gemini", "sys", [], "key"):
+                pass
