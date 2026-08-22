@@ -58,4 +58,3 @@ class QuotaResponse(BaseModel):
     has_own_key: bool
     providers: list[str]
     openrouter_key_mode: Literal["app", "byok"] = "app"
-    global_warning: Optional[str] = None

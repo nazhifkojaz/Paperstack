@@ -206,10 +206,8 @@ class TestLLMSettings:
         assert resp.status_code == 200
         models = {m["id"]: m for m in resp.json()["models"]}
         assert models["anthropic/claude-fable-5"]["requires_byok"] is True
-        assert models["nvidia/nemotron-3.5-lightning:free"]["requires_byok"] is False
-        assert (
-            models["nvidia/nemotron-3-ultra-550b-a55b:free"]["requires_byok"] is False
-        )
+        assert models["deepseek-v4-pro"]["requires_byok"] is False
+        assert models["ox-alpha-free"]["requires_byok"] is False
 
     async def test_rejects_byok_model_without_openrouter_key(
         self, client: AsyncClient, auth_headers: dict
@@ -272,16 +270,16 @@ class TestLLMSettings:
         resp = await client.patch(
             "/v1/settings/llm-preferences",
             json={
-                "conversation_model": "nvidia/nemotron-3.5-lightning:free",
-                "analysis_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "conversation_model": "deepseek-v4-flash",
+                "analysis_model": "kimi-k3",
             },
             headers=auth_headers,
         )
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["conversation_model"] == "nvidia/nemotron-3.5-lightning:free"
-        assert data["analysis_model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+        assert data["conversation_model"] == "deepseek-v4-flash"
+        assert data["analysis_model"] == "kimi-k3"
         assert data["openrouter_key_mode"] == "app"
 
     async def test_can_switch_to_app_mode_when_byok_models_are_cleared(

@@ -7,16 +7,8 @@ from app.services.api_key_service import ApiKeyService
 from app.services.exceptions import ApiKeyNotFoundError
 
 
-class TestProviderPriority:
-    """Tests for _PROVIDER_PRIORITY configuration."""
-
-    def test_openrouter_is_only_provider(self):
-        svc = ApiKeyService()
-        assert svc._PROVIDER_PRIORITY == ["openrouter"]
-
-
 class TestResolveApiKeyOpenRouter:
-    """Tests for _resolve_api_key OpenRouter-specific behavior."""
+    """Tests for _resolve_api_key provider behavior."""
 
     @pytest.fixture
     def svc(self):
@@ -41,7 +33,7 @@ class TestResolveApiKeyOpenRouter:
     async def test_app_mode_uses_in_house_key_even_when_user_key_exists(
         self, svc, mock_user, mock_db
     ):
-        """App-key mode does not spend the user's OpenRouter key."""
+        """App-key mode uses the OpenCode key, not the user's OpenRouter key."""
         from app.core.security import encrypt_token
 
         mock_key_row = MagicMock()
@@ -52,12 +44,12 @@ class TestResolveApiKeyOpenRouter:
         mock_db.execute = AsyncMock(return_value=mock_result)
 
         with patch("app.services.api_key_service.settings") as mock_settings:
-            mock_settings.OPENROUTER_API_KEY = "openrouter-key"
+            mock_settings.OPENCODE_API_KEY = "opencode-key"
 
             result = await svc.resolve_for_chat(mock_user, mock_db)
 
-        assert result.provider == "openrouter"
-        assert result.api_key == "openrouter-key"
+        assert result.provider == "opencode"
+        assert result.api_key == "opencode-key"
         assert result.is_in_house is True
 
     @pytest.mark.asyncio
@@ -88,9 +80,28 @@ class TestResolveApiKeyOpenRouter:
     async def test_free_preferred_model_uses_in_house_key(
         self, svc, mock_user, mock_db
     ):
-        """Free/OpenRouter-owned model preferences do not require BYOK."""
+        """Free/OpenCode model preferences do not require BYOK."""
         with patch("app.services.api_key_service.settings") as mock_settings:
-            mock_settings.OPENROUTER_API_KEY = "openrouter-key"
+            mock_settings.OPENCODE_API_KEY = "opencode-key"
+
+            result = await svc.resolve_for_chat(
+                mock_user,
+                mock_db,
+                preferred_model="deepseek-v4-flash",
+            )
+
+        assert result.provider == "opencode"
+        assert result.api_key == "opencode-key"
+        assert result.is_in_house is True
+        assert result.model == "deepseek-v4-flash"
+
+    @pytest.mark.asyncio
+    async def test_legacy_free_model_pref_coerced_to_default(
+        self, svc, mock_user, mock_db
+    ):
+        """Retired OpenRouter :free preferences self-heal to the default model."""
+        with patch("app.services.api_key_service.settings") as mock_settings:
+            mock_settings.OPENCODE_API_KEY = "opencode-key"
 
             result = await svc.resolve_for_chat(
                 mock_user,
@@ -98,10 +109,9 @@ class TestResolveApiKeyOpenRouter:
                 preferred_model="nvidia/nemotron-3.5-lightning:free",
             )
 
-        assert result.provider == "openrouter"
-        assert result.api_key == "openrouter-key"
+        assert result.provider == "opencode"
         assert result.is_in_house is True
-        assert result.model == "nvidia/nemotron-3.5-lightning:free"
+        assert result.model is None
 
     @pytest.mark.asyncio
     async def test_byok_preferred_model_uses_user_openrouter_key(
@@ -156,10 +166,10 @@ class TestResolveApiKeyOpenRouter:
             )
 
     @pytest.mark.asyncio
-    async def test_no_openrouter_key_raises_not_found(self, svc, mock_user, mock_db):
-        """When OPENROUTER_API_KEY is not set, should raise ApiKeyNotFoundError."""
+    async def test_no_opencode_key_raises_not_found(self, svc, mock_user, mock_db):
+        """When OPENCODE_API_KEY is not set, should raise ApiKeyNotFoundError."""
         with patch("app.services.api_key_service.settings") as mock_settings:
-            mock_settings.OPENROUTER_API_KEY = None
+            mock_settings.OPENCODE_API_KEY = None
 
             with pytest.raises(ApiKeyNotFoundError):
                 await svc.resolve_for_chat(mock_user, mock_db)

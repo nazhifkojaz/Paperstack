@@ -11,8 +11,9 @@ from app.constants.colors import DEFAULT_COLOR_LABELS, VALID_ANNOTATION_COLORS
 from app.db.models import User, UserApiKey, UserOAuthAccount, UserLLMPreferences
 from app.schemas.auth import UserResponse
 from app.services.llm_service import (
+    ALL_MODEL_IDS,
+    OPENCODE_MODELS,
     OPENROUTER_BYOK_MODEL_IDS,
-    OPENROUTER_MODEL_IDS,
     OPENROUTER_MODELS,
 )
 
@@ -117,7 +118,7 @@ class LLMPreferencesUpdate(BaseModel):
     openrouter_key_mode: Literal["app", "byok"] = "app"
 
 
-VALID_MODEL_IDS = OPENROUTER_MODEL_IDS
+VALID_MODEL_IDS = ALL_MODEL_IDS
 MODEL_PREFERENCE_FIELDS = {
     "conversation_model",
     "analysis_model",
@@ -167,9 +168,10 @@ def _selected_models(prefs: UserLLMPreferences, updates: dict) -> list[str]:
 
 @router.get("/llm-models", response_model=LLMModelsListResponse)
 async def get_llm_models():
-    """Return the curated list of available OpenRouter LLM models."""
+    """Return the curated model list: free OpenCode models first, then BYOK
+    OpenRouter models."""
     return LLMModelsListResponse(
-        models=[LLMModelResponse(**m) for m in OPENROUTER_MODELS]
+        models=[LLMModelResponse(**m) for m in OPENCODE_MODELS + OPENROUTER_MODELS]
     )
 
 

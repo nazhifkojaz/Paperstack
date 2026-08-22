@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import dataclass
-from typing import Any, AsyncIterator
+from typing import AsyncIterator
 
 import tiktoken
 
@@ -234,14 +234,11 @@ class ChatService:
         api_key: str,
         model: str | None = None,
     ) -> AsyncIterator[str]:
-        if provider != "openrouter":
-            raise ValueError(f"Unknown provider: {provider}")
-        kwargs: dict[str, Any] = {
-            "system_prompt": system_prompt,
-            "messages": messages,
-            "api_key": api_key,
-        }
-        if model:
-            kwargs["model"] = model
-        async for token in self._llm_service.stream_openrouter(**kwargs):
+        async for token in self._llm_service.stream_llm(
+            provider,
+            system_prompt=system_prompt,
+            messages=messages,
+            api_key=api_key,
+            model=model,
+        ):
             yield token

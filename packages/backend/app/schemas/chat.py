@@ -73,7 +73,6 @@ class ExplainResponse(BaseModel):
     note_content: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
     explain_paraphrase_remaining: int
-    global_warning: Optional[str] = None
 
 
 ParaphraseLevel = Literal["same", "simpler", "plain"]
@@ -88,4 +87,3 @@ class ParaphraseResponse(BaseModel):
     note_content: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
     explain_paraphrase_remaining: int
-    global_warning: Optional[str] = None
