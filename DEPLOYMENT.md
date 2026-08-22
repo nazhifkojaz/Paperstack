@@ -257,6 +257,8 @@ ENCRYPTION_KEY=...
 
 OPENCODE_API_KEY=...
 OPENROUTER_API_KEY=...
+
+ADMIN_EMAILS=you@example.com
 ```
 
 Important env notes:
@@ -265,6 +267,7 @@ Important env notes:
 - Keep `JWT_SECRET` stable unless you intentionally want to invalidate existing sessions.
 - Keep `ENCRYPTION_KEY` stable. Rotating it breaks encrypted OAuth/API tokens unless you migrate them.
 - Keep `packages/backend/.env` only on the VPS. Do not commit it.
+- `ADMIN_EMAILS` is the **only** way the first admin is created. Set it before the first login after deploying the admin console, or `/admin` is unreachable and there is no in-app recovery — see [Admin console access](#admin-console-access) below.
 - `OPENCODE_API_KEY` (OpenCode Go plan) serves free-tier chat completions and must be present **before** deploying the OpenCode provider code — without it every free-tier AI request fails with 402. `OPENROUTER_API_KEY` stays for embeddings, the reranker, and BYOK.
 - Use your working Neon async SQLAlchemy URL. If the SSL query parameter fails, use Neon's current SQLAlchemy asyncpg format for your connection string.
 
@@ -681,6 +684,75 @@ TRAINING_DATA_CONSENT_VERSION=
 # Auto-highlight resilience
 AUTO_HIGHLIGHT_THOROUGH_CONCURRENCY=2
 RATE_LIMIT_AUTO_HIGHLIGHT_ANALYZE=20/minute
+
+# Admin console bootstrap — REQUIRED before the first login after deploying
+# the admin console. Comma-separated. See "Admin console access" below.
+ADMIN_EMAILS=you@example.com
+
+# Paid-tier daily quotas. These are the code-level fallback; once you set
+# limits in the admin console the database value wins and these stop mattering.
+QUOTA_PAID_CHAT_DAILY=500
+QUOTA_PAID_EXPLAIN_PARAPHRASE_DAILY=300
+QUOTA_PAID_AUTO_HIGHLIGHT_QUICK_DAILY=50
+QUOTA_PAID_AUTO_HIGHLIGHT_THOROUGH_DAILY=30
+QUOTA_PAID_SUMMARY_DAILY=100
+
+# Admin API rate limit (default 120/minute)
+RATE_LIMIT_ADMIN=120/minute
+```
+
+### Admin console access
+
+The console at `/admin` lets an admin change the model catalog, per-tier daily
+quotas, user tiers, and a curated set of runtime tuning values **without a
+redeploy**. Changes apply on the next request.
+
+Two user columns back this, and they are deliberately independent:
+
+| Column | Values | Controls |
+| ------ | ------ | -------- |
+| `role` | `user` \| `admin` | Access to `/admin` |
+| `tier` | `free` \| `paid` | Daily in-house quotas and which models are selectable |
+
+Keeping them separate means an admin can sit on the **free** tier and reproduce
+exactly what a free user sees — the most useful thing a dev account can do.
+
+**Creating the first admin.** There is no bootstrap UI and no CLI. A user is
+promoted to `admin` when their *provider-verified* email matches an entry in
+`ADMIN_EMAILS`, checked on **every** login:
+
+```bash
+# On the VPS, before the first post-deploy login
+nano /opt/paperstack/packages/backend/.env   # ADMIN_EMAILS=you@example.com
+docker compose -f docker-compose.prod.yml up -d --force-recreate api
+```
+
+Then log out and back in — promotion happens during the OAuth callback, so an
+existing session will not pick it up.
+
+Notes that matter:
+
+- **Matching is case-insensitive** on both sides, and only a verified address
+  counts. GitHub's public profile email carries no verification guarantee, so
+  the app re-checks against `/user/emails` when the address could grant admin;
+  Google is checked against its `email_verified` claim.
+- **Promotion is one-way.** Removing an email here never demotes an existing
+  admin, so clearing the variable during an incident cannot lock you out
+  mid-session. Demote from the console instead.
+- **You cannot demote yourself** from the console. That guard exists so a single
+  click can't leave the instance with zero admins; recovery would otherwise mean
+  editing this file and logging in again.
+
+**Billing.** There is none. `tier` is a manual flag an admin sets from
+`/admin/users`. Users who bring their own OpenRouter key stay unlimited on every
+tier, since they pay the provider directly.
+
+**Watch the API log after enabling the console.** A refresh-time warning fires
+whenever the resolved OpenRouter default is not a `:free` slug, because that is
+the model a BYOK user with no preference gets billed for on their own key:
+
+```bash
+docker compose -f docker-compose.prod.yml logs api | grep "OpenRouter default model"
 ```
 
 ### Collection reranker (D1)

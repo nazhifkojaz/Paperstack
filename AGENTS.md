@@ -84,6 +84,38 @@ graphify query "how does collection rerank work"
 graphify . --update                      # incremental re-extract
 ```
 
+## Runtime configuration
+
+Some configuration is **editable at runtime from `/admin` and stored in the
+database**, not in code. Editing the Python constant changes only the cold-start
+fallback — a seeded database keeps serving its own value.
+
+| What | Live source | Code fallback |
+| ---- | ----------- | ------------- |
+| LLM model catalog | `llm_models` table | `app/constants/models.py` |
+| Per-tier daily quotas | `tier_quotas` table | `QUOTA_*` / `QUOTA_PAID_*` in `config.py` |
+| Curated tuning knobs | `app_settings` table | the matching `Settings` field |
+
+Everything reads through `app/services/config_service.py`, which caches in
+process. Two rules when touching it:
+
+- **Reads are synchronous; refreshes are async.** The deepest consumers
+  (`LLMService.call_llm` and the streaming methods) have no database session, so
+  accessors must stay sync. The cache is filled at startup, after every admin
+  write, and by a 60s background task.
+- **Any new admin write must `await config_service.refresh(db)`.** Skip it and
+  the edit lands in the database, shows up in the console, and never reaches the
+  running app.
+
+Never reintroduce module-level derived constants over the catalog
+(`ALL_MODEL_IDS = {...}`) or default arguments that read one
+(`model: str = DEFAULT_FREE_MODEL`). Both are evaluated once at import, and
+consumers using `from ... import` copy the binding — the app then silently
+ignores the database while the console reports success.
+
+`ADMIN_EMAILS` is the only path to the first admin account; see
+[DEPLOYMENT.md](DEPLOYMENT.md) § Admin console access.
+
 ## Code Style
 
 Backend Python code is formatted and linted with **Ruff**, and it is enforced in
