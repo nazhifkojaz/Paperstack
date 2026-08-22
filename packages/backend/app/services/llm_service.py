@@ -41,9 +41,9 @@ OPENROUTER_MODELS = [
         "NVIDIA's Nemotron 3 Super model (default)",
     ),
     _openrouter_model(
-        "openai/gpt-oss-120b:free",
-        "GPT-OSS 120B",
-        "OpenAI's open-source 120B model",
+        "nvidia/nemotron-3.5-lightning:free",
+        "Nemotron 3.5 Lightning",
+        "NVIDIA's fast 1M-context model",
     ),
     _openrouter_model(
         "nvidia/nemotron-3-ultra-550b-a55b:free",
