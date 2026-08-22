@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import httpx
 import pytest
 from httpx import AsyncClient
@@ -16,6 +16,7 @@ from app.db.models import (
     PdfSummary,
     UserUsageQuota,
 )
+from app.api.routes.collections import _split_authors
 from app.core.security import create_access_token
 from app.services.exceptions import QuotaExhaustedError
 from app.services.quota_service import quota_service
@@ -1655,7 +1656,8 @@ class TestOverviewPapersList:
         assert len(papers) == 2
         by_title = {p["title"]: p for p in papers}
         assert by_title["Paper 1"]["year"] == 2023
-        assert by_title["Paper 1"]["first_author"] == "Doe"
+        # "Doe, John" is a single Last, First author — kept whole, not split.
+        assert by_title["Paper 1"]["first_author"] == "Doe, John"
         assert by_title["Paper 2"]["year"] is None
         assert by_title["Paper 2"]["first_author"] is None
 
@@ -2234,3 +2236,464 @@ class TestCollectionGraph:
             )
         ).scalar_one()
         assert fresh.is_stale is True
+
+
+class TestSplitAuthors:
+    """Unit tests for the defensive author splitter (Task 4)."""
+
+    def test_empty(self):
+        assert _split_authors(None) == []
+        assert _split_authors("") == []
+        assert _split_authors("   ") == []
+
+    def test_single_full_name(self):
+        assert _split_authors("John Doe") == ["John Doe"]
+
+    def test_comma_full_name_list(self):
+        # Crossref / OpenLibrary store "Given Family, Given Family".
+        assert _split_authors("John Doe, Jane Smith") == ["John Doe", "Jane Smith"]
+
+    def test_last_first_single_author(self):
+        # A lone "Last, First" is one author, not two.
+        assert _split_authors("Doe, John") == ["Doe, John"]
+
+    def test_last_first_pairs(self):
+        assert _split_authors("Smith, J., Doe, J.") == ["Smith, J.", "Doe, J."]
+
+    def test_semicolon_separator(self):
+        assert _split_authors("Smith, John; Doe, Jane") == [
+            "Smith, John",
+            "Doe, Jane",
+        ]
+
+    def test_and_separator(self):
+        assert _split_authors("John Doe and Jane Smith") == ["John Doe", "Jane Smith"]
+
+    def test_ampersand_separator(self):
+        assert _split_authors("John Doe & Jane Smith") == ["John Doe", "Jane Smith"]
+
+    def test_and_with_last_first(self):
+        assert _split_authors("Doe, John and Smith, Jane") == [
+            "Doe, John",
+            "Smith, Jane",
+        ]
+
+
+class TestOverviewUserScoping:
+    """Task 4: the overview citation query is user-scoped."""
+
+    async def test_other_users_citation_excluded(
+        self, client: AsyncClient, auth_headers, db_session, test_user, test_user_2
+    ) -> None:
+        pdf = await create_test_pdf(
+            db_session, user_id=test_user.id, title="P", filename="p.pdf"
+        )
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="Scoped", position=0
+        )
+        await create_test_pdf_collection(
+            db_session, pdf_id=pdf.id, collection_id=col.id
+        )
+        await create_test_citation(
+            db_session,
+            pdf_id=pdf.id,
+            user_id=test_user.id,
+            authors="John Doe",
+            year=2023,
+        )
+        # A stray citation on the same pdf owned by another user must not leak.
+        await create_test_citation(
+            db_session,
+            pdf_id=pdf.id,
+            user_id=test_user_2.id,
+            authors="Evil Leak",
+            year=1999,
+        )
+        await db_session.commit()
+
+        response = await client.get(
+            f"/v1/collections/{col.id}/overview", headers=auth_headers
+        )
+        assert response.status_code == 200
+        data = response.json()
+        author_names = [a["name"] for a in data["top_authors"]]
+        assert "John Doe" in author_names
+        assert "Evil Leak" not in author_names
+        assert "1999" not in data["year_distribution"]
+
+
+class TestBulkStaleGenerating:
+    """Task 1: bulk summarize retriggers stuck 'generating' members."""
+
+    async def test_bulk_retriggers_stale_generating_member(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        setup_http_client_mocks()
+        stuck = await create_test_pdf(
+            db_session, user_id=test_user.id, title="Stuck", filename="stuck.pdf"
+        )
+        running = await create_test_pdf(
+            db_session, user_id=test_user.id, title="Running", filename="run.pdf"
+        )
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="Stuck", position=0
+        )
+        for p in (stuck, running):
+            await create_test_pdf_collection(
+                db_session, pdf_id=p.id, collection_id=col.id
+            )
+        db_session.add(
+            PdfSummary(
+                pdf_id=stuck.id,
+                user_id=test_user.id,
+                status="generating",
+                updated_at=datetime.now(timezone.utc) - timedelta(minutes=15),
+            )
+        )
+        # Fresh 'generating' — genuinely running, must NOT be retriggered.
+        db_session.add(
+            PdfSummary(
+                pdf_id=running.id,
+                user_id=test_user.id,
+                status="generating",
+            )
+        )
+        await db_session.commit()
+
+        create_task_stub = make_create_task_stub(
+            asyncio.create_task, "run_bulk_generation"
+        )
+        with (
+            patch(
+                "app.api.routes.collections.resolve_api_key_with_quota",
+                new_callable=AsyncMock,
+            ) as mock_resolve,
+            patch("app.api.routes.collections.asyncio.create_task") as mock_create_task,
+        ):
+            mock_resolve.side_effect = _make_resolve(unlimited=True)
+            mock_create_task.side_effect = create_task_stub
+
+            response = await client.post(
+                f"/v1/collections/{col.id}/summaries", headers=auth_headers
+            )
+
+        assert response.status_code == 202
+        data = response.json()
+        assert list(data["queued"]) == [str(stuck.id)]
+
+
+class TestPdfDeletionInvalidation:
+    """Task 2: PDF deletion / summary cell edits mark derived insights stale."""
+
+    async def test_delete_member_pdf_marks_all_insight_kinds_stale(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        pdf = await create_test_pdf(
+            db_session,
+            user_id=test_user.id,
+            title="Member",
+            filename="m.pdf",
+            github_sha=None,  # no stored content -> no storage-backend call
+        )
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="C", position=0
+        )
+        await create_test_pdf_collection(
+            db_session, pdf_id=pdf.id, collection_id=col.id
+        )
+        for kind in ("synthesis", "graph", "recommendations"):
+            db_session.add(
+                CollectionInsight(
+                    collection_id=col.id,
+                    user_id=test_user.id,
+                    kind=kind,
+                    status="complete",
+                    is_stale=False,
+                )
+            )
+        await db_session.commit()
+
+        response = await client.delete(f"/v1/pdfs/{pdf.id}", headers=auth_headers)
+        assert response.status_code == 200
+
+        rows = (
+            (
+                await db_session.execute(
+                    select(CollectionInsight).where(
+                        CollectionInsight.collection_id == col.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 3
+        assert all(r.is_stale for r in rows)
+
+    async def test_patch_summary_marks_member_collections_stale(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        pdf = await create_test_pdf(
+            db_session, user_id=test_user.id, title="Member", filename="m.pdf"
+        )
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="C", position=0
+        )
+        await create_test_pdf_collection(
+            db_session, pdf_id=pdf.id, collection_id=col.id
+        )
+        db_session.add(
+            CollectionInsight(
+                collection_id=col.id,
+                user_id=test_user.id,
+                kind="synthesis",
+                status="complete",
+                is_stale=False,
+            )
+        )
+        await db_session.commit()
+
+        response = await client.patch(
+            f"/v1/pdfs/{pdf.id}/summary",
+            json={"problem": "edited problem"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+
+        row = (
+            await db_session.execute(
+                select(CollectionInsight).where(
+                    CollectionInsight.collection_id == col.id
+                )
+            )
+        ).scalar_one()
+        assert row.is_stale is True
+
+
+class TestRecommendationsCache:
+    """Task 7: recommendations are cached as a CollectionInsight row."""
+
+    async def _seed_two_members_citing_w1(self, db_session, test_user):
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="Recs", position=0
+        )
+        pdf_a = await create_test_pdf(
+            db_session, user_id=test_user.id, title="A", filename="a.pdf"
+        )
+        pdf_b = await create_test_pdf(
+            db_session, user_id=test_user.id, title="B", filename="b.pdf"
+        )
+        for p in (pdf_a, pdf_b):
+            await create_test_pdf_collection(
+                db_session, pdf_id=p.id, collection_id=col.id
+            )
+            await create_test_citation(
+                db_session,
+                pdf_id=p.id,
+                user_id=test_user.id,
+                doi=f"10.1/{p.id.hex[:4]}",
+            )
+        db_session.add(
+            PdfSummary(
+                pdf_id=pdf_a.id,
+                user_id=test_user.id,
+                status="complete",
+                openalex_id="MA",
+                referenced_openalex_ids=["W1"],
+            )
+        )
+        db_session.add(
+            PdfSummary(
+                pdf_id=pdf_b.id,
+                user_id=test_user.id,
+                status="complete",
+                openalex_id="MB",
+                referenced_openalex_ids=["W1"],
+            )
+        )
+        await db_session.commit()
+        return col
+
+    @staticmethod
+    def _w1_batch():
+        return AsyncMock(
+            return_value=[
+                MagicMock(
+                    openalex_id="W1",
+                    title="Paper One",
+                    authors=["Author A"],
+                    year=2020,
+                    doi="10.2/w1",
+                )
+            ]
+        )
+
+    async def test_second_get_serves_cache_with_zero_openalex_calls(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_two_members_citing_w1(db_session, test_user)
+
+        first_batch = self._w1_batch()
+        with patch("app.services.openalex_client.fetch_works_batch", new=first_batch):
+            r1 = await client.get(
+                f"/v1/collections/{col.id}/recommendations", headers=auth_headers
+            )
+        assert r1.status_code == 200
+        body1 = r1.json()
+        assert body1["is_stale"] is False
+        assert body1["generated_at"] is not None
+        assert [s["openalex_id"] for s in body1["suggestions"]] == ["W1"]
+        assert first_batch.call_count == 1
+
+        # Second GET: fresh cache -> must not touch OpenAlex at all.
+        never = AsyncMock(side_effect=AssertionError("OpenAlex called on cache hit"))
+        with (
+            patch("app.services.openalex_client.fetch_works_batch", new=never),
+            patch("app.services.openalex_client.fetch_works_by_dois", new=never),
+        ):
+            r2 = await client.get(
+                f"/v1/collections/{col.id}/recommendations", headers=auth_headers
+            )
+        assert r2.status_code == 200
+        assert r2.json()["suggestions"] == body1["suggestions"]
+        assert never.call_count == 0
+
+    async def test_refresh_true_forces_recompute(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_two_members_citing_w1(db_session, test_user)
+
+        with patch(
+            "app.services.openalex_client.fetch_works_batch", new=self._w1_batch()
+        ):
+            await client.get(
+                f"/v1/collections/{col.id}/recommendations", headers=auth_headers
+            )
+
+        # ?refresh=true bypasses the fresh cache and recomputes.
+        refresh_batch = self._w1_batch()
+        with patch("app.services.openalex_client.fetch_works_batch", new=refresh_batch):
+            r = await client.get(
+                f"/v1/collections/{col.id}/recommendations?refresh=true",
+                headers=auth_headers,
+            )
+        assert r.status_code == 200
+        assert refresh_batch.call_count == 1
+
+    async def test_membership_change_invalidates_cache(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        col = await self._seed_two_members_citing_w1(db_session, test_user)
+
+        with patch(
+            "app.services.openalex_client.fetch_works_batch", new=self._w1_batch()
+        ):
+            await client.get(
+                f"/v1/collections/{col.id}/recommendations", headers=auth_headers
+            )
+
+        # Adding a member marks the recommendations row stale (membership hook).
+        new_pdf = await create_test_pdf(
+            db_session, user_id=test_user.id, title="New", filename="new.pdf"
+        )
+        await db_session.commit()
+        add_resp = await client.post(
+            f"/v1/collections/{col.id}/pdfs",
+            params={"pdf_id": str(new_pdf.id)},
+            headers=auth_headers,
+        )
+        assert add_resp.status_code == 200
+
+        # Next GET must recompute (OpenAlex called again).
+        after_change = self._w1_batch()
+        with patch("app.services.openalex_client.fetch_works_batch", new=after_change):
+            r = await client.get(
+                f"/v1/collections/{col.id}/recommendations", headers=auth_headers
+            )
+        assert r.status_code == 200
+        assert after_change.call_count == 1
+
+
+class TestExportMarkdownTldr:
+    """Task 10: Markdown export appends a TL;DR line per summarized paper."""
+
+    async def test_markdown_includes_tldr_only_for_summarized(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        summarized = await create_test_pdf(
+            db_session, user_id=test_user.id, title="T1", filename="t1.pdf"
+        )
+        plain = await create_test_pdf(
+            db_session, user_id=test_user.id, title="T2", filename="t2.pdf"
+        )
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="Export", position=0
+        )
+        for p in (summarized, plain):
+            await create_test_pdf_collection(
+                db_session, pdf_id=p.id, collection_id=col.id
+            )
+            await create_test_citation(
+                db_session,
+                pdf_id=p.id,
+                user_id=test_user.id,
+                title=p.title,
+                authors="Author",
+                year=2024,
+            )
+        db_session.add(
+            PdfSummary(
+                pdf_id=summarized.id,
+                user_id=test_user.id,
+                status="complete",
+                tldr="Key finding here",
+            )
+        )
+        await db_session.commit()
+
+        response = await client.get(
+            f"/v1/collections/{col.id}/export?format=markdown", headers=auth_headers
+        )
+        assert response.status_code == 200
+        body = response.text
+        assert "TL;DR: Key finding here" in body
+        # Exactly one TL;DR line (the un-summarized paper has none).
+        assert body.count("TL;DR:") == 1
+
+
+class TestDuplicatesCap:
+    """Task 11: the duplicate-pair limit is a setting."""
+
+    async def test_max_pairs_setting_bounds_results(
+        self, client: AsyncClient, auth_headers, db_session, test_user, monkeypatch
+    ) -> None:
+        from app.core.config import settings as _settings
+
+        monkeypatch.setattr(_settings, "DUPLICATE_MAX_PAIRS", 1)
+        emb = [0.01] * 1024
+        col = await create_test_collection(
+            db_session, user_id=test_user.id, name="Dups", position=0
+        )
+        for i in range(3):
+            pdf = await create_test_pdf(
+                db_session, user_id=test_user.id, title=f"D{i}", filename=f"d{i}.pdf"
+            )
+            await create_test_pdf_collection(
+                db_session, pdf_id=pdf.id, collection_id=col.id
+            )
+            db_session.add(
+                PdfSummary(
+                    pdf_id=pdf.id,
+                    user_id=test_user.id,
+                    status="complete",
+                    paper_embedding=emb,
+                )
+            )
+        await db_session.commit()
+
+        response = await client.get(
+            f"/v1/collections/{col.id}/duplicates", headers=auth_headers
+        )
+        assert response.status_code == 200
+        # Three identical papers => 3 candidate pairs, but the cap trims to 1.
+        assert len(response.json()["pairs"]) == 1

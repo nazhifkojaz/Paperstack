@@ -31,8 +31,10 @@ _TLDR_MAX_CHARS = 300
 
 # Pairwise cosine similarity self-join over a collection's paper embeddings,
 # above a floor (per-node top-k pruning happens in Python). Mirrors
-# ``_DUPLICATES_SQL`` but unbounded (no LIMIT) and without the title columns —
-# a full self-join is trivial at <=150 nodes and the HNSW index cannot help it.
+# ``_DUPLICATES_SQL`` but without the title columns. Both endpoints are bounded
+# to the kept node ids (``:node_ids``) so a large collection does not compute
+# ~O(members^2) cosine pairs on Neon only to discard everything past the
+# GRAPH_MAX_NODES cap — the pairs are restricted to the truncated set up front.
 _GRAPH_PAIRS_SQL = sql_text(
     """
     SELECT a.pdf_id AS pdf_a_id, b.pdf_id AS pdf_b_id,
@@ -45,6 +47,8 @@ _GRAPH_PAIRS_SQL = sql_text(
     JOIN pdf_collections pcb ON pcb.pdf_id = b.pdf_id
         AND pcb.collection_id = :cid
     WHERE a.user_id = :uid
+      AND a.pdf_id = ANY(:node_ids)
+      AND b.pdf_id = ANY(:node_ids)
       AND a.paper_embedding IS NOT NULL
       AND b.paper_embedding IS NOT NULL
       AND 1 - (a.paper_embedding <=> b.paper_embedding) >= :threshold
@@ -89,15 +93,39 @@ def _select_semantic_edges(pair_rows, node_ids: set, top_k: int) -> list[dict]:
     ]
 
 
+def _prune_shared_edges(shared_edges: list[dict], top_k: int) -> list[dict]:
+    """Keep each node's ``top_k`` strongest shared-reference edges (by Jaccard).
+
+    Mirrors ``_select_semantic_edges``' per-node top-k so a densely
+    co-referencing collection cannot emit an O(n^2) ``shared`` edge set. An edge
+    survives if it is in *either* endpoint's top-k; the ``(source, target)`` pair
+    is the stable edge key.
+    """
+    incident: dict = defaultdict(list)
+    for e in shared_edges:
+        key = (e["source"], e["target"])
+        incident[e["source"]].append((e["weight"], key))
+        incident[e["target"]].append((e["weight"], key))
+
+    survivors: set = set()
+    for entries in incident.values():
+        entries.sort(key=lambda x: x[0], reverse=True)
+        for _weight, key in entries[:top_k]:
+            survivors.add(key)
+
+    return [e for e in shared_edges if (e["source"], e["target"]) in survivors]
+
+
 def _build_ref_edges(
-    nodes: dict, jaccard_floor: float
+    nodes: dict, jaccard_floor: float, shared_top_k: int
 ) -> tuple[list[dict], list[dict]]:
     """Citation + shared-reference edges from cached OpenAlex references.
 
     - ``cites``: directed A->B where B's ``openalex_id`` is in A's referenced
-      set (the not-found sentinel is never a valid target).
+      set (the not-found sentinel is never a valid target). Uncapped — factual
+      and sparse.
     - ``shared``: undirected, Jaccard over the two referenced sets >= floor
-      (weight = jaccard).
+      (weight = jaccard), then pruned to each node's ``shared_top_k`` strongest.
 
     Both edge kinds are emitted even when a pair has both — the frontend toggles
     edge types independently.
@@ -148,7 +176,7 @@ def _build_ref_edges(
                         "weight": round(jaccard, 4),
                     }
                 )
-    return citation_edges, shared_edges
+    return citation_edges, _prune_shared_edges(shared_edges, shared_top_k)
 
 
 async def run_graph_build(collection_id: uuid.UUID, user_id: uuid.UUID) -> None:
@@ -282,6 +310,7 @@ async def run_graph_build(collection_id: uuid.UUID, user_id: uuid.UUID) -> None:
                         "cid": str(collection_id),
                         "uid": str(user_id),
                         "threshold": settings.GRAPH_SEMANTIC_EDGE_FLOOR,
+                        "node_ids": list(nodes.keys()),
                     },
                 )
             ).all()
@@ -294,7 +323,7 @@ async def run_graph_build(collection_id: uuid.UUID, user_id: uuid.UUID) -> None:
 
         # Phase 4: citation + shared-ref edges (pure Python, no extra queries).
         citation_edges, shared_edges = _build_ref_edges(
-            nodes, settings.GRAPH_SHARED_REF_JACCARD
+            nodes, settings.GRAPH_SHARED_REF_JACCARD, settings.GRAPH_SHARED_TOP_K
         )
         edges = semantic_edges + citation_edges + shared_edges
 

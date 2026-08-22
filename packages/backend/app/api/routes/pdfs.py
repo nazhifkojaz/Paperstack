@@ -42,6 +42,7 @@ from app.schemas.pdf import (
     PdfUrlCheckResponse,
 )
 from app.services import pdf_metadata
+from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.pdf_download_service import pdf_download_service
 from app.services.indexing_service import IndexingService
 from app.services.storage.factory import get_storage_backend
@@ -471,6 +472,10 @@ async def delete_pdf(
     if _has_stored_content(pdf):
         backend = await get_storage_backend(current_user, db)
         await backend.delete(_storage_file_id(pdf), pdf.filename)
+
+    # Mark derived collection analysis stale while the pdf_collections rows
+    # still exist (they cascade-delete with the PDF below).
+    await mark_collections_stale_for_pdf(db, pdf_id, current_user.id)
 
     await db.delete(pdf)
     await db.commit()

@@ -72,6 +72,9 @@ class Settings(BaseSettings):
 
     # Near-duplicate detection threshold (cosine similarity) for collections.
     DUPLICATE_SIMILARITY_THRESHOLD: float = 0.95
+    # Cap on near-duplicate pairs returned per collection (bounds the pgvector
+    # self-join result set on large collections).
+    DUPLICATE_MAX_PAIRS: int = 20
 
     # Collection knowledge graph (Phase 5, C1). Nodes are papers, edges are
     # semantic similarity + citation/shared-reference links, built server-side
@@ -80,6 +83,9 @@ class Settings(BaseSettings):
     GRAPH_SEMANTIC_EDGE_FLOOR: float = 0.40
     GRAPH_SEMANTIC_TOP_K: int = 5
     GRAPH_SHARED_REF_JACCARD: float = 0.15
+    # Per-node top-k cap on shared-reference edges (mirrors the semantic top-k;
+    # `cites` edges stay uncapped — they are factual and sparse).
+    GRAPH_SHARED_TOP_K: int = 5
 
     # OpenRouter reasoning (thinking) mode
     OPENROUTER_REASONING_ENABLED: bool = True

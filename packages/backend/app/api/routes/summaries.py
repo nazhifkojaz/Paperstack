@@ -13,6 +13,7 @@ from app.core.http_client import HTTPClientState
 from app.db.models import Pdf, PdfSummary, User
 from app.schemas.summary import PdfSummaryResponse, PdfSummaryUpdate
 from app.services import summary_service
+from app.services.insight_service import mark_collections_stale_for_pdf
 
 router = APIRouter()
 
@@ -63,7 +64,9 @@ async def generate_summary(
             .with_for_update()
         )
     ).scalar_one()
-    if row.status == "generating":
+    if row.status == "generating" and not summary_service.is_summary_stale_generating(
+        row
+    ):
         raise HTTPException(
             status_code=409, detail="Summary generation already in progress."
         )
@@ -138,6 +141,9 @@ async def update_summary(
         setattr(row, field, value)
         edited.add(field)
     row.edited_fields = sorted(edited)
+
+    # A manual cell edit changes the inputs to derived collection analysis.
+    await mark_collections_stale_for_pdf(db, pdf_id, current_user.id)
 
     await db.commit()
     await db.refresh(row)

@@ -318,6 +318,60 @@ class TestRunGraphBuild:
         assert fresh.status == "failed"
         assert fresh.error_message is not None
 
+    async def test_edges_bounded_to_kept_nodes_when_truncated(
+        self, db_session, test_user, monkeypatch
+    ):
+        # All three papers share an identical embedding, so without the
+        # node_ids bind the pairs SQL would emit edges touching the dropped
+        # (oldest) node. Every edge endpoint must be a kept node id.
+        self._patch_session(monkeypatch, db_session)
+        monkeypatch.setattr(graph_service.settings, "GRAPH_MAX_NODES", 2)
+        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        collection, pdfs = await self._seed(
+            db_session,
+            test_user,
+            [
+                {"title": "oldest", "embedding": _sim_vec(), "added_at": base},
+                {
+                    "title": "middle",
+                    "embedding": _sim_vec(),
+                    "added_at": base + timedelta(minutes=1),
+                },
+                {
+                    "title": "newest",
+                    "embedding": _sim_vec(),
+                    "added_at": base + timedelta(minutes=2),
+                },
+            ],
+        )
+        await self._seed_graph_row(db_session, collection, test_user)
+
+        fresh = await self._run_and_reload(db_session, collection, test_user)
+        kept_ids = {n["id"] for n in fresh.payload["nodes"]}
+        assert str(pdfs[0].id) not in kept_ids  # oldest dropped
+        for e in fresh.payload["edges"]:
+            assert e["source"] in kept_ids
+            assert e["target"] in kept_ids
+
+
+class TestPruneSharedEdges:
+    """Per-node top-k pruning of shared-reference edges (Task 12)."""
+
+    def test_keeps_strongest_per_node(self):
+        a, b, c = "a", "b", "c"
+        edges = [
+            {"source": a, "target": b, "type": "shared", "weight": 0.9},
+            {"source": a, "target": c, "type": "shared", "weight": 0.8},
+            {"source": b, "target": c, "type": "shared", "weight": 0.7},
+        ]
+        pruned = graph_service._prune_shared_edges(edges, top_k=1)
+        pairs = {(e["source"], e["target"]) for e in pruned}
+        # a-b is a's & b's top-1; a-c is c's top-1; b-c is nobody's top-1.
+        assert (a, b) in pairs
+        assert (a, c) in pairs
+        assert (b, c) not in pairs
+        assert len(pruned) == 2
+
 
 class TestSelectSemanticEdges:
     """Pure top-k selection logic (no DB / no canvas)."""

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import select
@@ -14,6 +14,7 @@ from app.db.engine import SessionLocal
 from app.db.models import Pdf, PdfChunk, PdfSummary, User
 from app.services.exceptions import IndexingError
 from app.services.indexing_service import IndexingService
+from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.llm_service import LLMService, SUMMARY_FIELDS
 from app.services.pdf_download_service import pdf_download_service
 from app.services.pdf_text_utils import extract_summary_source_text
@@ -22,6 +23,26 @@ logger = logging.getLogger(__name__)
 
 # Fields the LLM writes; used to respect edited_fields on regeneration.
 _GENERATED_FIELDS = SUMMARY_FIELDS + ("key_claims",)
+
+# Recovery window for a summary stuck in 'generating'. Jobs are process-local
+# asyncio tasks, so a restart mid-generation would otherwise brick the row
+# forever (permanent 409). Mirrors _INSIGHT_STALE_THRESHOLD.
+SUMMARY_STALE_THRESHOLD = timedelta(minutes=10)
+
+
+def is_summary_stale_generating(row: PdfSummary) -> bool:
+    """True when a ``generating`` row is stuck and safe to re-trigger.
+
+    A row is considered stuck when it has been ``generating`` with an
+    ``updated_at`` older than :data:`SUMMARY_STALE_THRESHOLD` — far above normal
+    single-paper generation time, so a genuinely-running job is never disturbed
+    (and the run-side ``status != "generating"`` guards handle supersession).
+    """
+    if row.status != "generating":
+        return False
+    if row.updated_at is None:
+        return False  # freshly reserved; treat as running
+    return row.updated_at < datetime.now(timezone.utc) - SUMMARY_STALE_THRESHOLD
 
 
 async def compute_paper_embedding(
@@ -156,6 +177,9 @@ async def run_generation(
             row.error_message = None
             row.model = model
             row.generated_at = datetime.now(timezone.utc)
+            # The summary content changed — any collection insight derived from
+            # it (synthesis / gaps / graph) is now serving pre-change data.
+            await mark_collections_stale_for_pdf(db, pdf_id, user_id)
             await db.commit()
     except IndexingError as exc:
         await _mark_failed(pdf_id, user_id, str(exc))

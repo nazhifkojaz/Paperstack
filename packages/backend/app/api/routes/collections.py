@@ -47,6 +47,52 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+def _split_comma_names(segment: str) -> list[str]:
+    """Split a comma-delimited author segment defensively.
+
+    ``citation_extractor`` writes two comma shapes: the Crossref / OpenLibrary
+    paths join *full* names (``"John Doe, Jane Smith"``), while the raw PDF
+    ``/Author`` metadata often carries ``"Last, First"`` fragments. When every
+    fragment contains a space we treat them as full names; otherwise we pair
+    fragments as ``"Last, First"`` so a single author is not exploded into two.
+    """
+    frags = [f.strip() for f in segment.split(",") if f.strip()]
+    if len(frags) <= 1:
+        return frags
+    if all(" " in f for f in frags):
+        return frags
+    paired: list[str] = []
+    i = 0
+    while i < len(frags):
+        if i + 1 < len(frags):
+            paired.append(f"{frags[i]}, {frags[i + 1]}")
+            i += 2
+        else:
+            paired.append(frags[i])
+            i += 1
+    return paired
+
+
+def _split_authors(raw: str | None) -> list[str]:
+    """Best-effort author-list split over the formats citations are stored in.
+
+    Prefers an explicit ``;`` separator, then ``" and "`` / ``" & "``, then a
+    comma split with ``Last, First`` pairing (see :func:`_split_comma_names`).
+    """
+    s = (raw or "").strip()
+    if not s:
+        return []
+    if ";" in s:
+        return [a.strip() for a in s.split(";") if a.strip()]
+    parts = re.split(r"\s+(?:and|&)\s+", s)
+    if len(parts) > 1:
+        out: list[str] = []
+        for part in parts:
+            out.extend(_split_comma_names(part))
+        return out
+    return _split_comma_names(s)
+
+
 async def _is_descendant(
     db: AsyncSession, ancestor_id: uuid.UUID, target_id: uuid.UUID
 ) -> bool:
@@ -293,9 +339,13 @@ async def export_collection(
         raise HTTPException(status_code=404, detail="Collection not found")
 
     rows = await db.execute(
-        select(Pdf, Citation)
+        select(Pdf, Citation, PdfSummary)
         .join(PdfCollection, PdfCollection.pdf_id == Pdf.id)
         .outerjoin(Citation, Citation.pdf_id == Pdf.id)
+        .outerjoin(
+            PdfSummary,
+            (PdfSummary.pdf_id == Pdf.id) & (PdfSummary.user_id == current_user.id),
+        )
         .where(
             PdfCollection.collection_id == collection_id,
             Pdf.user_id == current_user.id,
@@ -308,7 +358,7 @@ async def export_collection(
             status_code=404, detail="No papers found in this collection"
         )
 
-    citations = [c for _, c in pairs if c is not None]
+    citations = [c for _, c, _ in pairs if c is not None]
     total = len(pairs)
     missing = total - len(citations)
 
@@ -333,7 +383,7 @@ async def export_collection(
         if missing > 0:
             lines.append(f"{missing} of {total} papers had no citation.")
             lines.append("")
-        for pdf, citation in pairs:
+        for pdf, citation, summary in pairs:
             if citation:
                 title = citation.title or pdf.title
                 authors = citation.authors or ""
@@ -344,6 +394,9 @@ async def export_collection(
                 lines.append(f"- **{title}** — {authors} ({year_str}){doi_str}")
             else:
                 lines.append(f"- {pdf.title}")
+            tldr = (summary.tldr or "").strip() if summary else ""
+            if tldr:
+                lines.append(f"  - TL;DR: {tldr}")
         export_text = "\n".join(lines)
         return Response(
             content=export_text,
@@ -394,7 +447,10 @@ async def get_collection_overview(
 
     if pdf_ids:
         citation_rows = await db.execute(
-            select(Citation).where(Citation.pdf_id.in_(pdf_ids))
+            select(Citation).where(
+                Citation.pdf_id.in_(pdf_ids),
+                Citation.user_id == current_user.id,
+            )
         )
         citations = citation_rows.scalars().all()
 
@@ -405,11 +461,8 @@ async def get_collection_overview(
         for c in citations:
             if c.year:
                 year_counts[c.year] += 1
-            if c.authors:
-                for author in c.authors.split(","):
-                    cleaned = author.strip()
-                    if cleaned:
-                        author_counts[cleaned] += 1
+            for author in _split_authors(c.authors):
+                author_counts[author] += 1
 
         year_distribution = dict(sorted(year_counts.items()))
 
@@ -438,8 +491,8 @@ async def get_collection_overview(
             year = c.year if c else None
             first_author = None
             if c and c.authors:
-                first_seg = c.authors.split(",")[0].strip()
-                first_author = first_seg or None
+                names = _split_authors(c.authors)
+                first_author = names[0] if names else None
             papers.append(
                 {
                     "id": str(p.id),
@@ -536,7 +589,10 @@ async def bulk_summarize_collection(
             candidates.append(pid)
         elif row.status == "complete":
             skipped_complete += 1
-        # 'generating' is silently skipped (neither queued nor an error).
+        elif summary_service.is_summary_stale_generating(row):
+            # Stuck mid-generation (e.g. process died on restart) — retryable.
+            candidates.append(pid)
+        # A fresh 'generating' row is silently skipped (still in progress).
 
     if not candidates:
         return BulkSummarizeResponse(
@@ -933,7 +989,7 @@ _DUPLICATES_SQL = sql_text(
       AND b.paper_embedding IS NOT NULL
       AND 1 - (a.paper_embedding <=> b.paper_embedding) >= :threshold
     ORDER BY similarity DESC
-    LIMIT 20
+    LIMIT :max_pairs
     """
 )
 
@@ -955,6 +1011,7 @@ async def get_collection_duplicates(
             "cid": str(collection_id),
             "uid": str(current_user.id),
             "threshold": settings.DUPLICATE_SIMILARITY_THRESHOLD,
+            "max_pairs": settings.DUPLICATE_MAX_PAIRS,
         },
     )
     pairs = [
@@ -971,14 +1028,43 @@ async def get_collection_duplicates(
 @router.get("/{collection_id}/recommendations")
 async def get_collection_recommendations(
     collection_id: uuid.UUID,
+    refresh: bool = False,
     db: AsyncSession = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> dict:
-    """Suggest works frequently cited by this collection but not in it."""
+    """Suggest works frequently cited by this collection but not in it.
+
+    Cached as a ``CollectionInsight(kind='recommendations')`` row: a fresh
+    (non-stale) cache is served with **zero** OpenAlex calls. Membership changes
+    mark the row stale (add/remove hooks + ``mark_collections_stale_for_pdf``);
+    ``?refresh=true`` forces a recompute. Recompute is synchronous and bounded —
+    backfill and metadata resolution are each batched at <=50 ids/request.
+
+    The payload shape is identical to the pre-cache response with ``is_stale``
+    and ``generated_at`` surfaced alongside it (the frontend change is additive).
+    """
     from app.core.config import settings
     from app.services import openalex_client
 
     await _load_owned_collection(db, collection_id, current_user.id)
+
+    # 0. Serve a fresh cache without touching OpenAlex.
+    cached = await insight_service._get_insight_row(
+        db, collection_id, "recommendations"
+    )
+    if (
+        cached is not None
+        and cached.status == "complete"
+        and not cached.is_stale
+        and not refresh
+    ):
+        return {
+            **(cached.payload or {}),
+            "is_stale": False,
+            "generated_at": (
+                cached.generated_at.isoformat() if cached.generated_at else None
+            ),
+        }
 
     # 1. Members with their DOI (Citation.doi, falling back to Pdf.doi when
     #    citation extraction hasn't been run) and PdfSummary row. One query
@@ -1061,8 +1147,8 @@ async def get_collection_recommendations(
             continue
         ranked.append((w, k))
 
-    # 5. Response — EXACTLY this shape (frontend types depend on it).
-    return {
+    # 5. Payload — EXACTLY this shape (frontend types depend on it).
+    payload = {
         "suggestions": [
             {
                 "openalex_id": w.openalex_id,
@@ -1077,4 +1163,40 @@ async def get_collection_recommendations(
         "papers_total": paper_count,
         "papers_with_refs": with_refs_count,
         "papers_without_doi": no_doi_count,
+    }
+
+    # 6. Cache the payload. Insert-or-lock so concurrent recomputes don't trip
+    #    the (collection_id, kind) unique constraint; last writer wins.
+    await db.execute(
+        pg_insert(CollectionInsight)
+        .values(
+            collection_id=collection_id,
+            user_id=current_user.id,
+            kind="recommendations",
+            status="generating",
+        )
+        .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
+    )
+    row = (
+        await db.execute(
+            select(CollectionInsight).where(
+                CollectionInsight.collection_id == collection_id,
+                CollectionInsight.kind == "recommendations",
+            )
+        )
+    ).scalar_one()
+    generated_at = datetime.now(timezone.utc)
+    row.status = "complete"
+    row.progress_pct = 100
+    row.is_stale = False
+    row.error_message = None
+    row.payload = payload
+    row.model = None
+    row.generated_at = generated_at
+    await db.commit()
+
+    return {
+        **payload,
+        "is_stale": False,
+        "generated_at": generated_at.isoformat(),
     }

@@ -132,8 +132,12 @@ def select_backfill_targets(
     """Pick members needing an OpenAlex lookup, as ``(pdf_id, normalized_doi)``.
 
     ``members`` is ``(pdf_id, raw_doi_or_none, existing_openalex_id_or_none)``.
-    A member with no DOI, or whose ``openalex_id`` is already set (a real id OR
-    the not-found sentinel), is skipped. Capped at ``cap`` targets.
+    A member with no DOI, or already resolved to a *real* ``openalex_id``, is
+    skipped. Rows carrying the not-found sentinel are re-included so a later
+    DOI fix (citation re-extraction, manual edit) can recover the OpenAlex link
+    on the next backfill — which, after recommendations caching, only runs on an
+    explicit rebuild / stale-cache recompute (bounded, batched). Capped at
+    ``cap`` targets.
     """
     targets: list[tuple[uuid.UUID, str]] = []
     for pdf_id, doi, openalex_id in members:
@@ -141,7 +145,7 @@ def select_backfill_targets(
             break
         if not doi:
             continue
-        if openalex_id is not None:
+        if openalex_id is not None and openalex_id != _OPENALEX_NOT_FOUND:
             continue
         targets.append((pdf_id, normalize_doi(doi)))
     return targets
