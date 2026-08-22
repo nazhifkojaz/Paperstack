@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -229,3 +230,198 @@ class TestRunInsight:
         assert fresh.status == "failed"
         assert fresh.error_message is not None
         assert "parsing" in fresh.error_message.lower()
+
+    async def test_skipped_over_cap_counted(self, db_session, test_user, monkeypatch):
+        # With the bundle cap below the complete-summary count, the capped-off
+        # papers are reported in skipped_over_cap (distinct from no-summary).
+        collection, pdfs = await self._seed_collection(db_session, test_user, n=3)
+        row = CollectionInsight(
+            collection_id=collection.id,
+            user_id=test_user.id,
+            kind="synthesis",
+            status="generating",
+        )
+        db_session.add(row)
+        await db_session.flush()
+        self._patch_session(monkeypatch, db_session)
+        monkeypatch.setattr(insight_service, "MAX_BUNDLE_PAPERS", 2)
+
+        monkeypatch.setattr(
+            insight_service.LLMService,
+            "generate_collection_synthesis",
+            AsyncMock(return_value={"synthesis": "s", "themes": []}),
+        )
+
+        await insight_service.run_insight(
+            collection_id=collection.id,
+            user_id=test_user.id,
+            collection_name="Test Collection",
+            kind="synthesis",
+            paper_refs=[(p.id, p.title, 2020) for p in pdfs],
+            total_members=3,
+            provider="openrouter",
+            api_key="key",
+            model=None,
+            llm_client=MagicMock(),
+        )
+
+        fresh = (
+            await db_session.execute(
+                select(CollectionInsight).where(
+                    CollectionInsight.collection_id == collection.id,
+                )
+            )
+        ).scalar_one()
+        assert fresh.status == "complete"
+        assert fresh.payload["paper_count"] == 2
+        assert fresh.payload["skipped_over_cap"] == 1
+        assert fresh.payload["skipped_no_summary"] == 0
+
+    async def test_transient_llm_error_retried_once(
+        self, db_session, test_user, monkeypatch
+    ):
+        # A single transport blip is retried and succeeds — no manual re-trigger.
+        collection, pdfs = await self._seed_collection(db_session, test_user, n=2)
+        row = CollectionInsight(
+            collection_id=collection.id,
+            user_id=test_user.id,
+            kind="synthesis",
+            status="generating",
+        )
+        db_session.add(row)
+        await db_session.flush()
+        self._patch_session(monkeypatch, db_session)
+        monkeypatch.setattr(insight_service, "_INSIGHT_RETRY_DELAY_SECONDS", 0)
+
+        call = AsyncMock(
+            side_effect=[
+                httpx.ConnectError("blip"),
+                {"synthesis": "recovered", "themes": []},
+            ]
+        )
+        monkeypatch.setattr(
+            insight_service.LLMService, "generate_collection_synthesis", call
+        )
+
+        await insight_service.run_insight(
+            collection_id=collection.id,
+            user_id=test_user.id,
+            collection_name="Test Collection",
+            kind="synthesis",
+            paper_refs=[(pdfs[0].id, "Paper 0", 2020), (pdfs[1].id, "Paper 1", 2021)],
+            total_members=2,
+            provider="openrouter",
+            api_key="key",
+            model=None,
+            llm_client=MagicMock(),
+        )
+
+        fresh = (
+            await db_session.execute(
+                select(CollectionInsight).where(
+                    CollectionInsight.collection_id == collection.id,
+                )
+            )
+        ).scalar_one()
+        assert call.await_count == 2
+        assert fresh.status == "complete"
+        assert fresh.payload["synthesis"] == "recovered"
+
+    async def test_persistent_llm_error_marks_failed(
+        self, db_session, test_user, monkeypatch
+    ):
+        # Transport errors on every attempt still fail (after exhausting retries).
+        collection, pdfs = await self._seed_collection(db_session, test_user, n=2)
+        row = CollectionInsight(
+            collection_id=collection.id,
+            user_id=test_user.id,
+            kind="synthesis",
+            status="generating",
+        )
+        db_session.add(row)
+        await db_session.flush()
+        self._patch_session(monkeypatch, db_session)
+        monkeypatch.setattr(insight_service, "_INSIGHT_RETRY_DELAY_SECONDS", 0)
+
+        call = AsyncMock(side_effect=httpx.ConnectError("down"))
+        monkeypatch.setattr(
+            insight_service.LLMService, "generate_collection_synthesis", call
+        )
+
+        await insight_service.run_insight(
+            collection_id=collection.id,
+            user_id=test_user.id,
+            collection_name="Test Collection",
+            kind="synthesis",
+            paper_refs=[(pdfs[0].id, "Paper 0", 2020), (pdfs[1].id, "Paper 1", 2021)],
+            total_members=2,
+            provider="openrouter",
+            api_key="key",
+            model=None,
+            llm_client=MagicMock(),
+        )
+
+        fresh = (
+            await db_session.execute(
+                select(CollectionInsight).where(
+                    CollectionInsight.collection_id == collection.id,
+                )
+            )
+        ).scalar_one()
+        assert call.await_count == insight_service._INSIGHT_LLM_ATTEMPTS
+        assert fresh.status == "failed"
+
+
+@pytest.mark.asyncio
+class TestMarkCollectionsStaleForPdf:
+    """Task 2: shared, user-scoped stale-marking helper."""
+
+    async def test_marks_only_member_collections_and_owning_user(
+        self, db_session, test_user, test_user_2
+    ):
+        pdf = Pdf(user_id=test_user.id, title="P", filename="p.pdf")
+        db_session.add(pdf)
+        await db_session.flush()
+
+        col_member = Collection(user_id=test_user.id, name="Member")
+        col_other = Collection(user_id=test_user.id, name="NonMember")
+        db_session.add_all([col_member, col_other])
+        await db_session.flush()
+        db_session.add(PdfCollection(pdf_id=pdf.id, collection_id=col_member.id))
+
+        # col_member: synthesis owned by test_user, gaps owned by test_user_2
+        # (cross-user, must NOT be flipped). col_other: does not contain the pdf.
+        owned = CollectionInsight(
+            collection_id=col_member.id,
+            user_id=test_user.id,
+            kind="synthesis",
+            status="complete",
+            is_stale=False,
+        )
+        cross_user = CollectionInsight(
+            collection_id=col_member.id,
+            user_id=test_user_2.id,
+            kind="gaps",
+            status="complete",
+            is_stale=False,
+        )
+        non_member = CollectionInsight(
+            collection_id=col_other.id,
+            user_id=test_user.id,
+            kind="synthesis",
+            status="complete",
+            is_stale=False,
+        )
+        db_session.add_all([owned, cross_user, non_member])
+        await db_session.flush()
+
+        await insight_service.mark_collections_stale_for_pdf(
+            db_session, pdf.id, test_user.id
+        )
+        await db_session.flush()
+
+        for row in (owned, cross_user, non_member):
+            await db_session.refresh(row)
+        assert owned.is_stale is True  # member collection, owning user
+        assert cross_user.is_stale is False  # user-scoped out
+        assert non_member.is_stale is False  # pdf not a member

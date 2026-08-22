@@ -72,6 +72,20 @@ class Settings(BaseSettings):
 
     # Near-duplicate detection threshold (cosine similarity) for collections.
     DUPLICATE_SIMILARITY_THRESHOLD: float = 0.95
+    # Cap on near-duplicate pairs returned per collection (bounds the pgvector
+    # self-join result set on large collections).
+    DUPLICATE_MAX_PAIRS: int = 20
+
+    # Collection knowledge graph (Phase 5, C1). Nodes are papers, edges are
+    # semantic similarity + citation/shared-reference links, built server-side
+    # and rendered client-side. Tunable without code changes.
+    GRAPH_MAX_NODES: int = 150
+    GRAPH_SEMANTIC_EDGE_FLOOR: float = 0.40
+    GRAPH_SEMANTIC_TOP_K: int = 5
+    GRAPH_SHARED_REF_JACCARD: float = 0.15
+    # Per-node top-k cap on shared-reference edges (mirrors the semantic top-k;
+    # `cites` edges stay uncapped — they are factual and sparse).
+    GRAPH_SHARED_TOP_K: int = 5
 
     # OpenRouter reasoning (thinking) mode
     OPENROUTER_REASONING_ENABLED: bool = True
@@ -116,18 +130,28 @@ class Settings(BaseSettings):
     HYBRID_SEMANTIC_WEIGHT: float = 0.7
     HYBRID_KEYWORD_WEIGHT: float = 0.3
 
-    # Optional cross-encoder reranker (second retrieval stage). None = disabled
-    # (behaviour identical to the pre-reranker path). When set, retrieval pulls a
+    # Cross-encoder reranker (second retrieval stage). Retrieval pulls a
     # RERANKER_POOL_K candidate pool via hybrid search and re-orders it before
-    # truncating to top_k. RERANKER_BACKEND selects the implementation:
-    # "openrouter" calls OpenRouter /v1/rerank (no extra deps; e.g.
-    # "cohere/rerank-v3.5"); "local" loads a HuggingFace cross-encoder via
+    # truncating to top_k. Set RERANKER_MODEL to None to disable entirely
+    # (behaviour identical to the pre-reranker path).
+    #
+    # RERANKER_BACKEND selects the implementation: "openrouter" calls OpenRouter
+    # /v1/rerank (no extra deps); "local" loads a HuggingFace cross-encoder via
     # torch + sentence-transformers (lazy, e.g. "BAAI/bge-reranker-v2-m3").
+    #
+    # Default is voyageai/rerank-2.5-lite: billed per *token* ($0.02/M) rather
+    # than per search, ~$0.45/1k chat messages at POOL_K=50 and ~400-token
+    # chunks. Note the per-token model means cost scales with RERANKER_POOL_K,
+    # unlike Cohere's flat per-search pricing. Voyage bills
+    # (query_tokens x n_docs) + sum(doc_tokens).
+    #
     # RERANKER_FALLBACK_MODEL is consulted only on a 402 (out of credits) from
-    # the primary model — a :free slug keeps rerank alive when credits run out.
-    RERANKER_MODEL: str | None = None
+    # the primary model — the :free slug keeps rerank alive when credits run
+    # out. Nemotron is a vision-RAG reranker used here on text only, so treat it
+    # as degraded-mode quality, not a peer of the primary.
+    RERANKER_MODEL: str | None = "voyageai/rerank-2.5-lite"
     RERANKER_BACKEND: str = "openrouter"
-    RERANKER_FALLBACK_MODEL: str | None = None
+    RERANKER_FALLBACK_MODEL: str | None = "nvidia/llama-nemotron-rerank-vl-1b-v2:free"
     RERANKER_POOL_K: int = 50
 
     # In collection chat, cap how many pool candidates a single PDF may

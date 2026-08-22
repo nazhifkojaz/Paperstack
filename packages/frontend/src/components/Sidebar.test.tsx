@@ -178,6 +178,39 @@ describe('Sidebar', () => {
     expect(screen.getByRole('button', { name: 'First' })).not.toHaveClass('font-medium');
   });
 
+  it('issues exactly one PATCH when Enter is followed by the unmount blur', async () => {
+    // Keep the mutation pending so the input stays mounted through the blur —
+    // this deterministically reproduces the Enter-then-blur double fire that
+    // the submitted-ref guard collapses into a single PATCH.
+    let resolveRename: () => void = () => {};
+    const mutateAsync = vi.fn(
+      () => new Promise<void>((resolve) => { resolveRename = resolve; }),
+    );
+    mockUseUpdateCollection.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync,
+      isPending: false,
+    } as unknown as ReturnType<typeof useUpdateCollection>);
+    mockUseCollections.mockReturnValue({ data: projects } as unknown as ReturnType<typeof useCollections>);
+    renderAt('/library');
+
+    openMenu('First');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+
+    const input = await screen.findByDisplayValue('First');
+    fireEvent.change(input, { target: { value: 'Renamed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+
+    // The guard collapses Enter + the unmount blur into a single PATCH for
+    // this collection (without it, blur fires a second identical PATCH).
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: '1' }));
+
+    resolveRename();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+  });
+
   it('does not navigate when deleting a non-active collection', async () => {
     mockUseCollections.mockReturnValue({ data: projects } as unknown as ReturnType<typeof useCollections>);
     renderAt('/library/collection/1/overview');

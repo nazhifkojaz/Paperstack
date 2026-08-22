@@ -206,7 +206,7 @@ class TestLLMSettings:
         assert resp.status_code == 200
         models = {m["id"]: m for m in resp.json()["models"]}
         assert models["anthropic/claude-fable-5"]["requires_byok"] is True
-        assert models["openai/gpt-oss-120b:free"]["requires_byok"] is False
+        assert models["nvidia/nemotron-3.5-lightning:free"]["requires_byok"] is False
         assert (
             models["nvidia/nemotron-3-ultra-550b-a55b:free"]["requires_byok"] is False
         )
@@ -272,7 +272,7 @@ class TestLLMSettings:
         resp = await client.patch(
             "/v1/settings/llm-preferences",
             json={
-                "conversation_model": "openai/gpt-oss-120b:free",
+                "conversation_model": "nvidia/nemotron-3.5-lightning:free",
                 "analysis_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
             },
             headers=auth_headers,
@@ -280,7 +280,7 @@ class TestLLMSettings:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["conversation_model"] == "openai/gpt-oss-120b:free"
+        assert data["conversation_model"] == "nvidia/nemotron-3.5-lightning:free"
         assert data["analysis_model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
         assert data["openrouter_key_mode"] == "app"
 

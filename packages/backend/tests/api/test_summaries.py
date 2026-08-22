@@ -1,7 +1,7 @@
 """API-level tests for per-paper summary routes (B1)."""
 
 import asyncio
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from httpx import AsyncClient
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -102,6 +102,45 @@ class TestGenerateSummary:
         )
 
         assert response.status_code == 409
+
+    async def test_post_stale_generating_retriggers(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ):
+        # A row stuck 'generating' past the staleness window (e.g. the process
+        # died mid-generation) is re-triggerable instead of 409-ing forever.
+        setup_http_client_mocks()
+        pdf = await create_test_pdf(
+            db_session, user_id=test_user.id, title="Stuck", filename="stuck.pdf"
+        )
+        db_session.add(
+            PdfSummary(
+                pdf_id=pdf.id,
+                user_id=test_user.id,
+                status="generating",
+                updated_at=datetime.now(timezone.utc) - timedelta(minutes=15),
+            )
+        )
+        await db_session.commit()
+
+        create_task_stub = make_create_task_stub(asyncio.create_task, "run_generation")
+        with (
+            patch(
+                "app.api.routes.summaries.resolve_api_key_with_quota",
+                new_callable=AsyncMock,
+            ) as mock_resolve,
+            patch("app.api.routes.summaries.asyncio.create_task") as mock_create_task,
+        ):
+            mock_resolve.side_effect = _make_quota_decrementing_resolve()
+            mock_create_task.side_effect = create_task_stub
+
+            response = await client.post(
+                f"/v1/pdfs/{pdf.id}/summary",
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 202
+        assert response.json()["status"] == "generating"
+        assert len(create_task_stub.background_tasks) == 1
 
     async def test_409_does_not_resolve_or_consume_quota(
         self, client: AsyncClient, auth_headers, db_session, test_user

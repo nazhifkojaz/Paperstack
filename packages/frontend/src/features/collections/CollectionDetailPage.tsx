@@ -1,32 +1,56 @@
-import { useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { useCollectionOverview, useCollections } from '@/api/collections';
+import { lazy, Suspense } from 'react';
+import { useParams, Link, useSearchParams } from 'react-router-dom';
+import { useCollectionOverview, useCollections, useExportCollection } from '@/api/collections';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
 import { ComparisonMatrix } from './ComparisonMatrix';
 import { InsightsTab } from './InsightsTab';
 import { CollectionTimeline } from './CollectionTimeline';
 import { DuplicatesBanner } from './DuplicatesBanner';
 import { DiscoverTab } from './DiscoverTab';
 
-function ComingSoon({ name }: { name: string }) {
-    return (
-        <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-            <p className="text-lg font-medium">{name}</p>
-            <p className="text-sm mt-1">Coming soon</p>
-        </div>
-    );
-}
+const GraphTab = lazy(() => import('./GraphTab'));
+
+const TAB_VALUES = [
+    'overview',
+    'compare',
+    'timeline',
+    'graph',
+    'insights',
+    'discover',
+];
 
 export function CollectionDetailPage() {
     const { collectionId } = useParams<{ collectionId: string }>();
     const { data: overview, isLoading, isError } = useCollectionOverview(collectionId ?? null);
     const { data: allCollections = [] } = useCollections();
     const collection = allCollections.find((c) => c.id === collectionId);
-    const [activeTab, setActiveTab] = useState('overview');
+    const exportCollection = useExportCollection();
+
+    // Tab state lives in the URL so Graph/Compare/Insights are deep-linkable
+    // and refresh-stable (?tab=graph).
+    const [searchParams, setSearchParams] = useSearchParams();
+    const tabParam = searchParams.get('tab');
+    const activeTab = tabParam && TAB_VALUES.includes(tabParam) ? tabParam : 'overview';
+    const setActiveTab = (value: string) => {
+        setSearchParams(
+            (prev) => {
+                const next = new URLSearchParams(prev);
+                next.set('tab', value);
+                return next;
+            },
+            { replace: true },
+        );
+    };
 
     if (isError) {
         return (
@@ -54,7 +78,7 @@ export function CollectionDetailPage() {
                 </div>
 
                 <Tabs value={activeTab} onValueChange={setActiveTab}>
-                    <TabsList>
+                    <TabsList className="max-w-full justify-start overflow-x-auto">
                         <TabsTrigger value="overview">Overview</TabsTrigger>
                         <TabsTrigger value="compare">Compare</TabsTrigger>
                         <TabsTrigger value="timeline">Timeline</TabsTrigger>
@@ -72,6 +96,45 @@ export function CollectionDetailPage() {
                             </div>
                         ) : overview ? (
                             <div className="space-y-6 mt-4">
+                                <div className="flex justify-end">
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                className="gap-1.5"
+                                                disabled={exportCollection.isPending}
+                                            >
+                                                <Download className="h-3.5 w-3.5" />
+                                                Export
+                                            </Button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end">
+                                            <DropdownMenuItem
+                                                onClick={() =>
+                                                    exportCollection.mutate({
+                                                        id: collectionId!,
+                                                        format: 'bibtex',
+                                                        name: collection?.name,
+                                                    })
+                                                }
+                                            >
+                                                Export BibTeX
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                onClick={() =>
+                                                    exportCollection.mutate({
+                                                        id: collectionId!,
+                                                        format: 'markdown',
+                                                        name: collection?.name,
+                                                    })
+                                                }
+                                            >
+                                                Export Markdown
+                                            </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
+                                </div>
                                 <DuplicatesBanner collectionId={collectionId!} />
                                 <div className="grid grid-cols-2 gap-4">
                                     <div className="rounded-lg border bg-card p-4">
@@ -162,7 +225,11 @@ export function CollectionDetailPage() {
                     </TabsContent>
 
                     <TabsContent value="graph">
-                        <ComingSoon name="Graph" />
+                        <Suspense
+                            fallback={<Skeleton className="h-[520px] w-full mt-4" />}
+                        >
+                            <GraphTab collectionId={collectionId!} />
+                        </Suspense>
                     </TabsContent>
 
                     <TabsContent value="insights">

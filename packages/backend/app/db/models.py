@@ -467,7 +467,7 @@ class CollectionInsight(Base):
     __table_args__ = (
         UniqueConstraint("collection_id", "kind", name="uq_collection_insight_kind"),
         CheckConstraint(
-            "kind IN ('synthesis', 'gaps', 'graph', 'comparison')",
+            "kind IN ('synthesis', 'gaps', 'graph', 'comparison', 'recommendations')",
             name="ck_collection_insight_kind",
         ),
         CheckConstraint(

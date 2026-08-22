@@ -1,15 +1,16 @@
 """Collection-level insight generation (Phase 3: synthesis + gaps)."""
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.engine import SessionLocal
-from app.db.models import CollectionInsight, PdfSummary
+from app.db.models import CollectionInsight, PdfCollection, PdfSummary
 from app.services.llm_service import LLMService
 
 logger = logging.getLogger(__name__)
@@ -17,6 +18,42 @@ logger = logging.getLogger(__name__)
 # Cap the bundle at 20 papers and ~1200 chars per paper block.
 MAX_BUNDLE_PAPERS = 20
 _MAX_BLOCK_CHARS = 1200
+
+# One-shot retry for transient LLM transport errors (a single OpenRouter blip
+# shouldn't cost the user a manual re-trigger + quota). Only transport errors
+# are retried — parse failures (ValueError) fall straight through to _mark_failed.
+_INSIGHT_LLM_ATTEMPTS = 2
+_INSIGHT_RETRY_DELAY_SECONDS = 1.0
+
+
+async def mark_collections_stale_for_pdf(
+    db: AsyncSession, pdf_id: uuid.UUID, user_id: uuid.UUID
+) -> None:
+    """Mark every insight row of the collections containing ``pdf_id`` stale.
+
+    One user-scoped UPDATE over the insight rows of every collection the PDF
+    belongs to (``collection_id IN (SELECT collection_id FROM pdf_collections
+    WHERE pdf_id = ...)``). Covers all insight kinds (synthesis / gaps / graph /
+    recommendations), so PDF deletion, summary (re)generation, and summary cell
+    edits no longer leave derived analysis serving pre-change data.
+
+    Does NOT commit — the caller owns the transaction so this piggybacks on the
+    mutating operation's commit. When called before ``db.delete(pdf)`` the
+    ``pdf_collections`` rows still exist, so the subquery still resolves.
+    """
+    member_collections = (
+        select(PdfCollection.collection_id)
+        .where(PdfCollection.pdf_id == pdf_id)
+        .scalar_subquery()
+    )
+    await db.execute(
+        update(CollectionInsight)
+        .where(
+            CollectionInsight.collection_id.in_(member_collections),
+            CollectionInsight.user_id == user_id,
+        )
+        .values(is_stale=True)
+    )
 
 
 async def _get_insight_row(
@@ -147,27 +184,44 @@ async def run_insight(
             await db.commit()
 
         # Phase 2: LLM call (no DB session held across the network call).
+        # Retried once on transport errors; parse/kind ValueErrors propagate.
         llm_svc = LLMService(http_client=llm_client)
-        if kind == "synthesis":
-            raw = await llm_svc.generate_collection_synthesis(
-                collection_name=collection_name,
-                papers_bundle=bundle,
-                paper_count=paper_count,
-                provider=provider,
-                api_key=api_key,
-                model=model,
-            )
-        elif kind == "gaps":
-            raw = await llm_svc.generate_collection_gaps(
-                collection_name=collection_name,
-                papers_bundle=bundle,
-                paper_count=paper_count,
-                provider=provider,
-                api_key=api_key,
-                model=model,
-            )
-        else:
-            raise ValueError(f"Unknown insight kind: {kind}")
+        raw = None
+        for attempt in range(_INSIGHT_LLM_ATTEMPTS):
+            try:
+                if kind == "synthesis":
+                    raw = await llm_svc.generate_collection_synthesis(
+                        collection_name=collection_name,
+                        papers_bundle=bundle,
+                        paper_count=paper_count,
+                        provider=provider,
+                        api_key=api_key,
+                        model=model,
+                    )
+                elif kind == "gaps":
+                    raw = await llm_svc.generate_collection_gaps(
+                        collection_name=collection_name,
+                        papers_bundle=bundle,
+                        paper_count=paper_count,
+                        provider=provider,
+                        api_key=api_key,
+                        model=model,
+                    )
+                else:
+                    raise ValueError(f"Unknown insight kind: {kind}")
+                break
+            except httpx.HTTPError:
+                if attempt + 1 >= _INSIGHT_LLM_ATTEMPTS:
+                    raise
+                logger.warning(
+                    "Insight LLM call failed (attempt %d/%d), retrying: "
+                    "collection_id=%s kind=%s",
+                    attempt + 1,
+                    _INSIGHT_LLM_ATTEMPTS,
+                    collection_id,
+                    kind,
+                )
+                await asyncio.sleep(_INSIGHT_RETRY_DELAY_SECONDS)
 
         # Phase 3: resolve chips and persist.
         async with SessionLocal() as db:
@@ -176,12 +230,17 @@ async def run_insight(
                 return
 
             skipped_no_summary = max(total_members - len(paper_refs), 0)
+            # Papers dropped because the bundle is capped at MAX_BUNDLE_PAPERS
+            # (paper_refs already excludes summary-less members, so this is a
+            # distinct count from skipped_no_summary).
+            skipped_over_cap = max(len(paper_refs) - MAX_BUNDLE_PAPERS, 0)
             if kind == "synthesis":
                 payload = {
                     "synthesis": raw["synthesis"],
                     "themes": _resolve_chips(raw["themes"], effective_refs),
                     "paper_count": paper_count,
                     "skipped_no_summary": skipped_no_summary,
+                    "skipped_over_cap": skipped_over_cap,
                 }
             else:
                 payload = {
@@ -192,6 +251,7 @@ async def run_insight(
                     "lineages": _resolve_chips(raw["lineages"], effective_refs),
                     "paper_count": paper_count,
                     "skipped_no_summary": skipped_no_summary,
+                    "skipped_over_cap": skipped_over_cap,
                 }
 
             row.status = "complete"

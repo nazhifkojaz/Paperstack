@@ -4,7 +4,6 @@ import { Loader2, RefreshCw, Zap, Circle, GitBranch } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ApiError } from '@/api/client';
 import {
     useCollectionInsight,
     useGenerateInsight,
@@ -13,23 +12,27 @@ import {
     InsightKind,
     InsightTheme,
 } from '@/api/collectionInsights';
+import { relativeTime, isFewerThanTwoError, STALE_BADGE_CLASS } from './insightFormat';
 
-function relativeTime(iso: string | null): string {
-    if (!iso) return '';
-    const then = new Date(iso).getTime();
-    const now = Date.now();
-    const diff = Math.max(0, now - then);
-    const mins = Math.floor(diff / 60_000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    const days = Math.floor(hrs / 24);
-    return `${days}d ago`;
-}
-
-function isFewerThanTwoError(error: unknown): boolean {
-    return error instanceof ApiError && error.status === 400;
+function SkippedNote({ payload }: { payload: CollectionInsight['payload'] }) {
+    if (!payload) return null;
+    const overCap = payload.skipped_over_cap ?? 0;
+    const noSummary = payload.skipped_no_summary ?? 0;
+    if (overCap === 0 && noSummary === 0) return null;
+    const parts: string[] = [];
+    if (overCap > 0) {
+        parts.push(
+            `${overCap} ${overCap === 1 ? 'paper' : 'papers'} beyond the 20-paper analysis cap`,
+        );
+    }
+    if (noSummary > 0) {
+        parts.push(
+            `${noSummary} without a summary`,
+        );
+    }
+    return (
+        <p className="text-xs text-muted-foreground">Excluded: {parts.join(' · ')}.</p>
+    );
 }
 
 function GenerateError({
@@ -86,10 +89,7 @@ function InsightHeader({
                     </span>
                 )}
                 {insight.is_stale && (
-                    <Badge
-                        variant="outline"
-                        className="border-amber-500/40 text-amber-600 bg-amber-500/10"
-                    >
+                    <Badge variant="outline" className={STALE_BADGE_CLASS}>
                         Outdated — collection changed
                     </Badge>
                 )}
@@ -199,6 +199,7 @@ function InsightSection({
                 onRegenerate={handleGenerate}
                 regeneratePending={generate.isPending}
             />
+            <SkippedNote payload={insight.payload} />
             {generate.isError && (
                 <GenerateError
                     error={generate.error}

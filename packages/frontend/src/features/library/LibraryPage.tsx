@@ -236,6 +236,7 @@ export function LibraryPage() {
                                     onDelete={handleDeleteClick}
                                     onManageProjects={setManageProjectsPdf}
                                     onAddPdf={() => setAddPdfOpen(true)}
+                                    collectionId={selectedProjectId}
                                 />
                             ) : (
                                 <PdfList

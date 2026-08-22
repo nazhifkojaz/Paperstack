@@ -15,7 +15,12 @@ vi.mock('./client', () => ({
   apiFetchBlob: vi.fn(),
 }))
 
+vi.mock('@/lib/download-utils', () => ({
+  downloadBlob: vi.fn(),
+}))
+
 const { apiFetch, apiFetchBlob } = await import('./client')
+const { downloadBlob } = await import('@/lib/download-utils')
 
 function createTestWrapper() {
   const queryClient = new QueryClient({
@@ -125,6 +130,7 @@ describe('collections API hooks', () => {
         ['collection-comparison', 'col1'],
         ['collection-summaries', 'col1'],
         ['collection-insight', 'col1'],
+        ['collection-graph', 'col1'],
         ['collection-recommendations', 'col1'],
         ['collection-duplicates', 'col1'],
       ])
@@ -157,6 +163,36 @@ describe('collections API hooks', () => {
       await result.current.mutateAsync({ id: 'col1', format: 'markdown' })
 
       expect(apiFetchBlob).toHaveBeenCalledWith('/collections/col1/export?format=markdown')
+    })
+
+    it('downloads with a slugified collection name as the filename', async () => {
+      const mockBlob = new Blob(['@article{test}'], { type: 'text/plain' })
+      vi.mocked(apiFetchBlob).mockResolvedValueOnce(mockBlob)
+
+      const { result } = renderHook(() => useExportCollection(), {
+        wrapper: createWrapper(),
+      })
+
+      await result.current.mutateAsync({
+        id: 'col1',
+        format: 'bibtex',
+        name: 'My Great Papers!',
+      })
+
+      expect(downloadBlob).toHaveBeenCalledWith(mockBlob, 'my-great-papers.bib')
+    })
+
+    it('falls back to "collection" when no name is given', async () => {
+      const mockBlob = new Blob(['# Collection'], { type: 'text/markdown' })
+      vi.mocked(apiFetchBlob).mockResolvedValueOnce(mockBlob)
+
+      const { result } = renderHook(() => useExportCollection(), {
+        wrapper: createWrapper(),
+      })
+
+      await result.current.mutateAsync({ id: 'col1', format: 'markdown' })
+
+      expect(downloadBlob).toHaveBeenCalledWith(mockBlob, 'collection.md')
     })
   })
 })

@@ -1,17 +1,45 @@
 """Tests for the OpenAlex client (C2 related-work recommender)."""
 
+import uuid
+
 import pytest
 import respx
 from httpx import Response
 
 from app.services.openalex_client import (
+    _OPENALEX_NOT_FOUND,
     _parse_work,
     fetch_works_by_dois,
     fetch_works_batch,
     normalize_doi,
+    select_backfill_targets,
 )
 
 _BASE_URL = "https://api.openalex.org"
+
+
+class TestSelectBackfillTargets:
+    def test_skips_no_doi_and_resolved_but_retries_sentinel(self):
+        # Row layout: (pdf_id, raw_doi, existing_openalex_id).
+        no_doi = (uuid.uuid4(), None, None)
+        unresolved = (uuid.uuid4(), "10.1/unres", None)
+        resolved = (uuid.uuid4(), "10.1/real", "W123")
+        sentinel = (uuid.uuid4(), "10.1/fixed", _OPENALEX_NOT_FOUND)
+
+        targets = select_backfill_targets(
+            [no_doi, unresolved, resolved, sentinel], cap=25
+        )
+        picked = {pid for pid, _ in targets}
+
+        # Unresolved and sentinel rows are (re)checked; no-DOI/resolved skipped.
+        assert unresolved[0] in picked
+        assert sentinel[0] in picked
+        assert no_doi[0] not in picked
+        assert resolved[0] not in picked
+
+    def test_respects_cap(self):
+        rows = [(uuid.uuid4(), f"10.1/{i}", None) for i in range(30)]
+        assert len(select_backfill_targets(rows, cap=5)) == 5
 
 
 def _work_payload(

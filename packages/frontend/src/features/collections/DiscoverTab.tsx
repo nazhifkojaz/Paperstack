@@ -1,9 +1,14 @@
 import { useState } from 'react';
-import { Telescope, ExternalLink, Copy, RefreshCw } from 'lucide-react';
+import { Telescope, ExternalLink, Copy, RefreshCw, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useCollectionRecommendations } from '@/api/collectionRecommendations';
+import {
+    useCollectionRecommendations,
+    useRefreshCollectionRecommendations,
+    RecommendationsResponse,
+} from '@/api/collectionRecommendations';
+import { relativeTime, STALE_BADGE_CLASS } from './insightFormat';
 
 function formatAuthors(authors: string[]): string {
     if (authors.length === 0) return '';
@@ -12,12 +17,58 @@ function formatAuthors(authors: string[]): string {
     return `${authors.slice(0, 3).join(', ')} +${extra}`;
 }
 
+function SuggestionsHeader({
+    count,
+    data,
+    onRefresh,
+    refreshing,
+}: {
+    count: number;
+    data: RecommendationsResponse | undefined;
+    onRefresh: () => void;
+    refreshing: boolean;
+}) {
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold">Suggested papers ({count})</h3>
+                {data?.generated_at && (
+                    <span className="text-xs text-muted-foreground">
+                        Updated {relativeTime(data.generated_at)}
+                    </span>
+                )}
+                {data?.is_stale && (
+                    <Badge variant="outline" className={STALE_BADGE_CLASS}>
+                        Outdated — collection changed
+                    </Badge>
+                )}
+            </div>
+            <Button
+                variant="ghost"
+                size="sm"
+                className="gap-1.5"
+                onClick={onRefresh}
+                disabled={refreshing}
+            >
+                {refreshing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                Refresh
+            </Button>
+        </div>
+    );
+}
+
 export function DiscoverTab({ collectionId }: { collectionId: string }) {
     const [armed, setArmed] = useState(false);
     const { data, isLoading, isError, refetch } = useCollectionRecommendations(
         collectionId,
         armed,
     );
+    const refresh = useRefreshCollectionRecommendations(collectionId);
+    const handleRefresh = () => refresh.mutate();
 
     // State 1 — empty / not yet armed (first visit).
     if (!armed) {
@@ -83,18 +134,12 @@ export function DiscoverTab({ collectionId }: { collectionId: string }) {
     if (papersWithRefs === 0) {
         return (
             <div className="mt-4 space-y-4">
-                <div className="flex items-center justify-between">
-                    <h3 className="font-semibold">Suggested papers (0)</h3>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="gap-1.5"
-                        onClick={() => refetch()}
-                    >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Refresh
-                    </Button>
-                </div>
+                <SuggestionsHeader
+                    count={0}
+                    data={data}
+                    onRefresh={handleRefresh}
+                    refreshing={refresh.isPending}
+                />
                 <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
                     <p className="text-sm">
                         None of the papers in this collection have a DOI with
@@ -108,18 +153,12 @@ export function DiscoverTab({ collectionId }: { collectionId: string }) {
     if (suggestions.length === 0) {
         return (
             <div className="mt-4 space-y-4">
-                <div className="flex items-center justify-between">
-                    <h3 className="font-semibold">Suggested papers (0)</h3>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="gap-1.5"
-                        onClick={() => refetch()}
-                    >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Refresh
-                    </Button>
-                </div>
+                <SuggestionsHeader
+                    count={0}
+                    data={data}
+                    onRefresh={handleRefresh}
+                    refreshing={refresh.isPending}
+                />
                 <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
                     <p className="text-sm">No strong suggestions yet.</p>
                     <p className="text-sm mt-1">
@@ -135,20 +174,12 @@ export function DiscoverTab({ collectionId }: { collectionId: string }) {
     // State 3 — results.
     return (
         <div className="mt-4 space-y-4">
-            <div className="flex items-center justify-between">
-                <h3 className="font-semibold">
-                    Suggested papers ({suggestions.length})
-                </h3>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={() => refetch()}
-                >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Refresh
-                </Button>
-            </div>
+            <SuggestionsHeader
+                count={suggestions.length}
+                data={data}
+                onRefresh={handleRefresh}
+                refreshing={refresh.isPending}
+            />
             <p className="text-sm text-muted-foreground">
                 Based on references from {papersWithRefs} of {papersTotal}{' '}
                 papers.
