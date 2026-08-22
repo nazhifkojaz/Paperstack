@@ -41,7 +41,7 @@ function DuplicatesContent({
                 className="flex items-center gap-2 font-semibold text-sm w-full text-left"
                 onClick={() => setExpanded((v) => !v)}
             >
-                <TriangleAlert className="h-4 w-4 text-amber-600" />
+                <TriangleAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <span>
                     Possible duplicates ({pairs.length})
                 </span>
@@ -98,7 +98,7 @@ function PairRow({
 
     return (
         <div className="rounded-md border border-amber-500/20 bg-card/50 p-3">
-            <p className="text-xs font-medium text-amber-700 mb-2">
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-400 mb-2">
                 {pct}% similar
             </p>
             <div className="grid sm:grid-cols-2 gap-3">

@@ -4,6 +4,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/EmptyState';
 import { LibraryEmptyState } from '@/features/onboarding/LibraryEmptyState';
 import { Search } from 'lucide-react';
+import { useCollectionSummaries } from '@/api/summaries';
 
 interface PdfGridProps {
     pdfs: Pdf[];
@@ -13,9 +14,17 @@ interface PdfGridProps {
     onManageProjects?: (pdf: Pdf) => void;
     searchQuery?: string;
     onAddPdf?: () => void;
+    collectionId?: string | null;
 }
 
-export const PdfGrid = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, searchQuery, onAddPdf }: PdfGridProps) => {
+export const PdfGrid = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, searchQuery, onAddPdf, collectionId }: PdfGridProps) => {
+    // In a collection view, surface which papers already have a summary using
+    // the existing per-collection summaries list query (no per-card fetch).
+    const { data: summaries } = useCollectionSummaries(collectionId ?? null);
+    const summarizedIds = new Set(
+        (summaries ?? []).filter((s) => s.status === 'complete').map((s) => s.pdf_id),
+    );
+
     if (isLoading) {
         return (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
@@ -62,6 +71,7 @@ export const PdfGrid = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, s
                     onDelete={onDelete}
                     onEdit={onEdit}
                     onManageProjects={onManageProjects}
+                    hasSummary={summarizedIds.has(pdf.id)}
                 />
             ))}
         </div>

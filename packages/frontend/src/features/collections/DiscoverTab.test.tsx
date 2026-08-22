@@ -4,6 +4,10 @@ import { DiscoverTab } from './DiscoverTab'
 
 vi.mock('@/api/collectionRecommendations', () => ({
     useCollectionRecommendations: vi.fn(),
+    useRefreshCollectionRecommendations: vi.fn(() => ({
+        mutate: vi.fn(),
+        isPending: false,
+    })),
 }))
 
 const { useCollectionRecommendations } = await import(

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { Folder, Library, Plus, FolderOpen, MessageSquare, MoreHorizontal, ChevronRight } from 'lucide-react';
 import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -129,6 +129,9 @@ export const Sidebar = ({ className }: SidebarProps) => {
 
     const [renameTarget, setRenameTarget] = useState<string | null>(null);
     const [renameValue, setRenameValue] = useState('');
+    // Enter fires handleRenameSubmit, then the input unmounts and its onBlur
+    // fires it a second time. This guard collapses that into one PATCH per edit.
+    const renameSubmittedRef = useRef(false);
 
     const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
@@ -195,6 +198,8 @@ export const Sidebar = ({ className }: SidebarProps) => {
         const indentPx = 4 + node.depth * 16;
 
         const handleRenameSubmit = async () => {
+            if (renameSubmittedRef.current) return;
+            renameSubmittedRef.current = true;
             if (renameValue.trim()) {
                 try {
                     await updateCollection.mutateAsync({
@@ -253,18 +258,19 @@ export const Sidebar = ({ className }: SidebarProps) => {
                                 Overview
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                                onClick={() => exportCollection.mutate({ id: node.id, format: 'bibtex' })}
+                                onClick={() => exportCollection.mutate({ id: node.id, format: 'bibtex', name: node.name })}
                             >
                                 Export BibTeX
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                                onClick={() => exportCollection.mutate({ id: node.id, format: 'markdown' })}
+                                onClick={() => exportCollection.mutate({ id: node.id, format: 'markdown', name: node.name })}
                             >
                                 Export Markdown
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                                 onClick={() => {
+                                    renameSubmittedRef.current = false;
                                     setRenameTarget(node.id);
                                     setRenameValue(node.name);
                                 }}
@@ -337,6 +343,8 @@ export const Sidebar = ({ className }: SidebarProps) => {
                                 if (e.key === 'Enter') {
                                     handleRenameSubmit();
                                 } else if (e.key === 'Escape') {
+                                    // Cancel: block the unmount's onBlur from submitting.
+                                    renameSubmittedRef.current = true;
                                     setRenameTarget(null);
                                 }
                             }}

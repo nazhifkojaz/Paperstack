@@ -14,9 +14,10 @@ interface PdfCardProps {
     onDelete?: (id: string) => void;
     onEdit?: (pdf: Pdf) => void;
     onManageProjects?: (pdf: Pdf) => void;
+    hasSummary?: boolean;
 }
 
-export const PdfCard = ({ pdf, onDelete, onEdit, onManageProjects }: PdfCardProps) => {
+export const PdfCard = ({ pdf, onDelete, onEdit, onManageProjects, hasSummary }: PdfCardProps) => {
     const navigate = useNavigate();
     const { isSelectionMode, selectedPdfIds, togglePdfSelection } = useLibraryStore();
     const isSelected = selectedPdfIds.has(pdf.id);
@@ -71,6 +72,17 @@ export const PdfCard = ({ pdf, onDelete, onEdit, onManageProjects }: PdfCardProp
                     <div className="absolute bottom-2 left-2 flex items-center gap-1 bg-background/80 backdrop-blur-sm rounded-full px-2 py-0.5 text-xs text-muted-foreground border">
                         <LinkIcon className="h-3 w-3" />
                         <span>Linked</span>
+                    </div>
+                )}
+
+                {/* "Has summary" indicator (collection view only) */}
+                {hasSummary && (
+                    <div
+                        className="absolute bottom-2 right-2 flex items-center gap-1 bg-background/80 backdrop-blur-sm rounded-full px-2 py-0.5 text-xs text-muted-foreground border"
+                        title="Has a generated summary"
+                    >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        <span>Summary</span>
                     </div>
                 )}
 

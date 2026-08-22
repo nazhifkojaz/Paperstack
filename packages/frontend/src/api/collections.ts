@@ -33,6 +33,7 @@ const invalidateCollectionMembershipQueries = (
     queryClient.invalidateQueries({ queryKey: ['collection-comparison', collectionId] });
     queryClient.invalidateQueries({ queryKey: ['collection-summaries', collectionId] });
     queryClient.invalidateQueries({ queryKey: ['collection-insight', collectionId] });
+    queryClient.invalidateQueries({ queryKey: ['collection-graph', collectionId] });
     queryClient.invalidateQueries({ queryKey: ['collection-recommendations', collectionId] });
     queryClient.invalidateQueries({ queryKey: ['collection-duplicates', collectionId] });
 };
@@ -140,14 +141,22 @@ export const useDeleteCollection = () => {
     });
 };
 
+const slugifyCollectionName = (name?: string): string => {
+    const slug = (name ?? '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    return slug || 'collection';
+};
+
 export const useExportCollection = () => {
-    return useMutation<Blob, Error, { id: string; format?: 'bibtex' | 'markdown' }>({
+    return useMutation<Blob, Error, { id: string; format?: 'bibtex' | 'markdown'; name?: string }>({
         mutationFn: async ({ id, format = 'bibtex' }) => {
             return apiFetchBlob(`/collections/${id}/export?format=${format}`);
         },
-        onSuccess: (blob, { format }) => {
+        onSuccess: (blob, { format, name }) => {
             const ext = format === 'markdown' ? 'md' : 'bib';
-            downloadBlob(blob, `collection.${ext}`);
+            downloadBlob(blob, `${slugifyCollectionName(name)}.${ext}`);
         },
         onError: (error) => {
             toast.error(error.message || 'Export failed');

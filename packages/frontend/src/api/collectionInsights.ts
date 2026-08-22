@@ -32,6 +32,7 @@ export interface CollectionInsight {
         lineages?: InsightCardItem[];
         paper_count?: number;
         skipped_no_summary?: number;
+        skipped_over_cap?: number;
     } | null;
     error_message: string | null;
     model: string | null;
