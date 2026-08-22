@@ -105,18 +105,15 @@ class ExplainService:
         user_prompt: str,
         model: Optional[str] = None,
     ) -> str:
-        if provider != "openrouter":
-            raise ValueError(f"Unknown provider: {provider}")
         kwargs: dict[str, Any] = {
             "system_prompt": system_prompt,
             "user_prompt": user_prompt,
             "api_key": api_key,
+            "model": model,
         }
-        if model:
-            kwargs["model"] = model
         if settings.OPENROUTER_REASONING_ENABLED:
             kwargs["reasoning_effort"] = settings.OPENROUTER_REASONING_EFFORT
-        return await self._llm_service.call_openrouter(**kwargs)
+        return await self._llm_service.call_llm(provider, **kwargs)
 
     async def explain_with_provider(
         self,

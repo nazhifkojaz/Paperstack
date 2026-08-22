@@ -44,7 +44,6 @@ interface QuotaInfo {
     has_own_key: boolean;
     providers: string[];
     openrouter_key_mode: 'app' | 'byok';
-    global_warning?: string | null;
 }
 
 interface ApiKeyCreate {

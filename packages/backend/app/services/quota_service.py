@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from typing import ClassVar, Literal
 from uuid import UUID
@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.db.models import UserApiKey, UserLLMPreferences, UserUsageQuota
 from app.services.exceptions import QuotaExhaustedError
-from app.services.openrouter_usage_service import openrouter_usage_service
 
 
 QuotaFeature = Literal[
@@ -36,11 +35,7 @@ class QuotaCheckResult:
     remaining: int
     reset_at: date | None
     was_reset: bool = False
-    global_warning: str | None = None
     unlimited: bool = False
-
-    def with_global_warning(self, warning: str | None) -> "QuotaCheckResult":
-        return replace(self, global_warning=warning)
 
 
 @dataclass(frozen=True)
@@ -59,7 +54,6 @@ class UserQuotaSnapshot:
     has_own_key: bool
     providers: list[str]
     openrouter_key_mode: str
-    global_warning: str | None = None
 
 
 _FEATURES: dict[QuotaFeature, QuotaFeatureConfig] = {
@@ -182,7 +176,6 @@ class QuotaService:
         )
         openrouter_key_mode = mode_result.scalar_one_or_none() or "app"
 
-        global_status = await openrouter_usage_service.get_status(db)
         return UserQuotaSnapshot(
             chat_remaining=quota.chat_uses_remaining,
             chat_total=settings.QUOTA_CHAT_DAILY,
@@ -198,7 +191,6 @@ class QuotaService:
             has_own_key=bool(providers),
             providers=providers,
             openrouter_key_mode=openrouter_key_mode,
-            global_warning=global_status.warning_message,
         )
 
     async def _insert_if_missing(self, user_id: UUID, db: AsyncSession) -> None:

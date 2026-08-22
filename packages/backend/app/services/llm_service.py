@@ -16,16 +16,15 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OPENCODE_BASE_URL = "https://opencode.ai/zen/go/v1"
 
 
-def _openrouter_model(
+def _model_entry(
     model_id: str,
     label: str,
     description: str,
-    requires_byok: bool | None = None,
+    requires_byok: bool,
 ) -> dict[str, str | bool]:
-    if requires_byok is None:
-        requires_byok = not model_id.endswith(":free")
     return {
         "id": model_id,
         "label": label,
@@ -34,22 +33,56 @@ def _openrouter_model(
     }
 
 
+def _opencode_model(
+    model_id: str, label: str, description: str
+) -> dict[str, str | bool]:
+    return _model_entry(model_id, label, description, requires_byok=False)
+
+
+def _openrouter_model(
+    model_id: str, label: str, description: str
+) -> dict[str, str | bool]:
+    return _model_entry(model_id, label, description, requires_byok=True)
+
+
+# Free-tier models served through the in-house OpenCode Go subscription.
+# Only Go models that speak the OpenAI chat/completions protocol are listed;
+# Go's /responses- and /messages-style models are out of scope.
+OPENCODE_MODELS = [
+    _opencode_model(
+        "deepseek-v4-flash",
+        "DeepSeek V4 Flash",
+        "DeepSeek's fast V4 Flash model (default)",
+    ),
+    _opencode_model(
+        "deepseek-v4-pro",
+        "DeepSeek V4 Pro",
+        "DeepSeek's V4 Pro model",
+    ),
+    _opencode_model(
+        "kimi-k3",
+        "Kimi K3",
+        "Moonshot AI's Kimi K3 model",
+    ),
+    _opencode_model(
+        "glm-5.3",
+        "GLM-5.3",
+        "Zhipu AI's GLM-5.3 model",
+    ),
+    _opencode_model(
+        "mimo-v2.5-pro",
+        "MiMo-V2.5-Pro",
+        "Xiaomi's MiMo V2.5 Pro model",
+    ),
+    _opencode_model(
+        "ox-alpha-free",
+        "Ox Alpha",
+        "Ox Alpha preview model (also the automatic fallback)",
+    ),
+]
+
+# BYOK-only models served through the user's own OpenRouter key.
 OPENROUTER_MODELS = [
-    _openrouter_model(
-        "nvidia/nemotron-3-super-120b-a12b:free",
-        "Nemotron 3 Super 120B",
-        "NVIDIA's Nemotron 3 Super model (default)",
-    ),
-    _openrouter_model(
-        "nvidia/nemotron-3.5-lightning:free",
-        "Nemotron 3.5 Lightning",
-        "NVIDIA's fast 1M-context model",
-    ),
-    _openrouter_model(
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "Nemotron 3 Ultra 550B",
-        "NVIDIA's ultra-scale Nemotron 3 model",
-    ),
     _openrouter_model(
         "anthropic/claude-fable-5",
         "Claude Fable 5",
@@ -97,13 +130,21 @@ OPENROUTER_MODELS = [
     ),
 ]
 
-FREE_MODELS = [m for m in OPENROUTER_MODELS if not m["requires_byok"]]
+FREE_MODELS = OPENCODE_MODELS
+OPENCODE_MODEL_IDS = {str(m["id"]) for m in OPENCODE_MODELS}
 OPENROUTER_MODEL_IDS = {str(m["id"]) for m in OPENROUTER_MODELS}
-OPENROUTER_BYOK_MODEL_IDS = {
-    str(m["id"]) for m in OPENROUTER_MODELS if m["requires_byok"]
-}
+OPENROUTER_BYOK_MODEL_IDS = OPENROUTER_MODEL_IDS
+ALL_MODEL_IDS = OPENCODE_MODEL_IDS | OPENROUTER_MODEL_IDS
 
 DEFAULT_FREE_MODEL = str(FREE_MODELS[0]["id"])
+# BYOK users without a model preference keep the pre-migration default; the
+# :free slug is valid on OpenRouter but intentionally not user-selectable.
+DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
+
+
+def default_model_for(provider: str) -> str:
+    return DEFAULT_FREE_MODEL if provider == "opencode" else DEFAULT_OPENROUTER_MODEL
+
 
 CATEGORY_DEFINITIONS = {
     "findings": "Key results, conclusions, statistical outcomes, novel contributions",
@@ -160,16 +201,47 @@ def _parse_highlights_json(raw_response: str | None) -> list[HighlightDict]:
     return highlights
 
 
-def _check_openrouter_error(data: dict) -> None:
-    """Check OpenRouter response for error objects and raise if found."""
-    if "error" in data:
-        err = data["error"]
-        logger.error("OpenRouter error response: %s", err)
-        error_msg = err.get("message", str(err))
-        metadata = err.get("metadata", {})
-        if metadata:
-            error_msg = f"{error_msg} | {metadata}"
-        raise LLMProviderError("openrouter", 0, error_msg)
+def _make_error_checker(provider: str) -> Callable[[dict], None]:
+    """Build a pre-check that raises on 200-with-error-body responses."""
+
+    def _check(data: dict) -> None:
+        if "error" in data:
+            err = data["error"]
+            logger.error("%s error response: %s", provider, err)
+            error_msg = err.get("message", str(err))
+            metadata = err.get("metadata", {})
+            if metadata:
+                error_msg = f"{error_msg} | {metadata}"
+            raise LLMProviderError(provider, 0, error_msg)
+
+    return _check
+
+
+_check_openrouter_error = _make_error_checker("openrouter")
+_check_opencode_error = _make_error_checker("opencode")
+
+
+def _default_reasoning_effort() -> str | None:
+    """Reasoning effort for OpenRouter calls; ignored by the OpenCode path."""
+    return (
+        settings.OPENROUTER_REASONING_EFFORT
+        if settings.OPENROUTER_REASONING_ENABLED
+        else None
+    )
+
+
+def _should_fall_back(exc: Exception) -> bool:
+    """True when an OpenCode failure is worth one retry on the fallback model.
+
+    Rate limits (dollar-cap exhaustion), timeouts (status 0), and server-side
+    errors qualify; other 4xx responses indicate a request bug and would fail
+    on the fallback model too.
+    """
+    if isinstance(exc, LLMRateLimitError):
+        return True
+    if isinstance(exc, LLMProviderError):
+        return exc.status_code in (0, 429) or exc.status_code >= 500
+    return False
 
 
 def _parse_queries_json(
@@ -415,7 +487,7 @@ class LLMService:
         system_prompt: str,
         user_prompt: str,
         api_key: str,
-        model: str = DEFAULT_FREE_MODEL,
+        model: str = DEFAULT_OPENROUTER_MODEL,
         reasoning_effort: str | None = None,
     ) -> str:
         """Call OpenRouter API (OpenAI-compatible) and return text content.
@@ -505,6 +577,81 @@ class LLMService:
             )
             return result
 
+    async def call_opencode(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        api_key: str,
+        model: str = DEFAULT_FREE_MODEL,
+    ) -> str:
+        """Call the OpenCode Go API (OpenAI-compatible) and return text content.
+
+        No reasoning parameter is sent — Go's support for it is unverified.
+        """
+        logger.info("Calling OpenCode %s (prompt: %d chars)", model, len(user_prompt))
+        self.last_reasoning_trace = None
+        result = await self._call_provider(
+            url=f"{OPENCODE_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json_body={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": 0.2,
+            },
+            extract_fn=lambda d: d["choices"][0]["message"]["content"],
+            provider_name="opencode",
+            pre_check_fn=_check_opencode_error,
+        )
+        logger.info("OpenCode responded successfully")
+        return result
+
+    async def call_llm(
+        self,
+        provider: str,
+        system_prompt: str,
+        user_prompt: str,
+        api_key: str,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> str:
+        """Provider dispatch for non-streaming calls.
+
+        reasoning_effort only applies on the OpenRouter path. OpenCode calls
+        retry once on settings.OPENCODE_FALLBACK_MODEL when rate-limited,
+        timed out, or 5xxed.
+        """
+        if provider == "openrouter":
+            return await self.call_openrouter(
+                system_prompt,
+                user_prompt,
+                api_key,
+                model=model or DEFAULT_OPENROUTER_MODEL,
+                reasoning_effort=reasoning_effort,
+            )
+        if provider == "opencode":
+            primary = model or DEFAULT_FREE_MODEL
+            try:
+                return await self.call_opencode(
+                    system_prompt, user_prompt, api_key, model=primary
+                )
+            except (LLMRateLimitError, LLMProviderError) as exc:
+                fallback = settings.OPENCODE_FALLBACK_MODEL
+                if not (fallback and fallback != primary and _should_fall_back(exc)):
+                    raise
+                logger.warning(
+                    "OpenCode %s failed (%s); retrying on fallback %s",
+                    primary,
+                    exc,
+                    fallback,
+                )
+                return await self.call_opencode(
+                    system_prompt, user_prompt, api_key, model=fallback
+                )
+        raise ValueError(f"Unknown provider: {provider}")
+
     # --- Streaming methods for chat ---
 
     async def _stream_openai_compatible(
@@ -536,7 +683,7 @@ class LLMService:
         system_prompt: str,
         messages: list[ChatMessageDict],
         api_key: str,
-        model: str = DEFAULT_FREE_MODEL,
+        model: str = DEFAULT_OPENROUTER_MODEL,
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenRouter (OpenAI-compatible SSE)."""
         async for token in self._stream_openai_compatible(
@@ -550,6 +697,78 @@ class LLMService:
             },
             provider_name="openrouter",
         ):
+            yield token
+
+    def stream_opencode(
+        self,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        api_key: str,
+        model: str = DEFAULT_FREE_MODEL,
+    ) -> AsyncIterator[str]:
+        """Stream tokens from OpenCode Go (OpenAI-compatible SSE)."""
+        return self._stream_openai_compatible(
+            url=f"{OPENCODE_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            payload={
+                "model": model,
+                "messages": [{"role": "system", "content": system_prompt}] + messages,
+                "temperature": 0.3,
+                "stream": True,
+            },
+            provider_name="opencode",
+        )
+
+    async def stream_llm(
+        self,
+        provider: str,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        api_key: str,
+        model: str | None = None,
+    ) -> AsyncIterator[str]:
+        """Provider dispatch for streaming calls.
+
+        OpenCode streams that fail before the first token (rate limit,
+        timeout, 5xx) are retried once on settings.OPENCODE_FALLBACK_MODEL.
+        Mid-stream failures are not retried — tokens already reached the
+        client.
+        """
+        if provider == "openrouter":
+            async for token in self.stream_openrouter(
+                system_prompt,
+                messages,
+                api_key,
+                model=model or DEFAULT_OPENROUTER_MODEL,
+            ):
+                yield token
+            return
+        if provider != "opencode":
+            raise ValueError(f"Unknown provider: {provider}")
+
+        primary = model or DEFAULT_FREE_MODEL
+        stream = self.stream_opencode(system_prompt, messages, api_key, model=primary)
+        try:
+            first = await anext(stream)
+        except StopAsyncIteration:
+            return
+        except (LLMRateLimitError, LLMProviderError) as exc:
+            fallback = settings.OPENCODE_FALLBACK_MODEL
+            if not (fallback and fallback != primary and _should_fall_back(exc)):
+                raise
+            logger.warning(
+                "OpenCode %s stream failed before first token (%s); "
+                "retrying on fallback %s",
+                primary,
+                exc,
+                fallback,
+            )
+            stream = self.stream_opencode(
+                system_prompt, messages, api_key, model=fallback
+            )
+        else:
+            yield first
+        async for token in stream:
             yield token
 
     async def extract_highlights_from_passages(
@@ -618,21 +837,14 @@ CRITICAL:
 --- PASSAGES ---
 {passages_block}"""
 
-        if provider == "openrouter":
-            reasoning_effort = (
-                settings.OPENROUTER_REASONING_EFFORT
-                if settings.OPENROUTER_REASONING_ENABLED
-                else None
-            )
-            raw = await self.call_openrouter(
-                system_prompt,
-                user_prompt,
-                api_key,
-                model=model or DEFAULT_FREE_MODEL,
-                reasoning_effort=reasoning_effort,
-            )
-        else:
-            raise ValueError(f"Unknown provider: {provider}")
+        raw = await self.call_llm(
+            provider,
+            system_prompt,
+            user_prompt,
+            api_key,
+            model=model,
+            reasoning_effort=_default_reasoning_effort(),
+        )
 
         return _parse_highlights_json(raw)
 
@@ -676,22 +888,17 @@ CRITICAL:
         )
 
         try:
-            if provider == "openrouter":
-                reasoning_effort = (
-                    settings.OPENROUTER_REASONING_EFFORT
-                    if settings.OPENROUTER_REASONING_ENABLED
-                    else None
-                )
-                raw = await self.call_openrouter(
-                    system_prompt,
-                    user_prompt,
-                    api_key,
-                    model=model or DEFAULT_FREE_MODEL,
-                    reasoning_effort=reasoning_effort,
-                )
-            else:
-                logger.warning("Unknown provider for query generation: %s", provider)
-                return {}
+            raw = await self.call_llm(
+                provider,
+                system_prompt,
+                user_prompt,
+                api_key,
+                model=model,
+                reasoning_effort=_default_reasoning_effort(),
+            )
+        except ValueError:
+            logger.warning("Unknown provider for query generation: %s", provider)
+            return {}
         except Exception:
             logger.exception("Failed to generate paper-specific queries")
             return {}
@@ -734,19 +941,13 @@ CRITICAL:
             "CRITICAL: use the paper's actual terminology; do not invent "
             "numbers or datasets not present in the text."
         )
-        if provider != "openrouter":
-            raise ValueError(f"Unknown provider: {provider}")
-        reasoning_effort = (
-            settings.OPENROUTER_REASONING_EFFORT
-            if settings.OPENROUTER_REASONING_ENABLED
-            else None
-        )
-        raw = await self.call_openrouter(
+        raw = await self.call_llm(
+            provider,
             system_prompt,
             user_prompt,
             api_key,
-            model=model or DEFAULT_FREE_MODEL,
-            reasoning_effort=reasoning_effort,
+            model=model,
+            reasoning_effort=_default_reasoning_effort(),
         )
         return _parse_summary_json(raw)
 
@@ -785,27 +986,21 @@ CRITICAL:
         api_key: str,
         model: str | None,
     ) -> str:
-        """Shared OpenRouter call for collection-level analysis.
+        """Shared LLM call for collection-level analysis.
 
         Both synthesis and gaps build their output contract, then delegate
-        here for the provider guard + reasoning + call_openrouter pattern.
+        here for the provider dispatch + reasoning pattern.
         """
         user_prompt = self._build_collection_user_prompt(
             collection_name, papers_bundle, output_contract
         )
-        if provider != "openrouter":
-            raise ValueError(f"Unknown provider: {provider}")
-        reasoning_effort = (
-            settings.OPENROUTER_REASONING_EFFORT
-            if settings.OPENROUTER_REASONING_ENABLED
-            else None
-        )
-        return await self.call_openrouter(
+        return await self.call_llm(
+            provider,
             self._COLLECTION_SYSTEM_PROMPT,
             user_prompt,
             api_key,
-            model=model or DEFAULT_FREE_MODEL,
-            reasoning_effort=reasoning_effort,
+            model=model,
+            reasoning_effort=_default_reasoning_effort(),
         )
 
     async def generate_collection_synthesis(

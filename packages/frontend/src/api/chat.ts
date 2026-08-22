@@ -65,7 +65,6 @@ interface ExplainResponse {
     note_content: string | null;
     metadata?: Record<string, unknown> | null;
     explain_paraphrase_remaining: number;
-    global_warning?: string | null;
     provider_fallback?: boolean;
 }
 
@@ -74,7 +73,6 @@ interface ParaphraseResponse {
     note_content: string | null;
     metadata?: Record<string, unknown> | null;
     explain_paraphrase_remaining: number;
-    global_warning?: string | null;
     provider_fallback?: boolean;
 }
 
@@ -173,7 +171,6 @@ export async function streamChat(params: {
     message: string;
     onToken: (token: string) => void;
     onDone: (messageId: string, chunks: ContextChunk[], providerFallback: boolean) => void;
-    onNotice?: (message: string) => void;
     onError: (err: Error) => void;
     signal?: AbortSignal;
 }): Promise<void> {
@@ -220,7 +217,6 @@ export async function streamChat(params: {
                     params.onError(new Error(data.error));
                     return;
                 }
-                if (data.notice) params.onNotice?.(data.notice);
                 if (data.token) params.onToken(data.token);
                 if (data.done) params.onDone(
                     data.message_id,

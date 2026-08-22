@@ -1643,5 +1643,4 @@ async def get_quota(
         has_own_key=snapshot.has_own_key,
         providers=snapshot.providers,
         openrouter_key_mode=snapshot.openrouter_key_mode,
-        global_warning=snapshot.global_warning,
     )

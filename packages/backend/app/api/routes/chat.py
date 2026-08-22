@@ -38,7 +38,7 @@ from app.services.exceptions import (
     LLMRateLimitError,
 )
 from app.services.explain_service import ExplainService
-from app.services.llm_service import DEFAULT_FREE_MODEL, LLMService
+from app.services.llm_service import LLMService, default_model_for
 from app.services.training_log_service import TrainingLogContext
 from app.services.vector_search_service import vector_search_service
 from app.schemas.chat import (
@@ -325,7 +325,7 @@ async def stream_message(
 
     training_log_context = None
     if settings.TRAINING_DATA_LOGGING_ENABLED:
-        effective_model = resolution.model or DEFAULT_FREE_MODEL
+        effective_model = resolution.model or default_model_for(resolution.provider)
         training_log_context = TrainingLogContext(
             user_id=current_user.id,
             conversation_id=conversation_id,
@@ -352,8 +352,6 @@ async def stream_message(
 
     # Stream response
     async def event_stream():
-        if quota_result.global_warning:
-            yield f"data: {json.dumps({'notice': quota_result.global_warning})}\n\n"
         async for event in orchestrator.stream_and_save(
             system_prompt=prepared_msgs.system_prompt,
             messages=prepared_msgs.messages,
@@ -515,7 +513,6 @@ async def explain_annotation(
         note_content=user_note,
         metadata=metadata,
         explain_paraphrase_remaining=quota_result.remaining,
-        global_warning=quota_result.global_warning,
     )
 
 
@@ -579,5 +576,4 @@ async def paraphrase_annotation(
         note_content=user_note,
         metadata=metadata,
         explain_paraphrase_remaining=quota_result.remaining,
-        global_warning=quota_result.global_warning,
     )

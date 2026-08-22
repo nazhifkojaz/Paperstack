@@ -98,16 +98,15 @@ async def resolve_api_key_with_quota(
     """Resolve API key for a feature, check quotas, raise HTTPException on errors.
 
     Queries UserLLMPreferences for the preferred model, resolves the key
-    via api_key_service, and decrements daily quotas for in-house OpenRouter.
-    With ``commit=False``, quota and global usage updates remain pending so the
-    caller can commit them atomically with its own reservation.
+    via api_key_service, and decrements daily quotas for in-house usage.
+    With ``commit=False``, the quota update remains pending so the caller
+    can commit it atomically with its own reservation.
     """
     from app.services.api_key_service import api_key_service
     from app.services.exceptions import (
         ApiKeyNotFoundError,
         QuotaExhaustedError,
     )
-    from app.services.openrouter_usage_service import openrouter_usage_service
     from app.services.quota_service import quota_service
 
     pref_column = _PREFERENCE_MAP[feature]
@@ -129,7 +128,7 @@ async def resolve_api_key_with_quota(
     except (QuotaExhaustedError, ApiKeyNotFoundError) as e:
         raise HTTPException(status_code=402, detail=str(e))
 
-    if not (resolution.is_in_house and resolution.provider == "openrouter"):
+    if not resolution.is_in_house:
         return resolution, quota_service.unlimited()
 
     try:
@@ -137,7 +136,6 @@ async def resolve_api_key_with_quota(
     except QuotaExhaustedError as exc:
         raise HTTPException(status_code=402, detail=str(exc))
 
-    global_status = await openrouter_usage_service.record_and_check(db)
     if commit:
         await db.commit()
-    return resolution, quota_result.with_global_warning(global_status.warning_message)
+    return resolution, quota_result

@@ -153,7 +153,6 @@ export function useChatStream({
                 conversationId,
                 message,
                 signal: abortController.signal,
-                onNotice: (msg) => toast.info(msg),
                 onToken: (token) => { appendToken(token); accumulatedContent += token; },
                 onDone: (messageId, chunks, providerFallback) => {
                     finalizeStreaming(messageId, chunks);

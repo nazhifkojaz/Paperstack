@@ -19,13 +19,13 @@ from app.core.config import settings
 from app.core.security import decrypt_token
 from app.db.models import User, UserApiKey, UserLLMPreferences
 from app.services.exceptions import ApiKeyNotFoundError
-from app.services.llm_service import OPENROUTER_BYOK_MODEL_IDS
+from app.services.llm_service import OPENCODE_MODEL_IDS, OPENROUTER_BYOK_MODEL_IDS
 
 
 logger = logging.getLogger(__name__)
 
 
-Provider = Literal["openrouter"]
+Provider = Literal["openrouter", "opencode"]
 OpenRouterKeyMode = Literal["app", "byok"]
 
 
@@ -34,10 +34,11 @@ class ApiKeyResolution:
     """Result of API key resolution.
 
     Attributes:
-        provider: The LLM provider ('openrouter')
+        provider: The LLM provider ('opencode' for app-key mode,
+            'openrouter' for BYOK)
         api_key: The decrypted API key
         is_in_house: True if using in-house key (quota applies), False if user's own key
-        model: Specific OpenRouter model ID selected for the request
+        model: Specific model ID selected for the request
     """
 
     provider: str
@@ -48,8 +49,6 @@ class ApiKeyResolution:
 
 class ApiKeyService:
     """Service for resolving API keys."""
-
-    _PROVIDER_PRIORITY: list[Provider] = ["openrouter"]
 
     async def resolve_for_chat(
         self,
@@ -63,7 +62,7 @@ class ApiKeyService:
         Args:
             user: The authenticated user
             db: Database session
-            preferred_model: OpenRouter model selected by the user, if any
+            preferred_model: Model selected by the user, if any
             openrouter_key_mode: Whether to use the app key or user's BYOK key
 
         Returns:
@@ -75,7 +74,6 @@ class ApiKeyService:
         return await self._resolve_api_key(
             user=user,
             db=db,
-            provider_priority=self._PROVIDER_PRIORITY,
             preferred_model=preferred_model,
             openrouter_key_mode=openrouter_key_mode,
             feature_name="chat",
@@ -93,7 +91,7 @@ class ApiKeyService:
         Args:
             user: The authenticated user
             db: Database session
-            preferred_model: OpenRouter model selected by the user, if any
+            preferred_model: Model selected by the user, if any
             openrouter_key_mode: Whether to use the app key or user's BYOK key
 
         Returns:
@@ -105,7 +103,6 @@ class ApiKeyService:
         return await self._resolve_api_key(
             user=user,
             db=db,
-            provider_priority=self._PROVIDER_PRIORITY,
             preferred_model=preferred_model,
             openrouter_key_mode=openrouter_key_mode,
             feature_name="explain",
@@ -123,7 +120,7 @@ class ApiKeyService:
         Args:
             user: The authenticated user
             db: Database session
-            preferred_model: OpenRouter model selected by the user, if any
+            preferred_model: Model selected by the user, if any
             openrouter_key_mode: Whether to use the app key or user's BYOK key
 
         Returns:
@@ -135,7 +132,6 @@ class ApiKeyService:
         return await self._resolve_api_key(
             user=user,
             db=db,
-            provider_priority=self._PROVIDER_PRIORITY,
             preferred_model=preferred_model,
             openrouter_key_mode=openrouter_key_mode,
             feature_name="auto highlight",
@@ -189,18 +185,19 @@ class ApiKeyService:
         self,
         user: User,
         db: AsyncSession,
-        provider_priority: list[Provider],
         preferred_model: str | None = None,
         openrouter_key_mode: OpenRouterKeyMode = "app",
         feature_name: str = "general",
     ) -> ApiKeyResolution:
         """Internal method to resolve API key with given parameters.
 
+        BYOK mode uses the user's own OpenRouter key; app mode uses the
+        in-house OpenCode Go key.
+
         Args:
             user: The authenticated user
             db: Database session
-            provider_priority: Order to check user's stored keys
-            preferred_model: OpenRouter model selected by the user, if any
+            preferred_model: Model selected by the user, if any
             openrouter_key_mode: Whether to use the app key or user's BYOK key
 
         Returns:
@@ -237,33 +234,33 @@ class ApiKeyService:
             )
             raise ApiKeyNotFoundError("openrouter")
 
-        # App-key mode only allows app-sponsored OpenRouter models.
-        if preferred_model:
+        # App-key mode serves OpenCode Go models only. Preferences that
+        # predate the OpenCode migration (retired OpenRouter :free ids)
+        # self-heal to the default model — no data migration needed.
+        if preferred_model and preferred_model not in OPENCODE_MODEL_IDS:
             logger.info(
-                "User %s selected in-house OpenRouter model %s for %s",
-                user.id,
+                "Coercing legacy model preference %s to default for user %s (%s)",
                 preferred_model,
+                user.id,
                 feature_name,
             )
-        else:
-            logger.info("Using in-house OpenRouter key for user %s", user.id)
+            preferred_model = None
 
-        for provider in self._PROVIDER_PRIORITY:
-            api_key = getattr(settings, f"{provider.upper()}_API_KEY")
-            if api_key:
-                logger.info(
-                    "Using in-house %s key for user %s",
-                    provider,
-                    user.id,
-                )
-                return ApiKeyResolution(
-                    provider=provider,
-                    api_key=api_key,
-                    is_in_house=True,
-                    model=preferred_model,
-                )
+        if not settings.OPENCODE_API_KEY:
+            raise ApiKeyNotFoundError("server has no OpenCode API key configured")
 
-        raise ApiKeyNotFoundError(f"server has no {provider} API key configured")
+        logger.info(
+            "Using in-house OpenCode key for user %s (%s, model=%s)",
+            user.id,
+            feature_name,
+            preferred_model or "default",
+        )
+        return ApiKeyResolution(
+            provider="opencode",
+            api_key=settings.OPENCODE_API_KEY,
+            is_in_house=True,
+            model=preferred_model,
+        )
 
 
 # Singleton instance for use in routes

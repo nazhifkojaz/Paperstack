@@ -506,6 +506,7 @@ def set_test_env_vars(monkeypatch) -> None:
     monkeypatch.setenv("FRONTEND_URL", "http://localhost:5173")
     # Clear LLM API keys to prevent real API calls during tests
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    monkeypatch.setenv("OPENCODE_API_KEY", "")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -513,3 +514,4 @@ def set_test_env_vars(monkeypatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", None)
+    monkeypatch.setattr(settings, "OPENCODE_API_KEY", None)
