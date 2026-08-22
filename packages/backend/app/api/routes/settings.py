@@ -10,12 +10,7 @@ from app.api.deps import get_db, get_current_user
 from app.constants.colors import DEFAULT_COLOR_LABELS, VALID_ANNOTATION_COLORS
 from app.db.models import User, UserApiKey, UserOAuthAccount, UserLLMPreferences
 from app.schemas.auth import UserResponse
-from app.services.llm_service import (
-    ALL_MODEL_IDS,
-    OPENCODE_MODELS,
-    OPENROUTER_BYOK_MODEL_IDS,
-    OPENROUTER_MODELS,
-)
+from app.services.config_service import config_service
 
 router = APIRouter()
 
@@ -118,18 +113,30 @@ class LLMPreferencesUpdate(BaseModel):
     openrouter_key_mode: Literal["app", "byok"] = "app"
 
 
-VALID_MODEL_IDS = ALL_MODEL_IDS
 MODEL_PREFERENCE_FIELDS = {
     "conversation_model",
     "analysis_model",
 }
 
 
-def _validate_model(value: Optional[str], field: str) -> None:
-    if value is not None and value not in VALID_MODEL_IDS:
+def _validate_model(value: Optional[str], field: str, tier: str) -> None:
+    """Reject a model the caller's tier may not select.
+
+    Validated against exactly what ``get_llm_models`` offered for this tier.
+    Filtering the list alone is not enforcement — a user can PATCH a hidden
+    model id directly — so both paths call ``models_for_tier`` and must stay in
+    agreement or the UI will offer models the API then rejects.
+    """
+    if value is None:
+        return
+    allowed = config_service.selectable_model_ids_for_tier(tier)
+    if value not in allowed:
         raise HTTPException(
             status_code=422,
-            detail=f"Invalid model for {field}: {value}. Must be one of: {', '.join(sorted(VALID_MODEL_IDS))}",
+            detail=(
+                f"Invalid model for {field}: {value}. "
+                f"Must be one of: {', '.join(sorted(allowed))}"
+            ),
         )
 
 
@@ -167,11 +174,23 @@ def _selected_models(prefs: UserLLMPreferences, updates: dict) -> list[str]:
 
 
 @router.get("/llm-models", response_model=LLMModelsListResponse)
-async def get_llm_models():
-    """Return the curated model list: free OpenCode models first, then BYOK
-    OpenRouter models."""
+async def get_llm_models(current_user: User = Depends(get_current_user)):
+    """Return the model list this user's tier may select.
+
+    Ordering is the catalog's ``sort_order``, which the admin console controls.
+    BYOK models are always included regardless of tier — the user pays the
+    provider directly for those.
+    """
     return LLMModelsListResponse(
-        models=[LLMModelResponse(**m) for m in OPENCODE_MODELS + OPENROUTER_MODELS]
+        models=[
+            LLMModelResponse(
+                id=str(m["id"]),
+                label=str(m["label"]),
+                description=str(m["description"]),
+                requires_byok=bool(m["requires_byok"]),
+            )
+            for m in config_service.models_for_tier(current_user.tier)
+        ]
     )
 
 
@@ -203,7 +222,7 @@ async def update_llm_preferences(
     updates = data.model_dump(exclude_unset=True)
     for field, value in updates.items():
         if field in MODEL_PREFERENCE_FIELDS:
-            _validate_model(value, field)
+            _validate_model(value, field, current_user.tier)
 
     prefs = await _get_or_create_prefs(current_user.id, db)
     effective_key_mode = updates.get(
@@ -211,7 +230,8 @@ async def update_llm_preferences(
         prefs.openrouter_key_mode,
     )
     selected_models = _selected_models(prefs, updates)
-    byok_models = [m for m in selected_models if m in OPENROUTER_BYOK_MODEL_IDS]
+    byok_model_ids = config_service.byok_model_ids()
+    byok_models = [m for m in selected_models if m in byok_model_ids]
     has_openrouter_key = await _has_openrouter_key(current_user.id, db)
 
     if effective_key_mode == "byok" and not has_openrouter_key:

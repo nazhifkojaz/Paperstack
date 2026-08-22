@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.security import decrypt_token
 from app.db.models import User, UserApiKey, UserLLMPreferences
 from app.services.exceptions import ApiKeyNotFoundError
-from app.services.llm_service import OPENCODE_MODEL_IDS, OPENROUTER_BYOK_MODEL_IDS
+from app.services.config_service import config_service
 
 
 logger = logging.getLogger(__name__)
@@ -226,7 +226,7 @@ class ApiKeyService:
                 model=preferred_model,
             )
 
-        if preferred_model in OPENROUTER_BYOK_MODEL_IDS:
+        if preferred_model in config_service.byok_model_ids():
             logger.info(
                 "User %s selected BYOK-only OpenRouter model %s in app-key mode",
                 user.id,
@@ -237,7 +237,10 @@ class ApiKeyService:
         # App-key mode serves OpenCode Go models only. Preferences that
         # predate the OpenCode migration (retired OpenRouter :free ids)
         # self-heal to the default model — no data migration needed.
-        if preferred_model and preferred_model not in OPENCODE_MODEL_IDS:
+        if (
+            preferred_model
+            and preferred_model not in config_service.opencode_model_ids()
+        ):
             logger.info(
                 "Coercing legacy model preference %s to default for user %s (%s)",
                 preferred_model,

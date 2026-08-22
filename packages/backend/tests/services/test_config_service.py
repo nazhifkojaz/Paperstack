@@ -1,0 +1,325 @@
+"""Tests for the runtime configuration cache.
+
+The most important test in this file is
+``test_admin_added_model_is_immediately_accepted_by_the_validator``: it is the
+direct regression test for the import-time binding landmine. Before Phase B the
+model-id sets were module-level frozensets that consumers copied by binding, so
+a catalog edit would land in the database, show up in the admin console, and be
+silently rejected by a validator still holding the boot-time set.
+"""
+
+import pytest
+from sqlalchemy import delete, update
+
+from app.constants.models import (
+    FALLBACK_DEFAULT_OPENCODE_MODEL,
+    FALLBACK_DEFAULT_OPENROUTER_MODEL,
+)
+from app.db.models import LLMModelConfig, TierQuota
+from app.services.config_service import ConfigService
+
+
+@pytest.fixture
+def config_service():
+    service = ConfigService()
+    try:
+        yield service
+    finally:
+        # Overrides are applied to the process-wide settings object, which no
+        # transaction rollback can undo.
+        service.restore_settings()
+
+
+async def _add_model(db, **overrides):
+    row = LLMModelConfig(
+        model_id=overrides.get("model_id", "vendor/new-model"),
+        provider=overrides.get("provider", "opencode"),
+        label=overrides.get("label", "New Model"),
+        description=overrides.get("description", "A model added by an admin"),
+        requires_byok=overrides.get("requires_byok", False),
+        enabled=overrides.get("enabled", True),
+        min_tier=overrides.get("min_tier", "free"),
+        sort_order=overrides.get("sort_order", 0),
+        is_provider_default=overrides.get("is_provider_default", False),
+    )
+    db.add(row)
+    await db.commit()
+    return row
+
+
+@pytest.mark.asyncio
+class TestFallbackBehaviour:
+    async def test_unloaded_cache_serves_the_builtin_catalog(self, config_service):
+        # No refresh has run: a fresh clone with an unseeded database must still
+        # offer models rather than an empty list.
+        assert len(config_service.models()) > 0
+        assert FALLBACK_DEFAULT_OPENCODE_MODEL in config_service.opencode_model_ids()
+
+    async def test_empty_table_falls_back_rather_than_serving_nothing(
+        self, config_service, db_session
+    ):
+        await db_session.execute(delete(LLMModelConfig))
+        await db_session.commit()
+
+        await config_service.refresh(db_session)
+
+        assert len(config_service.models()) > 0
+
+    async def test_database_error_keeps_the_previous_cache(
+        self, config_service, db_session, monkeypatch
+    ):
+        await _add_model(db_session, model_id="cached/model")
+        await config_service.refresh(db_session)
+        before = config_service.all_model_ids()
+
+        from sqlalchemy.exc import OperationalError
+
+        async def boom(*args, **kwargs):
+            raise OperationalError("SELECT 1", {}, Exception("connection lost"))
+
+        monkeypatch.setattr(db_session, "execute", boom)
+        await config_service.refresh(db_session)
+
+        # A blip must not empty the catalog mid-flight.
+        assert config_service.all_model_ids() == before
+
+
+@pytest.mark.asyncio
+class TestCatalogReads:
+    async def test_refresh_picks_up_database_rows(self, config_service, db_session):
+        await _add_model(db_session, model_id="vendor/fresh", provider="opencode")
+
+        await config_service.refresh(db_session)
+
+        assert "vendor/fresh" in config_service.opencode_model_ids()
+
+    async def test_disabled_models_are_hidden(self, config_service, db_session):
+        await _add_model(db_session, model_id="vendor/off", enabled=False)
+        await config_service.refresh(db_session)
+
+        assert "vendor/off" not in config_service.all_model_ids()
+        assert "vendor/off" in {
+            str(m["id"]) for m in config_service.models(include_disabled=True)
+        }
+
+    async def test_admin_added_model_is_immediately_accepted_by_the_validator(
+        self, config_service, db_session, monkeypatch
+    ):
+        """The landmine-1 regression test.
+
+        A model added to the catalog must be selectable the moment the cache is
+        refreshed. When the id sets were import-time frozensets this failed:
+        the row existed, the console showed it, and PATCH returned 422.
+        """
+        from app.api.routes import settings as settings_routes
+
+        monkeypatch.setattr(settings_routes, "config_service", config_service)
+
+        await _add_model(db_session, model_id="vendor/brand-new")
+        await config_service.refresh(db_session)
+
+        # Would raise HTTPException(422) if the validator held a stale set.
+        settings_routes._validate_model(
+            "vendor/brand-new", "conversation_model", "free"
+        )
+
+    async def test_removed_model_is_rejected_after_refresh(
+        self, config_service, db_session, monkeypatch
+    ):
+        from fastapi import HTTPException
+        from app.api.routes import settings as settings_routes
+
+        monkeypatch.setattr(settings_routes, "config_service", config_service)
+
+        row = await _add_model(db_session, model_id="vendor/temporary")
+        await config_service.refresh(db_session)
+
+        await db_session.execute(
+            delete(LLMModelConfig).where(LLMModelConfig.id == row.id)
+        )
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        with pytest.raises(HTTPException) as exc:
+            settings_routes._validate_model(
+                "vendor/temporary", "conversation_model", "free"
+            )
+        assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+class TestProviderDefaults:
+    async def test_flagged_default_wins(self, config_service, db_session):
+        await db_session.execute(
+            update(LLMModelConfig).values(is_provider_default=False)
+        )
+        await _add_model(
+            db_session,
+            model_id="vendor/chosen",
+            provider="opencode",
+            is_provider_default=True,
+        )
+        await config_service.refresh(db_session)
+
+        assert config_service.default_model_for("opencode") == "vendor/chosen"
+
+    async def test_openrouter_default_is_the_non_selectable_free_slug(
+        self, config_service, db_session
+    ):
+        # The historic BYOK default is a :free slug deliberately kept out of the
+        # selectable catalog. Ranking catalog rows above it would promote the
+        # first BYOK entry — a paid frontier model — to everyone's default.
+        await db_session.execute(
+            update(LLMModelConfig).values(is_provider_default=False)
+        )
+        await config_service.refresh(db_session)
+
+        assert (
+            config_service.default_model_for("openrouter")
+            == FALLBACK_DEFAULT_OPENROUTER_MODEL
+        )
+        assert (
+            FALLBACK_DEFAULT_OPENROUTER_MODEL
+            not in config_service.openrouter_model_ids()
+        )
+
+    async def test_default_never_names_a_disabled_model(
+        self, config_service, db_session
+    ):
+        await db_session.execute(delete(LLMModelConfig))
+        await _add_model(
+            db_session, model_id=FALLBACK_DEFAULT_OPENCODE_MODEL, enabled=False
+        )
+        await _add_model(db_session, model_id="vendor/still-on", enabled=True)
+        await config_service.refresh(db_session)
+
+        assert config_service.default_model_for("opencode") == "vendor/still-on"
+
+
+@pytest.mark.asyncio
+class TestTierGating:
+    async def test_paid_only_model_is_hidden_from_free(
+        self, config_service, db_session
+    ):
+        await _add_model(db_session, model_id="vendor/premium", min_tier="paid")
+        await config_service.refresh(db_session)
+
+        assert "vendor/premium" not in config_service.selectable_model_ids_for_tier(
+            "free"
+        )
+        assert "vendor/premium" in config_service.selectable_model_ids_for_tier("paid")
+
+    async def test_byok_models_are_never_tier_gated(self, config_service, db_session):
+        # The user supplies and pays for the key, so withholding these protects
+        # nothing — and the BYOK-stays-unlimited decision depends on it.
+        await _add_model(
+            db_session,
+            model_id="vendor/byok-premium",
+            provider="openrouter",
+            requires_byok=True,
+            min_tier="paid",
+        )
+        await config_service.refresh(db_session)
+
+        assert "vendor/byok-premium" in config_service.selectable_model_ids_for_tier(
+            "free"
+        )
+
+
+@pytest.mark.asyncio
+class TestTierQuotas:
+    async def test_database_row_overrides_the_env_default(
+        self, config_service, db_session, monkeypatch
+    ):
+        # The test database is built with create_all, so it carries no
+        # migration seed — the row has to be inserted here.
+        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
+        db_session.add(TierQuota(tier="free", feature="chat", daily_limit=7))
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        assert config_service.tier_quota("free", "chat") == 7
+
+    async def test_quota_service_honours_the_database_override(
+        self, config_service, db_session, test_user, monkeypatch
+    ):
+        # End-to-end: an admin-set allowance must reach the decrement path, not
+        # just the cache. This is the join between B2 and A5.
+        from app.services.quota_service import QuotaService
+
+        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
+        monkeypatch.setattr(
+            "app.services.config_service.config_service", config_service
+        )
+        db_session.add(TierQuota(tier="free", feature="chat", daily_limit=7))
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        result = await QuotaService().check_and_decrement(
+            test_user.id, db_session, "chat", tier="free"
+        )
+
+        assert result.remaining == 6
+
+    async def test_restore_settings_undoes_an_applied_override(
+        self, config_service, db_session
+    ):
+        """Overrides live on the process-wide settings object.
+
+        A database rollback cannot undo an in-memory assignment, so anything
+        that discards a ConfigService has to hand the value back — otherwise
+        the last override applied bleeds into everything that runs afterwards.
+        """
+        from app.core.config import settings
+        from app.db.models import AppSetting
+
+        boot_value = settings.RERANKER_POOL_K
+        db_session.add(AppSetting(key="RERANKER_POOL_K", value=17))
+        await db_session.commit()
+        await config_service.refresh(db_session)
+        assert settings.RERANKER_POOL_K == 17
+
+        config_service.restore_settings()
+
+        assert settings.RERANKER_POOL_K == boot_value
+
+    async def test_clearing_an_override_restores_the_env_value(
+        self, config_service, db_session
+    ):
+        from app.core.config import settings
+        from app.db.models import AppSetting
+
+        boot_value = settings.EXPLAIN_TOP_K
+        row = AppSetting(key="EXPLAIN_TOP_K", value=9)
+        db_session.add(row)
+        await db_session.commit()
+        await config_service.refresh(db_session)
+        assert settings.EXPLAIN_TOP_K == 9
+
+        await db_session.delete(row)
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        assert settings.EXPLAIN_TOP_K == boot_value
+
+    async def test_invalid_stored_override_is_ignored(self, config_service, db_session):
+        # A value that fails its own spec must not be applied. Skipping it
+        # keeps the env default rather than poisoning a live tuning knob.
+        from app.core.config import settings
+        from app.db.models import AppSetting
+
+        boot_value = settings.RERANKER_POOL_K
+        db_session.add(AppSetting(key="RERANKER_POOL_K", value=999_999))
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        assert settings.RERANKER_POOL_K == boot_value
+
+    async def test_missing_row_returns_none_so_the_env_default_applies(
+        self, config_service, db_session
+    ):
+        await db_session.execute(delete(TierQuota))
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        assert config_service.tier_quota("free", "chat") is None

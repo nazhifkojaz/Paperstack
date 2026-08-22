@@ -14,11 +14,11 @@ import sys
 import httpx
 
 from app.core.config import settings
+from app.services.config_service import config_service
 from app.services.llm_service import (
-    DEFAULT_FREE_MODEL,
     OPENCODE_BASE_URL,
-    OPENCODE_MODEL_IDS,
     LLMService,
+    default_model_for,
 )
 from app.services.exceptions import LLMProviderError, LLMRateLimitError
 
@@ -48,7 +48,7 @@ async def main() -> int:
             )
             if resp.status_code == 200:
                 ids = {m.get("id") for m in resp.json().get("data", [])}
-                missing = OPENCODE_MODEL_IDS - ids
+                missing = config_service.opencode_model_ids() - ids
                 report(
                     "GET /models",
                     not missing,
@@ -68,13 +68,15 @@ async def main() -> int:
                 "opencode", SYSTEM, PROMPT, settings.OPENCODE_API_KEY
             )
             failures += not report(
-                f"call_llm default ({DEFAULT_FREE_MODEL})",
+                f"call_llm default ({default_model_for('opencode')})",
                 bool(text.strip()),
                 repr(text.strip()[:60]),
             )
         except Exception as exc:
             failures += 1
-            report(f"call_llm default ({DEFAULT_FREE_MODEL})", False, repr(exc))
+            report(
+                f"call_llm default ({default_model_for('opencode')})", False, repr(exc)
+            )
 
         # 3. Streaming call through the real dispatcher
         try:

@@ -11,8 +11,7 @@ from app.services.llm_service import (
     _parse_highlights_json,
     _parse_synthesis_json,
     _parse_gaps_json,
-    DEFAULT_FREE_MODEL,
-    DEFAULT_OPENROUTER_MODEL,
+    default_model_for,
 )
 from app.services.exceptions import LLMProviderError, LLMRateLimitError
 
@@ -70,7 +69,7 @@ class TestCallOpenRouter:
         assert result == "LLM response text"
 
         call_args = mock_client.post.call_args
-        assert call_args[1]["json"]["model"] == DEFAULT_OPENROUTER_MODEL
+        assert call_args[1]["json"]["model"] == default_model_for("openrouter")
 
     async def test_error_response_raises_provider_error(self):
         mock_response = MagicMock()
@@ -277,7 +276,7 @@ class TestCallOpencode:
         call_args = mock_client.post.call_args
         assert call_args[0][0] == f"{OPENCODE_BASE_URL}/chat/completions"
         assert call_args[1]["headers"]["Authorization"] == "Bearer oc-key"
-        assert call_args[1]["json"]["model"] == DEFAULT_FREE_MODEL
+        assert call_args[1]["json"]["model"] == default_model_for("opencode")
         assert "reasoning" not in call_args[1]["json"]
 
     async def test_error_body_raises_provider_error(self):
@@ -304,7 +303,7 @@ class TestCallLlmDispatch:
 
         assert result == "or-reply"
         kwargs = svc.call_openrouter.await_args.kwargs
-        assert kwargs["model"] == DEFAULT_OPENROUTER_MODEL
+        assert kwargs["model"] == default_model_for("openrouter")
         assert kwargs["reasoning_effort"] == "medium"
 
     async def test_opencode_provider_routes_to_opencode(self):
@@ -314,7 +313,9 @@ class TestCallLlmDispatch:
         result = await svc.call_llm("opencode", "sys", "user", "key")
 
         assert result == "oc-reply"
-        assert svc.call_opencode.await_args.kwargs["model"] == DEFAULT_FREE_MODEL
+        assert svc.call_opencode.await_args.kwargs["model"] == default_model_for(
+            "opencode"
+        )
 
     async def test_unknown_provider_raises(self):
         svc = LLMService(http_client=AsyncMock())
@@ -390,7 +391,9 @@ class TestStreamLlm:
         tokens = [t async for t in svc.stream_llm("opencode", "sys", [], "key")]
 
         assert tokens == ["a", "b"]
-        assert svc.stream_opencode.call_args.kwargs["model"] == DEFAULT_FREE_MODEL
+        assert svc.stream_opencode.call_args.kwargs["model"] == default_model_for(
+            "opencode"
+        )
 
     async def test_pre_token_failure_falls_back(self, monkeypatch):
         monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")

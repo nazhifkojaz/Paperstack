@@ -9,7 +9,7 @@ from app.db.models import User, UserApiKey, UserLLMPreferences
 from app.schemas.api_key import ApiKeyCreate, ApiKeyResponse
 from app.middleware.rate_limit import limiter
 from app.core.config import settings
-from app.services.llm_service import OPENROUTER_BYOK_MODEL_IDS
+from app.services.config_service import config_service
 
 router = APIRouter()
 
@@ -88,7 +88,7 @@ async def delete_api_key(
     if prefs is not None:
         prefs.openrouter_key_mode = "app"
         for field in ("conversation_model", "analysis_model"):
-            if getattr(prefs, field) in OPENROUTER_BYOK_MODEL_IDS:
+            if getattr(prefs, field) in config_service.byok_model_ids():
                 setattr(prefs, field, None)
 
     await db.commit()

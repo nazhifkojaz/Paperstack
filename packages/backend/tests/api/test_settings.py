@@ -209,6 +209,50 @@ class TestLLMSettings:
         assert models["deepseek-v4-pro"]["requires_byok"] is False
         assert models["ox-alpha-free"]["requires_byok"] is False
 
+    async def test_llm_models_requires_authentication(
+        self, client: AsyncClient
+    ) -> None:
+        # The list is now tier-filtered, so it needs to know who is asking.
+        # This endpoint was anonymous before Phase B.
+        resp = await client.get("/v1/settings/llm-models")
+
+        assert resp.status_code == 401
+
+    async def test_paid_only_model_is_hidden_from_a_free_user(
+        self, client: AsyncClient, auth_headers: dict, db_session, monkeypatch
+    ) -> None:
+        from app.db.models import LLMModelConfig
+        from app.services.config_service import ConfigService
+        from app.api.routes import settings as settings_routes
+
+        service = ConfigService()
+        monkeypatch.setattr(settings_routes, "config_service", service)
+
+        db_session.add(
+            LLMModelConfig(
+                model_id="vendor/premium",
+                provider="opencode",
+                label="Premium",
+                description="Paid tier only",
+                min_tier="paid",
+            )
+        )
+        await db_session.commit()
+        await service.refresh(db_session)
+
+        resp = await client.get("/v1/settings/llm-models", headers=auth_headers)
+        ids = {m["id"] for m in resp.json()["models"]}
+        assert "vendor/premium" not in ids
+
+        # Hiding it from the list is not enforcement — the PATCH path has to
+        # reject it too, or a user can just send the id directly.
+        patch = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"conversation_model": "vendor/premium"},
+            headers=auth_headers,
+        )
+        assert patch.status_code == 422
+
     async def test_rejects_byok_model_without_openrouter_key(
         self, client: AsyncClient, auth_headers: dict
     ) -> None:
