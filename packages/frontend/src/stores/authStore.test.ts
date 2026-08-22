@@ -11,6 +11,8 @@ const mockUser = {
   display_name: 'Test User',
   avatar_url: 'https://example.com/avatar.png',
   storage_provider: 'github' as const,
+  role: 'user' as const,
+  tier: 'free' as const,
 }
 
 describe('authStore', () => {

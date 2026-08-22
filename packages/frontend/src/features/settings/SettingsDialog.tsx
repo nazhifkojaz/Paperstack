@@ -268,7 +268,12 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                 {/* LLM model section */}
                 <div className="space-y-3">
                     <div>
-                        <h3 className="text-sm font-medium">AI Models</h3>
+                        <div className="flex items-center gap-2">
+                            <h3 className="text-sm font-medium">AI Models</h3>
+                            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium leading-none text-secondary-foreground">
+                                {user?.tier === 'paid' ? 'Paid tier' : 'Free tier'}
+                            </span>
+                        </div>
                         <p className="text-xs text-muted-foreground mt-1">
                             App key mode serves free models through the app&apos;s
                             OpenCode subscription. BYOK mode uses your OpenRouter
@@ -300,6 +305,14 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                             </Button>
                         </div>
                     </div>
+
+                    {user?.tier !== 'paid' && !isByokMode && (
+                        <p className="rounded border border-border bg-muted/40 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                            This list is what the free tier can select. Some models are reserved
+                            for the paid tier, and connecting your own OpenRouter key opens all of
+                            them with no daily limit.
+                        </p>
+                    )}
 
                     <div className="flex flex-col gap-3">
                         {(Object.keys(FEATURE_LABELS) as FeatureKey[]).map((feature) => (
