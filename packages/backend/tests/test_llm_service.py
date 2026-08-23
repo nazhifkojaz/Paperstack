@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock, patch
 from app.constants.colors import CATEGORY_COLORS
 from app.services.llm_service import (
     LLMService,
+    TokenUsage,
     _parse_highlights_json,
+    _parse_token_usage,
     strip_markdown_fences,
 )
 
@@ -305,3 +307,244 @@ class TestStreamOpenRouter:
                     ):
                         pass
                 assert "OPENROUTER" in str(exc_info.value)
+
+
+# --- TokenUsage parsing (Phase A2) ---
+
+
+def test_parse_token_usage_full_block():
+    usage = {
+        "prompt_tokens": 100,
+        "completion_tokens": 42,
+        "prompt_tokens_details": {"cached_tokens": 64},
+    }
+    assert _parse_token_usage(usage) == TokenUsage(100, 42, 64)
+
+
+def test_parse_token_usage_missing_usage():
+    assert _parse_token_usage(None) is None
+    assert _parse_token_usage("not a dict") is None
+
+
+def test_parse_token_usage_missing_prompt_tokens_details():
+    usage = {"prompt_tokens": 10, "completion_tokens": 20}
+    assert _parse_token_usage(usage) == TokenUsage(10, 20, None)
+
+
+def test_parse_token_usage_cached_tokens_absent_in_details():
+    usage = {"prompt_tokens": 1, "completion_tokens": 2, "prompt_tokens_details": {}}
+    assert _parse_token_usage(usage) == TokenUsage(1, 2, None)
+
+
+# --- last_usage capture on non-streaming calls (Phase A2) ---
+
+
+class TestLastUsage:
+    @pytest.mark.asyncio
+    async def test_success_sets_last_usage(self):
+        """Successful call captures the usage block on self.last_usage."""
+        import respx
+        from app.services.llm_service import OPENROUTER_BASE_URL
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            with respx.mock:
+                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(
+                        200,
+                        json={
+                            "choices": [{"message": {"content": "Hi"}}],
+                            "usage": {
+                                "prompt_tokens": 12,
+                                "completion_tokens": 3,
+                                "prompt_tokens_details": {"cached_tokens": 4},
+                            },
+                        },
+                    )
+                )
+                result = await service.call_openrouter("sys", "user", "key")
+        assert result == "Hi"
+        assert service.last_usage == TokenUsage(12, 3, 4)
+
+    @pytest.mark.asyncio
+    async def test_opencode_success_sets_last_usage(self):
+        """call_opencode passes no on_response yet still captures usage."""
+        import respx
+        from app.services.llm_service import OPENCODE_BASE_URL
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            with respx.mock:
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(
+                        200,
+                        json={
+                            "choices": [{"message": {"content": "Hi"}}],
+                            "usage": {"prompt_tokens": 5, "completion_tokens": 6},
+                        },
+                    )
+                )
+                await service.call_opencode("sys", "user", "key")
+        assert service.last_usage == TokenUsage(5, 6, None)
+
+    @pytest.mark.asyncio
+    async def test_missing_usage_block_leaves_last_usage_null(self):
+        """No usage in the response body → last_usage stays None."""
+        import respx
+        from app.services.llm_service import OPENROUTER_BASE_URL
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            with respx.mock:
+                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(
+                        200, json={"choices": [{"message": {"content": "Hi"}}]}
+                    )
+                )
+                await service.call_openrouter("sys", "user", "key")
+        assert service.last_usage is None
+
+    @pytest.mark.asyncio
+    async def test_failure_clears_stale_last_usage(self):
+        """A failed call must not leave a previous call's usage behind."""
+        import respx
+        from app.services.llm_service import OPENROUTER_BASE_URL
+        from app.services.exceptions import LLMRateLimitError
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            service.last_usage = TokenUsage(999, 999, None)  # stale from before
+            with respx.mock:
+                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(429, text="Rate limited")
+                )
+                with pytest.raises(LLMRateLimitError):
+                    await service.call_openrouter("sys", "user", "key")
+        assert service.last_usage is None
+
+
+# --- Streaming usage capture (Phase A3) ---
+
+
+class TestStreamUsage:
+    @pytest.mark.asyncio
+    async def test_payload_requests_include_usage(self):
+        """Both stream payloads must carry stream_options.include_usage."""
+        import respx
+        from app.services.llm_service import (
+            OPENCODE_BASE_URL,
+            OPENROUTER_BASE_URL,
+        )
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            sse_body = (
+                'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n'
+            )
+            with respx.mock:
+                for base in (OPENROUTER_BASE_URL, OPENCODE_BASE_URL):
+                    respx.post(f"{base}/chat/completions").mock(
+                        return_value=httpx.Response(
+                            200,
+                            text=sse_body,
+                            headers={"content-type": "text/event-stream"},
+                        )
+                    )
+                async for _ in service.stream_openrouter(
+                    "sys", [{"role": "user", "content": "hi"}], "key"
+                ):
+                    pass
+                async for _ in service.stream_opencode(
+                    "sys", [{"role": "user", "content": "hi"}], "key"
+                ):
+                    pass
+        for call in respx.calls:
+            assert json.loads(call.request.content)["stream_options"] == {
+                "include_usage": True
+            }
+
+    @pytest.mark.asyncio
+    async def test_terminal_usage_chunk_captured(self):
+        """Terminal usage chunk (empty choices) populates last_stream_usage."""
+        import respx
+        from app.services.llm_service import OPENROUTER_BASE_URL
+
+        sse_body = (
+            'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"world"}}]}\n\n'
+            'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7,'
+            '"prompt_tokens_details":{"cached_tokens":5}}}\n\n'
+            "data: [DONE]\n\n"
+        )
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            with respx.mock:
+                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(
+                        200,
+                        text=sse_body,
+                        headers={"content-type": "text/event-stream"},
+                    )
+                )
+                tokens = [
+                    token
+                    async for token in service.stream_openrouter(
+                        "sys", [{"role": "user", "content": "hi"}], "test-key"
+                    )
+                ]
+        # Content stream is unchanged by the usage chunk.
+        assert tokens == ["Hello ", "world"]
+        assert service.last_stream_usage == TokenUsage(11, 7, 5)
+
+    @pytest.mark.asyncio
+    async def test_stream_without_usage_chunk_leaves_null(self):
+        """Provider that omits usage → last_stream_usage stays None."""
+        import respx
+        from app.services.llm_service import OPENCODE_BASE_URL
+
+        sse_body = 'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n'
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            with respx.mock:
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(
+                        200,
+                        text=sse_body,
+                        headers={"content-type": "text/event-stream"},
+                    )
+                )
+                tokens = [
+                    token
+                    async for token in service.stream_opencode(
+                        "sys", [{"role": "user", "content": "hi"}], "test-key"
+                    )
+                ]
+        assert tokens == ["Hi"]
+        assert service.last_stream_usage is None
+
+    @pytest.mark.asyncio
+    async def test_last_stream_usage_resets_between_streams(self):
+        """A stale value from a previous stream must not survive a new one."""
+        import respx
+        from app.services.llm_service import OPENCODE_BASE_URL
+
+        sse_body = 'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n'
+
+        async with httpx.AsyncClient() as client:
+            service = LLMService(http_client=client)
+            service.last_stream_usage = TokenUsage(1, 2, None)  # stale
+            with respx.mock:
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(
+                        200,
+                        text=sse_body,
+                        headers={"content-type": "text/event-stream"},
+                    )
+                )
+                async for _ in service.stream_opencode(
+                    "sys", [{"role": "user", "content": "hi"}], "test-key"
+                ):
+                    pass
+        assert service.last_stream_usage is None

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable, Optional
 
 import httpx
@@ -104,6 +105,37 @@ def _make_error_checker(provider: str) -> Callable[[dict], None]:
 
 _check_openrouter_error = _make_error_checker("openrouter")
 _check_opencode_error = _make_error_checker("opencode")
+
+
+@dataclass(frozen=True)
+class TokenUsage:
+    """Token counts from an OpenAI-compatible usage block.
+
+    All fields nullable: providers differ in what they report. Null means
+    "not reported" — never zero.
+    """
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cached_tokens: int | None = None
+
+
+def _parse_token_usage(usage: Any) -> TokenUsage | None:
+    """Parse an OpenAI-compatible usage block; missing pieces yield nulls.
+
+    A missing/None usage block returns None (provider reported nothing);
+    a present block with missing prompt_tokens_details still returns a
+    TokenUsage with cached_tokens=None. Never raises.
+    """
+    if not isinstance(usage, dict):
+        return None
+    details = usage.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    return TokenUsage(
+        input_tokens=usage.get("prompt_tokens"),
+        output_tokens=usage.get("completion_tokens"),
+        cached_tokens=cached,
+    )
 
 
 def _default_reasoning_effort() -> str | None:
@@ -323,6 +355,17 @@ class LLMService:
     def __init__(self, http_client: Optional[httpx.AsyncClient] = None):
         self._client = http_client
         self.last_reasoning_trace: str | None = None
+        # Token usage from the last non-streaming / streaming call, mirroring
+        # the last_reasoning_trace pattern: set on success, cleared on
+        # failure, never part of any method's return type.
+        self.last_usage: TokenUsage | None = None
+        self.last_stream_usage: TokenUsage | None = None
+        # Model id actually sent on the last call (post default-resolution
+        # and post fallback-retry), set where the payload model is resolved.
+        # Call sites read this for usage-event attribution: the model they
+        # pass in may be None (resolved to a default here) or superseded by
+        # the OpenCode fallback model on a retried call.
+        self.last_model: str | None = None
 
     def _require_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -350,6 +393,9 @@ class LLMService:
         timeout: httpx.Timeout | None = None,
     ) -> str:
         client = self._require_client()
+        # Clear up front so a stale value from a previous call can never
+        # survive a failure (timeout, HTTP error, or error-body pre-check).
+        self.last_usage = None
         try:
             resp = await client.post(
                 url, headers=headers, json=json_body, timeout=timeout
@@ -363,6 +409,7 @@ class LLMService:
         data = resp.json()
         if pre_check_fn:
             pre_check_fn(data)
+        self.last_usage = _parse_token_usage(data.get("usage"))
         if on_response:
             on_response(data)
         return extract_fn(data)
@@ -388,6 +435,7 @@ class LLMService:
         # Resolved here rather than as a default argument: default args are
         # evaluated once at import, which would pin the boot-time catalog.
         model = model or default_model_for("openrouter")
+        self.last_model = model
         logger.info(
             "Calling OpenRouter %s (prompt: %d chars, reasoning: %s)",
             model,
@@ -477,6 +525,7 @@ class LLMService:
         No reasoning parameter is sent — Go's support for it is unverified.
         """
         model = model or default_model_for("opencode")
+        self.last_model = model
         logger.info("Calling OpenCode %s (prompt: %d chars)", model, len(user_prompt))
         self.last_reasoning_trace = None
         result = await self._call_provider(
@@ -512,6 +561,7 @@ class LLMService:
         retry once on settings.OPENCODE_FALLBACK_MODEL when rate-limited,
         timed out, or 5xxed.
         """
+        self.last_model = None
         if provider == "openrouter":
             return await self.call_openrouter(
                 system_prompt,
@@ -552,6 +602,7 @@ class LLMService:
     ) -> AsyncIterator[str]:
         """Stream tokens from an OpenAI-compatible SSE endpoint."""
         client = self._require_client()
+        self.last_stream_usage = None
         async with client.stream("POST", url, headers=headers, json=payload) as resp:
             try:
                 resp.raise_for_status()
@@ -561,10 +612,20 @@ class LLMService:
                 if line.startswith("data: ") and line != "data: [DONE]":
                     try:
                         chunk = json.loads(line[6:])
+                    except json.JSONDecodeError:
+                        continue
+                    # Terminal usage chunk (empty choices + usage) only
+                    # arrives when the payload asked for include_usage; it
+                    # carries no content delta, so the token stream is
+                    # unchanged. Providers that omit usage leave it null.
+                    usage = chunk.get("usage")
+                    if isinstance(usage, dict):
+                        self.last_stream_usage = _parse_token_usage(usage)
+                    try:
                         delta = chunk["choices"][0].get("delta", {})
                         if "content" in delta and delta["content"]:
                             yield delta["content"]
-                    except (json.JSONDecodeError, KeyError, IndexError):
+                    except (KeyError, IndexError):
                         continue
 
     async def stream_openrouter(
@@ -575,6 +636,7 @@ class LLMService:
         model: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenRouter (OpenAI-compatible SSE)."""
+        self.last_model = model or default_model_for("openrouter")
         async for token in self._stream_openai_compatible(
             url=f"{OPENROUTER_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
@@ -583,6 +645,7 @@ class LLMService:
                 "messages": [{"role": "system", "content": system_prompt}] + messages,
                 "temperature": 0.3,
                 "stream": True,
+                "stream_options": {"include_usage": True},
             },
             provider_name="openrouter",
         ):
@@ -596,6 +659,7 @@ class LLMService:
         model: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenCode Go (OpenAI-compatible SSE)."""
+        self.last_model = model or default_model_for("opencode")
         return self._stream_openai_compatible(
             url=f"{OPENCODE_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
@@ -604,6 +668,7 @@ class LLMService:
                 "messages": [{"role": "system", "content": system_prompt}] + messages,
                 "temperature": 0.3,
                 "stream": True,
+                "stream_options": {"include_usage": True},
             },
             provider_name="opencode",
         )
@@ -623,6 +688,7 @@ class LLMService:
         Mid-stream failures are not retried — tokens already reached the
         client.
         """
+        self.last_model = None
         if provider == "openrouter":
             async for token in self.stream_openrouter(
                 system_prompt,
