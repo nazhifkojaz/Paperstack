@@ -100,6 +100,10 @@ class TestAuthorization:
             ("get", "/v1/admin/settings"),
             ("patch", "/v1/admin/settings"),
             ("get", "/v1/admin/audit"),
+            ("get", "/v1/admin/dashboard/overview"),
+            ("get", "/v1/admin/dashboard/usage"),
+            ("get", "/v1/admin/dashboard/models"),
+            ("get", "/v1/admin/dashboard/users/top"),
         ]:
             kwargs = {"headers": auth_headers}
             if method != "get":

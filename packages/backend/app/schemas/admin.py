@@ -8,6 +8,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services.usage_service import UsageFeature
+
 
 # --- models ---------------------------------------------------------------
 
@@ -145,3 +147,99 @@ class AdminAuditListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+# --- usage dashboard ---------------------------------------------------------
+
+
+class DashboardOverview(BaseModel):
+    """Stat cards for /admin/dashboard.
+
+    Token fields are nullable: null means "no events reported tokens today",
+    which the UI must render as "—", never 0 (landmine 2).
+    """
+
+    total_users: int
+    signups_7d: int
+    signups_30d: int
+    active_users_today: int
+    events_today: int
+    errors_today: int
+    tokens_in_today: Optional[int] = None
+    tokens_out_today: Optional[int] = None
+    tokens_cached_today: Optional[int] = None
+
+
+class DashboardUsageDay(BaseModel):
+    date: datetime
+    events: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    active_users: int
+
+
+class DashboardFeatureUsage(BaseModel):
+    feature: UsageFeature
+    events: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+
+
+class DashboardGrowthDay(BaseModel):
+    """Daily signups — from users.created_at, independent of usage_events."""
+
+    date: datetime
+    signups: int
+
+
+class DashboardActivityDay(BaseModel):
+    """Daily PDF uploads and chat messages for the window."""
+
+    date: datetime
+    pdfs: int
+    chat_messages: int
+
+
+class DashboardUsageResponse(BaseModel):
+    days: int
+    series: list[DashboardUsageDay]
+    features: list[DashboardFeatureUsage]
+    growth: list[DashboardGrowthDay]
+    activity: list[DashboardActivityDay]
+
+
+class DashboardModelRow(BaseModel):
+    """One (model, provider, key_mode) aggregate over the window."""
+
+    model: str
+    provider: str
+    key_mode: str
+    requests: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    avg_latency_ms: Optional[float] = None
+    errors: int
+
+
+class DashboardModelsResponse(BaseModel):
+    days: int
+    models: list[DashboardModelRow]
+
+
+class DashboardTopUserRow(BaseModel):
+    user_id: Optional[uuid.UUID] = None
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+    events: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    total_tokens: Optional[int] = None
+
+
+class DashboardTopUsersResponse(BaseModel):
+    days: int
+    users: list[DashboardTopUserRow]
