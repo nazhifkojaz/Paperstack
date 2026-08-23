@@ -145,7 +145,7 @@ export const Sidebar = ({ className }: SidebarProps) => {
             setNewProjectName('');
             setCreateOpen(false);
         } catch {
-            toast.error('Failed to create project');
+            toast.error('Failed to create collection');
         }
     };
 
@@ -251,12 +251,13 @@ export const Sidebar = ({ className }: SidebarProps) => {
                                 <MoreHorizontal className="h-3.5 w-3.5" />
                             </Button>
                         </DropdownMenuTrigger>
+                        {/*
+                          * Overview is not here any more: it is a tab on the
+                          * collection workspace, one click away on the row
+                          * itself. What is left is rare or destructive, which
+                          * is what this menu is for.
+                          */}
                         <DropdownMenuContent align="end" className="w-44">
-                            <DropdownMenuItem
-                                onClick={() => navigate(`/library/collection/${node.id}/overview`)}
-                            >
-                                Overview
-                            </DropdownMenuItem>
                             <DropdownMenuItem
                                 onClick={() => exportCollection.mutate({ id: node.id, format: 'bibtex', name: node.name })}
                             >
@@ -377,11 +378,11 @@ export const Sidebar = ({ className }: SidebarProps) => {
                 <div className="px-3 mb-6" data-tour="sidebar-projects">
                     <div className="flex items-center justify-between mb-2 px-4">
                         <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                            Projects
+                            Collections
                         </h3>
                         <Popover open={createOpen} onOpenChange={setCreateOpen}>
                             <PopoverTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-5 w-5 rounded-full hover:bg-muted" title="New Project">
+                                <Button variant="ghost" size="icon" className="h-5 w-5 rounded-full hover:bg-muted" title="New Collection">
                                     <Plus className="h-3 w-3" />
                                 </Button>
                             </PopoverTrigger>
@@ -394,7 +395,7 @@ export const Sidebar = ({ className }: SidebarProps) => {
                                     className="flex flex-col gap-2"
                                 >
                                     <Input
-                                        placeholder="Project name"
+                                        placeholder="Collection name"
                                         value={newProjectName}
                                         onChange={(e) => setNewProjectName(e.target.value)}
                                         autoFocus
@@ -416,7 +417,7 @@ export const Sidebar = ({ className }: SidebarProps) => {
                         {tree.map(renderProjectNode)}
                         {projects.length === 0 && (
                             <div className="px-4 py-2 text-xs text-muted-foreground text-center italic">
-                                No projects yet
+                                No collections yet
                             </div>
                         )}
                     </div>

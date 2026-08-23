@@ -3,6 +3,7 @@ import { LoginPage } from '@/features/auth/LoginPage'
 import { OAuthCallbackPage } from '@/features/auth/OAuthCallbackPage'
 import { ProtectedLayout } from '@/layouts/ProtectedLayout'
 import { AppLayout } from '@/layouts/AppLayout'
+import { CollectionOverviewRedirect } from '@/features/collections/CollectionOverviewRedirect'
 
 export const router = createBrowserRouter(
     [
@@ -26,23 +27,13 @@ export const router = createBrowserRouter(
                         {
                             path: 'library/collection/:collectionId',
                             lazy: () =>
-                                import('@/features/library/LibraryPage').then((m) => ({
-                                    Component: m.LibraryPage,
+                                import('@/features/collections/CollectionWorkspace').then((m) => ({
+                                    Component: m.CollectionWorkspace,
                                 })),
                         },
                         {
                             path: 'library/collection/:collectionId/overview',
-                            lazy: () =>
-                                import('@/features/collections/CollectionDetailPage').then((m) => ({
-                                    Component: m.CollectionDetailPage,
-                                })),
-                        },
-                        {
-                            path: 'library/tag/:tagId',
-                            lazy: () =>
-                                import('@/features/library/LibraryPage').then((m) => ({
-                                    Component: m.LibraryPage,
-                                })),
+                            element: <CollectionOverviewRedirect />,
                         },
                         {
                             path: 'chat/collection/:collectionId',
