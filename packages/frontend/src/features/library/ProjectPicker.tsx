@@ -24,7 +24,7 @@ export const ProjectPicker = ({ selectedIds, onChange }: ProjectPickerProps) => 
 
     return (
         <div className="space-y-2">
-            <Label className="text-sm font-medium">Add to projects (optional)</Label>
+            <Label className="text-sm font-medium">Add to collections (optional)</Label>
             <div className="max-h-32 overflow-y-auto space-y-2 rounded-md border p-3">
                 {projects.map((project) => (
                     <label

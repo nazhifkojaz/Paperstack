@@ -18,9 +18,10 @@ interface PdfListProps {
     onManageProjects?: (pdf: Pdf) => void;
     searchQuery?: string;
     onAddPdf?: () => void;
+    collectionId?: string | null;
 }
 
-export const PdfList = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, searchQuery, onAddPdf }: PdfListProps) => {
+export const PdfList = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, searchQuery, onAddPdf, collectionId }: PdfListProps) => {
     const navigate = useNavigate();
     const { isSelectionMode, selectedPdfIds, togglePdfSelection } = useLibraryStore();
 
@@ -47,6 +48,7 @@ export const PdfList = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, s
                 <LibraryEmptyState
                     onAddPdf={onAddPdf}
                     searchQuery={searchQuery}
+                    inCollection={!!collectionId}
                 />
             );
         }
@@ -123,7 +125,7 @@ export const PdfList = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, s
                                         </DropdownMenuItem>
                                         <DropdownMenuItem onClick={(e: React.MouseEvent) => { e.stopPropagation(); onManageProjects?.(pdf); }}>
                                             <Folder className="mr-2 h-4 w-4" />
-                                            <span>Manage Projects</span>
+                                            <span>Manage Collections</span>
                                         </DropdownMenuItem>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem

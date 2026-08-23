@@ -19,7 +19,16 @@ import { ProjectPicker } from './ProjectPicker';
 interface AddPdfModalProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /**
+     * Collections to tick by default. The collection workspace passes the one
+     * being viewed, so adding a paper from inside a collection puts it there
+     * rather than silently landing it outside.
+     */
+    defaultCollectionIds?: string[];
 }
+
+/** Shared empty default, so the seeded state has a stable identity. */
+const EMPTY_COLLECTION_IDS: string[] = [];
 
 function formatFileSize(bytes: number | null | undefined): string {
     if (!bytes) return 'unknown size';
@@ -28,16 +37,20 @@ function formatFileSize(bytes: number | null | undefined): string {
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export const AddPdfModal = ({ open, onOpenChange }: AddPdfModalProps) => {
+export const AddPdfModal = ({
+    open,
+    onOpenChange,
+    defaultCollectionIds = EMPTY_COLLECTION_IDS,
+}: AddPdfModalProps) => {
     // Upload File tab state
     const [file, setFile] = useState<File | null>(null);
     const [uploadTitle, setUploadTitle] = useState('');
-    const [uploadProjectIds, setUploadProjectIds] = useState<string[]>([]);
+    const [uploadProjectIds, setUploadProjectIds] = useState<string[]>(defaultCollectionIds);
 
     // Add URL tab state
     const [url, setUrl] = useState('');
     const [urlTitle, setUrlTitle] = useState('');
-    const [urlProjectIds, setUrlProjectIds] = useState<string[]>([]);
+    const [urlProjectIds, setUrlProjectIds] = useState<string[]>(defaultCollectionIds);
 
     // URL check state
     const [checkResult, setCheckResult] = useState<PdfUrlCheckResponse | null>(null);
@@ -50,10 +63,10 @@ export const AddPdfModal = ({ open, onOpenChange }: AddPdfModalProps) => {
     const resetState = () => {
         setFile(null);
         setUploadTitle('');
-        setUploadProjectIds([]);
+        setUploadProjectIds(defaultCollectionIds);
         setUrl('');
         setUrlTitle('');
-        setUrlProjectIds([]);
+        setUrlProjectIds(defaultCollectionIds);
         setCheckResult(null);
         setCheckError(null);
     };

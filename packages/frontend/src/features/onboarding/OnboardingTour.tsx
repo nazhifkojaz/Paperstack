@@ -19,8 +19,8 @@ const TOUR_STEPS: TourStep[] = [
   },
   {
     target: '[data-tour="sidebar-projects"]',
-    title: 'Organize with Projects',
-    description: 'Create projects to group papers by class, research topic, or any system you like. Click the + icon next to Projects.',
+    title: 'Organize with Collections',
+    description: 'Group papers by class, research topic, or any system you like. Click the + icon next to Collections, then open one to compare, chart, and chat across its papers.',
     placement: 'right',
   },
   {

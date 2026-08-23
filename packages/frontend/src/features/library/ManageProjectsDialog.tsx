@@ -63,10 +63,10 @@ export const ManageProjectsDialog = ({ pdf, open, onOpenChange }: ManageProjects
                 ),
             ]);
             // Note: mutations already handle cache invalidation in their onSuccess callbacks
-            toast.success('Projects updated');
+            toast.success('Collections updated');
             onOpenChange(false);
         } catch {
-            toast.error('Failed to update projects');
+            toast.error('Failed to update collections');
         } finally {
             setIsSaving(false);
         }
@@ -76,7 +76,7 @@ export const ManageProjectsDialog = ({ pdf, open, onOpenChange }: ManageProjects
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-sm">
                 <DialogHeader>
-                    <DialogTitle>Manage Projects</DialogTitle>
+                    <DialogTitle>Manage Collections</DialogTitle>
                 </DialogHeader>
 
                 <div className="py-2">
@@ -86,7 +86,7 @@ export const ManageProjectsDialog = ({ pdf, open, onOpenChange }: ManageProjects
                         </div>
                     ) : projects.length === 0 ? (
                         <p className="text-sm text-muted-foreground text-center py-6">
-                            No projects yet. Create one from the sidebar.
+                            No collections yet. Create one from the sidebar.
                         </p>
                     ) : (
                         <div className="space-y-2 max-h-64 overflow-y-auto">

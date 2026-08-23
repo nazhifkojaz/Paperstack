@@ -84,7 +84,7 @@ function GraphCaption({ payload }: { payload: CollectionGraph }) {
 
 /**
  * State machine mirroring `InsightSection` (loading → empty → generating →
- * failed → complete). Default-exported so `CollectionDetailPage` can lazy-load
+ * failed → complete). Default-exported so `CollectionWorkspace` can lazy-load
  * it as its own `graph-vendor` chunk.
  */
 export default function GraphTab({ collectionId }: { collectionId: string }) {

@@ -86,10 +86,10 @@ describe('Sidebar', () => {
     expect(screen.getByRole('button', { name: /All Documents/i })).toBeInTheDocument();
   });
 
-  it('renders Projects section header', () => {
+  it('renders Collections section header', () => {
     renderAt('/library');
 
-    expect(screen.getByText('Projects')).toBeInTheDocument();
+    expect(screen.getByText('Collections')).toBeInTheDocument();
   });
 
   it('renders projects when data is present', () => {
@@ -103,12 +103,12 @@ describe('Sidebar', () => {
     expect(screen.getByText('Research Paper')).toBeInTheDocument();
   });
 
-  it('shows empty state when no projects exist', () => {
+  it('shows empty state when no collections exist', () => {
     mockUseCollections.mockReturnValue({ data: [] } as unknown as ReturnType<typeof useCollections>);
 
     renderAt('/library');
 
-    expect(screen.getByText(/No projects yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No collections yet/i)).toBeInTheDocument();
   });
 
   it('uses one swap mutation for Move up', async () => {
