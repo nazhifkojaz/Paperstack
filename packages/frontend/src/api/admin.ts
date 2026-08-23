@@ -187,3 +187,117 @@ export async function fetchAuditEntries(params: {
     const query = search.toString()
     return apiFetch<AuditPage>(`/admin/audit${query ? `?${query}` : ''}`)
 }
+
+// --- usage dashboard --------------------------------------------------------
+//
+// Token fields are nullable end to end: null means "the provider reported
+// nothing", which is not the same as zero. Render null as "—", never 0.
+
+export type DashboardDays = 7 | 30
+
+export type UsageFeature =
+    | 'chat'
+    | 'explain_paraphrase'
+    | 'auto_highlight_quick'
+    | 'auto_highlight_thorough'
+    | 'summary'
+    | 'collection_insight'
+    | 'paper_queries'
+
+export interface DashboardOverview {
+    total_users: number
+    signups_7d: number
+    signups_30d: number
+    active_users_today: number
+    events_today: number
+    errors_today: number
+    tokens_in_today: number | null
+    tokens_out_today: number | null
+    tokens_cached_today: number | null
+}
+
+export interface DashboardUsageDay {
+    date: string
+    events: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    active_users: number
+}
+
+export interface DashboardFeatureUsage {
+    feature: UsageFeature
+    events: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+}
+
+export interface DashboardGrowthDay {
+    date: string
+    signups: number
+}
+
+export interface DashboardActivityDay {
+    date: string
+    pdfs: number
+    chat_messages: number
+}
+
+export interface DashboardUsageResponse {
+    days: number
+    series: DashboardUsageDay[]
+    features: DashboardFeatureUsage[]
+    growth: DashboardGrowthDay[]
+    activity: DashboardActivityDay[]
+}
+
+export interface DashboardModelRow {
+    model: string
+    provider: string
+    /** 'app' = in-house key (costs money), 'byok' = the user's own key. */
+    key_mode: string
+    requests: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    avg_latency_ms: number | null
+    errors: number
+}
+
+export interface DashboardModelsResponse {
+    days: number
+    models: DashboardModelRow[]
+}
+
+export interface DashboardTopUserRow {
+    user_id: string | null
+    email: string | null
+    display_name: string | null
+    events: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    total_tokens: number | null
+}
+
+export interface DashboardTopUsersResponse {
+    days: number
+    users: DashboardTopUserRow[]
+}
+
+export async function fetchDashboardOverview(): Promise<DashboardOverview> {
+    return apiFetch<DashboardOverview>('/admin/dashboard/overview')
+}
+
+export async function fetchDashboardUsage(days: DashboardDays): Promise<DashboardUsageResponse> {
+    return apiFetch<DashboardUsageResponse>(`/admin/dashboard/usage?days=${days}`)
+}
+
+export async function fetchDashboardModels(days: DashboardDays): Promise<DashboardModelsResponse> {
+    return apiFetch<DashboardModelsResponse>(`/admin/dashboard/models?days=${days}`)
+}
+
+export async function fetchDashboardTopUsers(days: DashboardDays): Promise<DashboardTopUsersResponse> {
+    return apiFetch<DashboardTopUsersResponse>(`/admin/dashboard/users/top?days=${days}`)
+}

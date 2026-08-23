@@ -60,7 +60,14 @@ export const router = createBrowserRouter(
                             Component: m.AdminLayout,
                         })),
                     children: [
-                        { index: true, element: <Navigate to="/admin/models" replace /> },
+                        { index: true, element: <Navigate to="/admin/dashboard" replace /> },
+                        {
+                            path: 'dashboard',
+                            lazy: () =>
+                                import('@/features/admin/AdminDashboardPage').then((m) => ({
+                                    Component: m.AdminDashboardPage,
+                                })),
+                        },
                         {
                             path: 'models',
                             lazy: () =>

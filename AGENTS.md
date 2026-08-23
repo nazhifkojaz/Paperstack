@@ -116,6 +116,13 @@ ignores the database while the console reports success.
 `ADMIN_EMAILS` is the only path to the first admin account; see
 [DEPLOYMENT.md](DEPLOYMENT.md) § Admin console access.
 
+`usage_events` is append-only LLM telemetry (one row per call: feature, model,
+key_mode, input/output/cached tokens, latency, status) backing
+`/admin/dashboard`. All writes go through `app/services/usage_service.py`,
+which does `db.add()` on the caller's session and never commits or flushes —
+telemetry is fail-open and must never break a user-facing call. Token fields
+are nullable: null means the provider reported nothing, which is not zero.
+
 ## Code Style
 
 Backend Python code is formatted and linted with **Ruff**, and it is enforced in
