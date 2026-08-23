@@ -17,8 +17,8 @@ from app.services.api_key_service import ApiKeyResolution
 from app.services.exceptions import ApiKeyNotFoundError, QuotaExhaustedError
 
 
-def _make_user():
-    return SimpleNamespace(id=uuid.uuid4())
+def _make_user(tier="free"):
+    return SimpleNamespace(id=uuid.uuid4(), tier=tier, role="user")
 
 
 def _make_db(prefs=None):
@@ -110,6 +110,19 @@ class TestResolveApiKeyWithQuota:
         quota_service.check_and_decrement.assert_awaited_once()
         db.commit.assert_awaited_once()
         assert quota_result is check_result
+
+    async def test_forwards_user_tier_to_quota_service(self, monkeypatch):
+        # Without this the paid tier is inert: quotas would resolve against the
+        # free allowance for every user, and nothing else would fail loudly.
+        resolution = ApiKeyResolution(
+            provider="opencode", api_key="sk-oc-app", is_in_house=True
+        )
+        _, quota_service, _ = _patch_services(monkeypatch, resolver_return=resolution)
+        db = _make_db(prefs=_make_prefs())
+
+        await resolve_api_key_with_quota(_make_user(tier="paid"), db, "chat")
+
+        assert quota_service.check_and_decrement.await_args.kwargs["tier"] == "paid"
 
     async def test_caller_owned_transaction_does_not_commit(self, monkeypatch):
         resolution = ApiKeyResolution(

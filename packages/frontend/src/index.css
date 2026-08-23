@@ -93,6 +93,70 @@
   }
 }
 
+/* ── Admin console ────────────────────────────────────────────────────────
+   The reading app has light chrome; the operator console inverts it, so
+   crossing into /admin registers as stepping backstage rather than as
+   another page of the same app.
+
+   `signal` (amber) is reserved for exactly one meaning: **production differs
+   from what the code says, or this costs money.** It is never decorative.
+   Destructive red stays shadcn's and means actual destruction. Keeping those
+   two apart is the whole semantic system here — caution is not danger.       */
+@layer base {
+  .admin-scope {
+    --admin-ink: 222 47% 11%;
+    --admin-ink-soft: 222 30% 22%;
+    --admin-deck: 210 20% 98%;
+    --admin-rule: 215 20% 88%;
+    --admin-signal: 38 92% 50%;
+    --admin-quiet: 215 16% 47%;
+  }
+
+  .dark .admin-scope {
+    --admin-ink: 222 40% 8%;
+    --admin-ink-soft: 222 24% 18%;
+    --admin-deck: 222 24% 11%;
+    --admin-rule: 217 20% 22%;
+    --admin-signal: 38 92% 55%;
+    --admin-quiet: 215 16% 62%;
+  }
+}
+
+/* Identifiers, numbers, and timestamps are set in mono throughout the
+   console: `nvidia/nemotron-3-super-120b-a12b:free` differs from its non-free
+   twin by a handful of characters, and mono is what makes that legible. */
+.admin-mono {
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-variant-ligatures: none;
+}
+
+/* The console's voice: small, wide-tracked, uppercase. Personality comes from
+   how the system stack is set rather than from loading a webfont — this is an
+   internal page for a handful of operators on a self-hosted box, and a font
+   CDN would be a new external dependency for no reader-facing gain. */
+.admin-eyebrow {
+  font-size: 0.6875rem;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+@keyframes admin-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.admin-live-dot {
+  animation: admin-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-live-dot {
+    animation: none;
+  }
+}
+
 /* Overlay drawer animations */
 @keyframes drawer-slide-in {
   from { transform: translateX(100%); }

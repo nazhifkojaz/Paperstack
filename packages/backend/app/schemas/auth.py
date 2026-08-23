@@ -23,4 +23,9 @@ class UserResponse(BaseModel):
     display_name: Optional[str] = None
     avatar_url: Optional[str] = None
     storage_provider: str
+    # Exposed so the client can hide admin nav and render tier-aware UI. Both
+    # are advisory client-side: every real check happens in require_admin and
+    # the quota/model resolution paths.
+    role: str = "user"
+    tier: str = "free"
     model_config = ConfigDict(from_attributes=True)

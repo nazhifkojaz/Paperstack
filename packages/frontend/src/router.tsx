@@ -51,6 +51,53 @@ export const router = createBrowserRouter(
                             Component: m.ViewerPage,
                         })),
                 },
+                {
+                    // Lazy throughout, so the console never ships in the
+                    // bundle of a reader who can't open it.
+                    path: 'admin',
+                    lazy: () =>
+                        import('@/layouts/AdminLayout').then((m) => ({
+                            Component: m.AdminLayout,
+                        })),
+                    children: [
+                        { index: true, element: <Navigate to="/admin/models" replace /> },
+                        {
+                            path: 'models',
+                            lazy: () =>
+                                import('@/features/admin/AdminModelsPage').then((m) => ({
+                                    Component: m.AdminModelsPage,
+                                })),
+                        },
+                        {
+                            path: 'tiers',
+                            lazy: () =>
+                                import('@/features/admin/AdminTiersPage').then((m) => ({
+                                    Component: m.AdminTiersPage,
+                                })),
+                        },
+                        {
+                            path: 'users',
+                            lazy: () =>
+                                import('@/features/admin/AdminUsersPage').then((m) => ({
+                                    Component: m.AdminUsersPage,
+                                })),
+                        },
+                        {
+                            path: 'settings',
+                            lazy: () =>
+                                import('@/features/admin/AdminSettingsPage').then((m) => ({
+                                    Component: m.AdminSettingsPage,
+                                })),
+                        },
+                        {
+                            path: 'audit',
+                            lazy: () =>
+                                import('@/features/admin/AdminAuditPage').then((m) => ({
+                                    Component: m.AdminAuditPage,
+                                })),
+                        },
+                    ],
+                },
             ],
         },
         {

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -13,7 +14,45 @@ from app.db.models import User, UserOAuthAccount
 from app.schemas.auth import Token, RefreshTokenRequest, UserResponse
 from app.middleware.rate_limit import limiter
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
+
+
+def _is_truthy_verified_claim(value: Any) -> bool:
+    """Interpret an OAuth ``email_verified`` claim.
+
+    Providers are inconsistent about the type: Google returns a JSON boolean on
+    the userinfo endpoint but the string ``"true"`` inside an ID token. A bare
+    ``bool(value)`` would read the string ``"false"`` as True, which is exactly
+    the wrong direction to be wrong in for an authorization decision.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return False
+
+
+def _maybe_promote_admin(user: User, *, email_verified: bool) -> None:
+    """Promote a user to admin when their verified email is in ADMIN_EMAILS.
+
+    Two deliberate properties:
+
+    * **Verified only.** The match runs against a provider-verified address.
+      An unverified email would let anyone who can sign up with an arbitrary
+      address claim admin just by naming yours.
+    * **One-way.** Never demote here. Clearing ADMIN_EMAILS during an incident
+      must not strip every admin on their next login; demotion is an explicit
+      action in the admin console.
+    """
+    if not email_verified or not user.email:
+        return
+    if user.email.strip().lower() not in settings.admin_email_set:
+        return
+    if user.role != "admin":
+        logger.info("Promoting user %s to admin via ADMIN_EMAILS", user.id)
+        user.role = "admin"
 
 
 async def _upsert_oauth_user(
@@ -28,6 +67,7 @@ async def _upsert_oauth_user(
     encrypted_refresh_token: Optional[str],
     token_expires_at: Optional[datetime],
     extra_data: dict[str, Any],
+    email_verified: bool = False,
 ) -> User:
     """Upsert user and linked OAuth account. Returns existing or new User."""
     stmt = select(UserOAuthAccount).where(
@@ -59,6 +99,7 @@ async def _upsert_oauth_user(
         user.avatar_url = user.avatar_url or avatar_url
         if provider_email and not user.email:
             user.email = provider_email
+        _maybe_promote_admin(user, email_verified=email_verified)
         db.add(user)
         await db.commit()
         await db.refresh(user)
@@ -96,6 +137,8 @@ async def _upsert_oauth_user(
             user.github_login = extra_data.get("github_login")
             user.access_token = encrypted_access_token
         db.add(user)
+
+    _maybe_promote_admin(user, email_verified=email_verified)
 
     # Create the OAuth account row
     new_account = UserOAuthAccount(
@@ -153,15 +196,29 @@ async def github_callback(
     if not github_user_data:
         raise HTTPException(status_code=400, detail="Failed to fetch GitHub user")
 
+    # /user returns the *public profile* email, which carries no verification
+    # guarantee; /user/emails filters to primary + verified. Resolving the email
+    # itself is unchanged (that would alter account linking, out of scope here),
+    # but the admin-promotion decision only trusts the verified source. The
+    # extra round-trip is paid only when the address could actually grant admin.
     email = github_user_data.get("email")
+    email_verified = False
     if not email:
         email = await github.get_github_emails(github_token)
+        email_verified = email is not None
+    elif email.strip().lower() in settings.admin_email_set:
+        verified_primary = await github.get_github_emails(github_token)
+        email_verified = (
+            verified_primary is not None
+            and verified_primary.strip().lower() == email.strip().lower()
+        )
 
     user = await _upsert_oauth_user(
         db,
         provider="github",
         provider_user_id=str(github_user_data["id"]),
         provider_email=email,
+        email_verified=email_verified,
         display_name=github_user_data.get("name"),
         avatar_url=github_user_data.get("avatar_url"),
         encrypted_access_token=security.encrypt_token(github_token),
@@ -213,6 +270,9 @@ async def google_callback(
         provider="google",
         provider_user_id=google_user_data["sub"],
         provider_email=google_user_data.get("email"),
+        email_verified=_is_truthy_verified_claim(
+            google_user_data.get("email_verified")
+        ),
         display_name=google_user_data.get("name"),
         avatar_url=google_user_data.get("picture"),
         encrypted_access_token=security.encrypt_token(tokens["access_token"]),

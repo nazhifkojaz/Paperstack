@@ -9,7 +9,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useAuthStore } from '@/stores/authStore';
-import { LogOut } from 'lucide-react';
+import { LogOut, SlidersHorizontal } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useAutoHighlightQuota } from '@/api/autoHighlight';
 import { useState, useEffect } from 'react';
 
@@ -48,11 +49,14 @@ function ResetCountdown() {
 }
 
 function QuotaRow({ label, remaining, total }: { label: string; remaining: number; total: number }) {
+    // The API reports -1/-1 for an allowance with no ceiling. Showing a
+    // countdown for something that never runs out would be worse than nothing.
+    const unlimited = total < 0;
     return (
         <div className="flex items-center justify-between text-xs">
             <span className="text-muted-foreground">{label}</span>
-            <span className={remaining === 0 ? 'text-destructive font-medium' : ''}>
-                {remaining}/{total}
+            <span className={!unlimited && remaining === 0 ? 'text-destructive font-medium' : ''}>
+                {unlimited ? 'Unlimited' : `${remaining}/${total}`}
             </span>
         </div>
     );
@@ -85,7 +89,14 @@ export function UserNav() {
             <DropdownMenuContent className="w-56" align="end" forceMount>
                 <DropdownMenuLabel className="font-normal">
                     <div className="flex flex-col space-y-1">
-                        <p className="text-sm font-medium leading-none">{displayName}</p>
+                        <div className="flex items-center gap-2">
+                            <p className="text-sm font-medium leading-none">{displayName}</p>
+                            {user.tier === 'paid' && (
+                                <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium leading-none">
+                                    Paid
+                                </span>
+                            )}
+                        </div>
                         {user.email && (
                             <p className="text-xs leading-none text-muted-foreground">{user.email}</p>
                         )}
@@ -106,6 +117,14 @@ export function UserNav() {
                     </>
                 )}
                 <DropdownMenuSeparator />
+                {user.role === 'admin' && (
+                    <DropdownMenuItem asChild>
+                        <Link to="/admin">
+                            <SlidersHorizontal className="mr-2 h-4 w-4" />
+                            <span>Operations</span>
+                        </Link>
+                    </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={logout}>
                     <LogOut className="mr-2 h-4 w-4" />
                     <span>Log out</span>

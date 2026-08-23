@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator, Callable, Optional
 import httpx
 
 from app.schemas.types import ChatMessageDict, HighlightDict
+from app.services.config_service import config_service
 from app.services.exceptions import LLMRateLimitError, LLMProviderError
 from app.core.config import settings
 
@@ -19,131 +20,15 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENCODE_BASE_URL = "https://opencode.ai/zen/go/v1"
 
 
-def _model_entry(
-    model_id: str,
-    label: str,
-    description: str,
-    requires_byok: bool,
-) -> dict[str, str | bool]:
-    return {
-        "id": model_id,
-        "label": label,
-        "description": description,
-        "requires_byok": requires_byok,
-    }
-
-
-def _opencode_model(
-    model_id: str, label: str, description: str
-) -> dict[str, str | bool]:
-    return _model_entry(model_id, label, description, requires_byok=False)
-
-
-def _openrouter_model(
-    model_id: str, label: str, description: str
-) -> dict[str, str | bool]:
-    return _model_entry(model_id, label, description, requires_byok=True)
-
-
-# Free-tier models served through the in-house OpenCode Go subscription.
-# Only Go models that speak the OpenAI chat/completions protocol are listed;
-# Go's /responses- and /messages-style models are out of scope.
-OPENCODE_MODELS = [
-    _opencode_model(
-        "deepseek-v4-flash",
-        "DeepSeek V4 Flash",
-        "DeepSeek's fast V4 Flash model (default)",
-    ),
-    _opencode_model(
-        "deepseek-v4-pro",
-        "DeepSeek V4 Pro",
-        "DeepSeek's V4 Pro model",
-    ),
-    _opencode_model(
-        "kimi-k3",
-        "Kimi K3",
-        "Moonshot AI's Kimi K3 model",
-    ),
-    _opencode_model(
-        "glm-5.3",
-        "GLM-5.3",
-        "Zhipu AI's GLM-5.3 model",
-    ),
-    _opencode_model(
-        "mimo-v2.5-pro",
-        "MiMo-V2.5-Pro",
-        "Xiaomi's MiMo V2.5 Pro model",
-    ),
-    _opencode_model(
-        "ox-alpha-free",
-        "Ox Alpha",
-        "Ox Alpha preview model (also the automatic fallback)",
-    ),
-]
-
-# BYOK-only models served through the user's own OpenRouter key.
-OPENROUTER_MODELS = [
-    _openrouter_model(
-        "anthropic/claude-fable-5",
-        "Claude Fable 5",
-        "Anthropic's Claude Fable model through OpenRouter",
-    ),
-    _openrouter_model(
-        "qwen/qwen3.7-plus",
-        "Qwen3.7 Plus",
-        "Qwen's plus model through OpenRouter",
-    ),
-    _openrouter_model(
-        "minimax/minimax-m3",
-        "MiniMax M3",
-        "MiniMax's M3 model through OpenRouter",
-    ),
-    _openrouter_model(
-        "anthropic/claude-opus-4.8",
-        "Claude Opus 4.8",
-        "Anthropic's Claude Opus model through OpenRouter",
-    ),
-    _openrouter_model(
-        "x-ai/grok-4.3",
-        "Grok 4.3",
-        "xAI's Grok model through OpenRouter",
-    ),
-    _openrouter_model(
-        "openai/gpt-5.5",
-        "GPT-5.5",
-        "OpenAI's GPT model through OpenRouter",
-    ),
-    _openrouter_model(
-        "deepseek/deepseek-v4-pro",
-        "DeepSeek V4 Pro",
-        "DeepSeek's V4 Pro model through OpenRouter",
-    ),
-    _openrouter_model(
-        "deepseek/deepseek-v4-flash",
-        "DeepSeek V4 Flash",
-        "DeepSeek's V4 Flash model through OpenRouter",
-    ),
-    _openrouter_model(
-        "qwen/qwen3.6-plus",
-        "Qwen3.6 Plus",
-        "Qwen's plus model through OpenRouter",
-    ),
-]
-
-FREE_MODELS = OPENCODE_MODELS
-OPENCODE_MODEL_IDS = {str(m["id"]) for m in OPENCODE_MODELS}
-OPENROUTER_MODEL_IDS = {str(m["id"]) for m in OPENROUTER_MODELS}
-OPENROUTER_BYOK_MODEL_IDS = OPENROUTER_MODEL_IDS
-ALL_MODEL_IDS = OPENCODE_MODEL_IDS | OPENROUTER_MODEL_IDS
-
-DEFAULT_FREE_MODEL = str(FREE_MODELS[0]["id"])
-# BYOK users without a model preference keep the pre-migration default; the
-# :free slug is valid on OpenRouter but intentionally not user-selectable.
-DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
-
-
 def default_model_for(provider: str) -> str:
-    return DEFAULT_FREE_MODEL if provider == "opencode" else DEFAULT_OPENROUTER_MODEL
+    """Resolve the default model for a provider from the live catalog.
+
+    This is a function, never a module constant. The previous
+    ``DEFAULT_FREE_MODEL = FREE_MODELS[0]["id"]`` form was evaluated once at
+    import and copied by every ``from ... import`` consumer, so an admin edit
+    could never reach them.
+    """
+    return config_service.default_model_for(provider)
 
 
 CATEGORY_DEFINITIONS = {
@@ -487,7 +372,7 @@ class LLMService:
         system_prompt: str,
         user_prompt: str,
         api_key: str,
-        model: str = DEFAULT_OPENROUTER_MODEL,
+        model: str | None = None,
         reasoning_effort: str | None = None,
     ) -> str:
         """Call OpenRouter API (OpenAI-compatible) and return text content.
@@ -500,6 +385,9 @@ class LLMService:
         the call is automatically retried without reasoning to avoid
         blocking the pipeline on slow model responses.
         """
+        # Resolved here rather than as a default argument: default args are
+        # evaluated once at import, which would pin the boot-time catalog.
+        model = model or default_model_for("openrouter")
         logger.info(
             "Calling OpenRouter %s (prompt: %d chars, reasoning: %s)",
             model,
@@ -582,12 +470,13 @@ class LLMService:
         system_prompt: str,
         user_prompt: str,
         api_key: str,
-        model: str = DEFAULT_FREE_MODEL,
+        model: str | None = None,
     ) -> str:
         """Call the OpenCode Go API (OpenAI-compatible) and return text content.
 
         No reasoning parameter is sent — Go's support for it is unverified.
         """
+        model = model or default_model_for("opencode")
         logger.info("Calling OpenCode %s (prompt: %d chars)", model, len(user_prompt))
         self.last_reasoning_trace = None
         result = await self._call_provider(
@@ -628,11 +517,11 @@ class LLMService:
                 system_prompt,
                 user_prompt,
                 api_key,
-                model=model or DEFAULT_OPENROUTER_MODEL,
+                model=model or default_model_for("openrouter"),
                 reasoning_effort=reasoning_effort,
             )
         if provider == "opencode":
-            primary = model or DEFAULT_FREE_MODEL
+            primary = model or default_model_for("opencode")
             try:
                 return await self.call_opencode(
                     system_prompt, user_prompt, api_key, model=primary
@@ -683,14 +572,14 @@ class LLMService:
         system_prompt: str,
         messages: list[ChatMessageDict],
         api_key: str,
-        model: str = DEFAULT_OPENROUTER_MODEL,
+        model: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenRouter (OpenAI-compatible SSE)."""
         async for token in self._stream_openai_compatible(
             url=f"{OPENROUTER_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             payload={
-                "model": model,
+                "model": model or default_model_for("openrouter"),
                 "messages": [{"role": "system", "content": system_prompt}] + messages,
                 "temperature": 0.3,
                 "stream": True,
@@ -704,14 +593,14 @@ class LLMService:
         system_prompt: str,
         messages: list[ChatMessageDict],
         api_key: str,
-        model: str = DEFAULT_FREE_MODEL,
+        model: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenCode Go (OpenAI-compatible SSE)."""
         return self._stream_openai_compatible(
             url=f"{OPENCODE_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             payload={
-                "model": model,
+                "model": model or default_model_for("opencode"),
                 "messages": [{"role": "system", "content": system_prompt}] + messages,
                 "temperature": 0.3,
                 "stream": True,
@@ -739,14 +628,14 @@ class LLMService:
                 system_prompt,
                 messages,
                 api_key,
-                model=model or DEFAULT_OPENROUTER_MODEL,
+                model=model or default_model_for("openrouter"),
             ):
                 yield token
             return
         if provider != "opencode":
             raise ValueError(f"Unknown provider: {provider}")
 
-        primary = model or DEFAULT_FREE_MODEL
+        primary = model or default_model_for("opencode")
         stream = self.stream_opencode(system_prompt, messages, api_key, model=primary)
         try:
             first = await anext(stream)
