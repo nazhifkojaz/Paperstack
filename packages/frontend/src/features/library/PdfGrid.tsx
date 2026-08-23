@@ -49,6 +49,7 @@ export const PdfGrid = ({ pdfs, isLoading, onDelete, onEdit, onManageProjects, s
                 <LibraryEmptyState
                     onAddPdf={onAddPdf}
                     searchQuery={searchQuery}
+                    inCollection={!!collectionId}
                 />
             );
         }

@@ -4,11 +4,17 @@ import { Button } from '@/components/ui/button';
 interface LibraryEmptyStateProps {
   onAddPdf: () => void;
   searchQuery?: string;
+  /**
+   * An empty collection is not an empty library — the rest of the library may
+   * be full — so the two say different things.
+   */
+  inCollection?: boolean;
 }
 
 export function LibraryEmptyState({
   onAddPdf,
   searchQuery,
+  inCollection = false,
 }: LibraryEmptyStateProps) {
   if (searchQuery) {
     return (
@@ -29,14 +35,18 @@ export function LibraryEmptyState({
       <div className="flex items-center justify-center w-16 h-16 mb-4 rounded-full bg-primary/10 text-primary">
         <FileText className="w-8 h-8" />
       </div>
-      <h3 className="text-lg font-semibold mb-2">Your library is empty</h3>
+      <h3 className="text-lg font-semibold mb-2">
+        {inCollection ? 'No papers in this collection' : 'Your library is empty'}
+      </h3>
       <p className="text-sm text-muted-foreground mb-8 max-w-sm">
-        Upload your first paper to start annotating, chatting, and citing with ease.
+        {inCollection
+          ? 'Add papers here to compare them, chart their timeline, and chat across the whole set.'
+          : 'Upload your first paper to start annotating, chatting, and citing with ease.'}
       </p>
 
       <Button onClick={onAddPdf} className="gap-2">
         <Plus className="w-4 h-4" />
-        Upload PDF
+        {inCollection ? 'Add PDF' : 'Upload PDF'}
       </Button>
 
       <div className="mt-8 p-4 rounded-lg bg-muted/50 border max-w-sm text-left space-y-2">
