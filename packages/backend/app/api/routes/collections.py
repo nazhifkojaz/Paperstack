@@ -644,6 +644,7 @@ async def bulk_summarize_collection(
                 api_key=resolution.api_key,
                 model=resolution.model,
                 llm_client=llm_client,
+                key_mode="app" if resolution.is_in_house else "byok",
             )
         )
 
@@ -857,6 +858,7 @@ async def _trigger_insight(
             api_key=resolution.api_key,
             model=resolution.model,
             llm_client=llm_client,
+            key_mode="app" if resolution.is_in_house else "byok",
         )
     )
     return row

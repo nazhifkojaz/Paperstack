@@ -4,6 +4,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from time import perf_counter
 
 import httpx
 from sqlalchemy import select
@@ -18,6 +19,7 @@ from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.llm_service import LLMService, SUMMARY_FIELDS
 from app.services.pdf_download_service import pdf_download_service
 from app.services.pdf_text_utils import extract_summary_source_text
+from app.services.usage_service import effective_model, record_usage_event
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +109,38 @@ async def _mark_failed(pdf_id: uuid.UUID, user_id: uuid.UUID, error: str) -> Non
         logger.exception("Failed to mark summary failed: pdf_id=%s", pdf_id)
 
 
+async def _record_usage(
+    llm_svc: LLMService,
+    *,
+    user_id: uuid.UUID,
+    key_mode: str | None,
+    provider: str,
+    model: str | None,
+    usage,
+    latency_ms: int,
+    status: str = "ok",
+) -> None:
+    """Record one summary usage event on a short-lived session (fail-open)."""
+    if key_mode is None:
+        return
+    try:
+        async with SessionLocal() as db:
+            await record_usage_event(
+                db,
+                user_id=user_id,
+                feature="summary",
+                provider=provider,
+                model=effective_model(llm_svc, provider, model) or "unknown",
+                key_mode=key_mode,
+                usage=usage,
+                latency_ms=latency_ms,
+                status=status,
+            )
+            await db.commit()
+    except Exception:
+        logger.warning("Failed to record summary usage event", exc_info=True)
+
+
 async def run_generation(
     pdf_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -114,6 +148,7 @@ async def run_generation(
     api_key: str,
     model: str | None,
     llm_client: httpx.AsyncClient,
+    key_mode: str | None = None,
 ) -> None:
     """Background task for one paper. The route has already set
     status='generating' and committed."""
@@ -155,12 +190,37 @@ async def run_generation(
 
         # Phase 2: LLM call (no DB session held across the network call).
         llm_svc = LLMService(http_client=llm_client)
-        summary = await llm_svc.generate_paper_summary(
-            title=title,
-            source_text=source_text,
+        llm_started = perf_counter()
+        try:
+            summary = await llm_svc.generate_paper_summary(
+                title=title,
+                source_text=source_text,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+            )
+        except Exception:
+            # Scoped to the LLM call itself: pre-LLM failures (indexing,
+            # thin text) never reach here, so no phantom error rows.
+            await _record_usage(
+                llm_svc,
+                user_id=user_id,
+                key_mode=key_mode,
+                provider=provider,
+                model=model,
+                usage=None,
+                latency_ms=int((perf_counter() - llm_started) * 1000),
+                status="error",
+            )
+            raise
+        await _record_usage(
+            llm_svc,
+            user_id=user_id,
+            key_mode=key_mode,
             provider=provider,
-            api_key=api_key,
             model=model,
+            usage=getattr(llm_svc, "last_usage", None),
+            latency_ms=int((perf_counter() - llm_started) * 1000),
         )
 
         # Phase 3: persist, respecting user edits.
@@ -197,12 +257,15 @@ async def run_bulk_generation(
     api_key: str,
     model: str | None,
     llm_client: httpx.AsyncClient,
+    key_mode: str | None = None,
 ) -> None:
     """Background task for a collection: bounded-concurrency fan-out."""
     semaphore = asyncio.Semaphore(max(1, settings.SUMMARY_BULK_CONCURRENCY))
 
     async def _one(pid: uuid.UUID) -> None:
         async with semaphore:
-            await run_generation(pid, user_id, provider, api_key, model, llm_client)
+            await run_generation(
+                pid, user_id, provider, api_key, model, llm_client, key_mode
+            )
 
     await asyncio.gather(*(_one(pid) for pid in pdf_ids), return_exceptions=True)

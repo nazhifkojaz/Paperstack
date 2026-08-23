@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from tests.fixtures import (
     create_test_pdf,
     create_test_annotation_set,
@@ -1528,3 +1529,289 @@ async def test_run_analysis_background_stops_when_cancelled_before_start():
 
     # Should stop early without indexing/LLM work.
     assert mock_cache.status == "cancelled"
+
+
+# ---------------------------------------------------------------------------
+# Usage-event wiring (Phase B of the admin usage dashboard)
+# ---------------------------------------------------------------------------
+
+
+class _UsageSessionCtx:
+    """Yield the shared test session so recorded usage rows are inspectable."""
+
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *_):
+        return False
+
+
+_HIGHLIGHT = {
+    "text": "the model improves accuracy",
+    "page": 1,
+    "category": "findings",
+    "reason": "Supported by the passage",
+}
+
+
+@pytest.mark.asyncio
+class TestUsageEventWiring:
+    async def test_run_llm_analysis_records_ok_event(
+        self, db_session, test_user, monkeypatch
+    ):
+        from app.api.routes.auto_highlight import _run_llm_analysis
+        from app.db.models import UsageEvent
+        from app.services.llm_service import TokenUsage
+
+        monkeypatch.setattr(
+            db_session, "commit", db_session.flush
+        )  # keep the test savepoint
+        llm_svc = MagicMock()
+        llm_svc.last_usage = TokenUsage(input_tokens=50, output_tokens=60)
+        llm_svc.last_model = "openrouter/x"
+        llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[_HIGHLIGHT])
+
+        with patch(
+            "app.api.routes.auto_highlight.SessionLocal",
+            return_value=_UsageSessionCtx(db_session),
+        ):
+            result = await _run_llm_analysis(
+                llm_svc,
+                [_Passage("The paper says the model improves accuracy")],
+                ["findings"],
+                "openrouter",
+                "test-key",
+                None,
+                uuid.uuid4(),
+                "quick",
+                user_id=test_user.id,
+                key_mode="app",
+                feature="auto_highlight_quick",
+            )
+
+        assert result == [_HIGHLIGHT]
+        rows = (await db_session.execute(select(UsageEvent))).scalars().all()
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.feature == "auto_highlight_quick"
+        assert row.key_mode == "app"
+        assert row.user_id == test_user.id
+        assert row.model == "openrouter/x"
+        assert row.input_tokens == 50
+        assert row.output_tokens == 60
+        assert row.status == "ok"
+
+    async def test_run_llm_analysis_thorough_feature_lands(
+        self, db_session, test_user, monkeypatch
+    ):
+        from app.api.routes.auto_highlight import _run_llm_analysis
+        from app.db.models import UsageEvent
+
+        monkeypatch.setattr(db_session, "commit", db_session.flush)
+        llm_svc = MagicMock()
+        llm_svc.last_usage = None
+        llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[_HIGHLIGHT])
+
+        with patch(
+            "app.api.routes.auto_highlight.SessionLocal",
+            return_value=_UsageSessionCtx(db_session),
+        ):
+            await _run_llm_analysis(
+                llm_svc,
+                [_Passage("The paper says the model improves accuracy")],
+                ["findings"],
+                "openrouter",
+                "test-key",
+                None,
+                uuid.uuid4(),
+                "thorough, batch 1/1",
+                user_id=test_user.id,
+                key_mode="byok",
+                feature="auto_highlight_thorough",
+            )
+
+        rows = (await db_session.execute(select(UsageEvent))).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].feature == "auto_highlight_thorough"
+        assert rows[0].key_mode == "byok"
+
+    async def test_run_llm_analysis_error_records_error_event(
+        self, db_session, test_user, monkeypatch
+    ):
+        from app.api.routes.auto_highlight import _run_llm_analysis
+        from app.db.models import UsageEvent
+        from app.services.exceptions import LLMProviderError
+
+        monkeypatch.setattr(db_session, "commit", db_session.flush)
+        llm_svc = MagicMock()
+        llm_svc.extract_highlights_from_passages = AsyncMock(
+            side_effect=LLMProviderError("openrouter", 401, "invalid key")
+        )
+
+        with (
+            patch(
+                "app.api.routes.auto_highlight.SessionLocal",
+                return_value=_UsageSessionCtx(db_session),
+            ),
+            patch(
+                "app.api.routes.auto_highlight._mark_cache_failed",
+                new_callable=AsyncMock,
+            ),
+        ):
+            result = await _run_llm_analysis(
+                llm_svc,
+                [_Passage("source")],
+                ["findings"],
+                "openrouter",
+                "test-key",
+                None,
+                uuid.uuid4(),
+                "quick",
+                user_id=test_user.id,
+                key_mode="app",
+                feature="auto_highlight_quick",
+            )
+
+        assert result is None
+        rows = (await db_session.execute(select(UsageEvent))).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].status == "error"
+        assert rows[0].input_tokens is None
+
+    async def test_run_llm_analysis_without_telemetry_context_records_nothing(
+        self, monkeypatch
+    ):
+        from app.api.routes.auto_highlight import _run_llm_analysis
+
+        llm_svc = MagicMock()
+        llm_svc.last_usage = None
+        llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[_HIGHLIGHT])
+
+        with (
+            patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
+            patch(
+                "app.api.routes.auto_highlight.record_usage_event",
+                new_callable=AsyncMock,
+            ) as mock_record,
+        ):
+            await _run_llm_analysis(
+                llm_svc,
+                [_Passage("The paper says the model improves accuracy")],
+                ["findings"],
+                "openrouter",
+                "test-key",
+                None,
+                uuid.uuid4(),
+                "quick",
+            )
+
+        mock_record.assert_not_awaited()
+        mock_sl.assert_not_called()
+
+    async def test_custom_queries_records_paper_queries_event(
+        self, db_session, test_user, monkeypatch
+    ):
+        from app.api.routes.auto_highlight import _generate_custom_queries
+        from app.db.models import UsageEvent
+        from app.services.llm_service import TokenUsage
+
+        monkeypatch.setattr(db_session, "commit", db_session.flush)
+        llm_svc = MagicMock()
+        llm_svc.last_usage = TokenUsage(input_tokens=9, output_tokens=1)
+        llm_svc.last_model = "openrouter/y"
+        llm_svc.generate_paper_queries = AsyncMock(return_value={"findings": "query"})
+        setup = MagicMock()
+        setup.pdf_title = "A Paper"
+        setup.abstract_text = (
+            "an abstract that is comfortably longer than fifty characters"
+        )
+
+        with patch(
+            "app.api.routes.auto_highlight.SessionLocal",
+            return_value=_UsageSessionCtx(db_session),
+        ):
+            result = await _generate_custom_queries(
+                llm_svc,
+                setup,
+                ["findings"],
+                "openrouter",
+                "test-key",
+                None,
+                user_id=test_user.id,
+                key_mode="app",
+            )
+
+        assert result == {"findings": "query"}
+        rows = (await db_session.execute(select(UsageEvent))).scalars().all()
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.feature == "paper_queries"
+        assert row.input_tokens == 9
+        assert row.status == "ok"
+
+    async def test_custom_queries_skipped_records_nothing(
+        self, db_session, test_user, monkeypatch
+    ):
+        """Cache-guard style early return: no LLM call, no event."""
+        from app.api.routes.auto_highlight import _generate_custom_queries
+        from app.db.models import UsageEvent
+
+        monkeypatch.setattr(db_session, "commit", db_session.flush)
+        llm_svc = MagicMock()
+        llm_svc.generate_paper_queries = AsyncMock()
+        setup = MagicMock()
+        setup.pdf_title = ""  # fails the title/abstract guard — no LLM call
+
+        with patch(
+            "app.api.routes.auto_highlight.SessionLocal",
+            return_value=_UsageSessionCtx(db_session),
+        ):
+            result = await _generate_custom_queries(
+                llm_svc,
+                setup,
+                ["findings"],
+                "openrouter",
+                "test-key",
+                None,
+                user_id=test_user.id,
+                key_mode="app",
+            )
+
+        assert result is None
+        llm_svc.generate_paper_queries.assert_not_awaited()
+        rows = (await db_session.execute(select(UsageEvent))).scalars().all()
+        assert rows == []
+
+    async def test_cache_polling_records_nothing(
+        self, client, auth_headers, db_session, test_user
+    ):
+        """Reading cache entries never touches an LLM — no usage events."""
+        from app.db.models import AutoHighlightCache, UsageEvent
+
+        pdf = await create_test_pdf(
+            db_session,
+            user_id=test_user.id,
+            title="Poll PDF",
+            filename="poll.pdf",
+        )
+        db_session.add(
+            AutoHighlightCache(
+                pdf_id=pdf.id,
+                user_id=test_user.id,
+                categories=["findings"],
+                pages=[1],
+                status="complete",
+            )
+        )
+        await db_session.commit()
+
+        resp = await client.get(
+            f"/v1/auto-highlight/cache/{pdf.id}", headers=auth_headers
+        )
+        assert resp.status_code == 200
+
+        rows = (await db_session.execute(select(UsageEvent))).scalars().all()
+        assert rows == []
