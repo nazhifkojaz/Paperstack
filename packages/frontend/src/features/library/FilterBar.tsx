@@ -25,12 +25,20 @@ export const FilterBar = ({ totalCount }: FilterBarProps) => {
         }
     };
 
+    // Deep search swaps the grid for DeepSearchResults, which renders its own
+    // result count and is neither sortable nor selectable. Sort, view mode, and
+    // Select Mode would all be controls with nothing to act on, and the
+    // document count would report the unfiltered list rather than the hits.
+    const deepSearchActive = isDeepSearch && searchQuery.trim().length > 0;
+
     return (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b mb-6">
             <div className="flex items-center gap-4">
-                <span className="text-sm text-muted-foreground whitespace-nowrap">
-                    {totalCount} {totalCount === 1 ? 'document' : 'documents'}
-                </span>
+                {!deepSearchActive && (
+                    <span className="text-sm text-muted-foreground whitespace-nowrap">
+                        {totalCount} {totalCount === 1 ? 'document' : 'documents'}
+                    </span>
+                )}
                 <div className="relative w-full max-w-xs">
                     <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
@@ -53,10 +61,11 @@ export const FilterBar = ({ totalCount }: FilterBarProps) => {
                 </div>
             </div>
 
+            {!deepSearchActive && (
             <div className="flex items-center gap-2">
                 {/* Select Mode Toggle */}
                 <Button
-                    variant={isSelectionMode ? "destructive" : "outline"}
+                    variant="outline"
                     size="sm"
                     className="h-8 shadow-none"
                     onClick={handleSelectModeToggle}
@@ -134,6 +143,7 @@ export const FilterBar = ({ totalCount }: FilterBarProps) => {
                     </Button>
                 </div>
             </div>
+            )}
         </div>
     );
 };
