@@ -193,7 +193,15 @@ export async function fetchAuditEntries(params: {
 // Token fields are nullable end to end: null means "the provider reported
 // nothing", which is not the same as zero. Render null as "—", never 0.
 
-export type DashboardDays = 7 | 30
+export type DashboardDays = 7 | 30 | 90
+
+/** Parse a `?days=` search param, falling back to 7 for anything
+ *  unrecognised (the window selector and detail pages all share this). */
+export function parseDays(value: string | null): DashboardDays {
+    const n = Number(value)
+    if (n === 30 || n === 90) return n
+    return 7
+}
 
 export type UsageFeature =
     | 'chat'
@@ -219,6 +227,8 @@ export interface DashboardOverview {
 export interface DashboardUsageDay {
     date: string
     events: number
+    /** Per-day status='error' count — powers the error overlay on calls charts. */
+    errors: number
     input_tokens: number | null
     output_tokens: number | null
     cached_tokens: number | null
@@ -286,6 +296,78 @@ export interface DashboardTopUsersResponse {
     users: DashboardTopUserRow[]
 }
 
+export interface DashboardFeatureDetail {
+    feature: UsageFeature
+    days: number
+    events: number
+    errors: number
+    distinct_users: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    avg_latency_ms: number | null
+    series: DashboardUsageDay[]
+    models: DashboardModelRow[]
+    users: DashboardTopUserRow[]
+}
+
+export interface DashboardModelDay {
+    date: string
+    requests: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    errors: number
+    avg_latency_ms: number | null
+}
+
+export interface DashboardModelKeyModeRow {
+    key_mode: string
+    requests: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+}
+
+export interface DashboardModelDetail {
+    provider: string
+    model: string
+    days: number
+    requests: number
+    errors: number
+    /** errors/requests, 0..1. */
+    error_rate: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    /** cached/input, 0..1 — null when either side was not reported. */
+    cache_share: number | null
+    avg_latency_ms: number | null
+    series: DashboardModelDay[]
+    features: DashboardFeatureUsage[]
+    key_modes: DashboardModelKeyModeRow[]
+}
+
+export interface DashboardUserDetail {
+    /** null for the `system` sentinel (user_id IS NULL rows). */
+    user_id: string | null
+    email: string | null
+    display_name: string | null
+    is_system: boolean
+    days: number
+    calls: number
+    errors: number
+    input_tokens: number | null
+    output_tokens: number | null
+    cached_tokens: number | null
+    /** Days with ≥1 call in the window. */
+    active_days: number
+    features_used: number
+    series: DashboardUsageDay[]
+    features: DashboardFeatureUsage[]
+    models: DashboardModelRow[]
+}
+
 export async function fetchDashboardOverview(): Promise<DashboardOverview> {
     return apiFetch<DashboardOverview>('/admin/dashboard/overview')
 }
@@ -300,4 +382,59 @@ export async function fetchDashboardModels(days: DashboardDays): Promise<Dashboa
 
 export async function fetchDashboardTopUsers(days: DashboardDays): Promise<DashboardTopUsersResponse> {
     return apiFetch<DashboardTopUsersResponse>(`/admin/dashboard/users/top?days=${days}`)
+}
+
+export async function fetchDashboardFeatureDetail(
+    feature: UsageFeature,
+    days: DashboardDays,
+): Promise<DashboardFeatureDetail> {
+    return apiFetch<DashboardFeatureDetail>(
+        `/admin/dashboard/features/${encodeURIComponent(feature)}?days=${days}`,
+    )
+}
+
+// OpenRouter model ids contain slashes (`openai/gpt-4o`), so a model id
+// can never be a single path segment. Links and API paths encode each id
+// segment separately, leaving the slashes literal — `%2F` never appears,
+// which sidesteps its flaky round-tripping through routers and proxies.
+// The router side matches with a splat (`dashboard/model/:provider/*`)
+// and the backend with a `{model:path}` param.
+
+function encodeModelId(model: string): string {
+    return model
+        .split('/')
+        .map(encodeURIComponent)
+        .join('/')
+}
+
+/** Router path for one model's drill-down page. */
+export function modelDetailPath(provider: string, model: string): string {
+    return `/admin/dashboard/model/${encodeURIComponent(provider)}/${encodeModelId(model)}`
+}
+
+export async function fetchDashboardModelDetail(
+    provider: string,
+    model: string,
+    days: DashboardDays,
+): Promise<DashboardModelDetail> {
+    return apiFetch<DashboardModelDetail>(
+        `/admin/dashboard/models/${encodeURIComponent(provider)}/${encodeModelId(model)}?days=${days}`,
+    )
+}
+
+// The null top-user row (usage_events with user_id IS NULL) is addressed
+// by the literal `system` sentinel — never by a UUID.
+
+/** Router path for one user's drill-down page; null means the system sentinel. */
+export function userDetailPath(userId: string | null): string {
+    return `/admin/dashboard/user/${userId ?? 'system'}`
+}
+
+export async function fetchDashboardUserDetail(
+    userId: string,
+    days: DashboardDays,
+): Promise<DashboardUserDetail> {
+    return apiFetch<DashboardUserDetail>(
+        `/admin/dashboard/users/${encodeURIComponent(userId)}?days=${days}`,
+    )
 }

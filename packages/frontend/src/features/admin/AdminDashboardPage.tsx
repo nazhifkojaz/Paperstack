@@ -1,120 +1,38 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
     fetchDashboardModels,
     fetchDashboardOverview,
     fetchDashboardTopUsers,
     fetchDashboardUsage,
+    modelDetailPath,
+    userDetailPath,
     type DashboardDays,
-    type UsageFeature,
 } from '@/api/admin';
 import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
-import {
+    ChartCard,
     Chip,
     Empty,
     ErrorNote,
-    Eyebrow,
     Grid,
     GridHead,
     LoadingRows,
     Mono,
     PageHead,
+    Section,
+    Stat,
+    TableExport,
     Td,
     Th,
     Tr,
+    WindowSelect,
 } from './components/AdminPrimitives';
-import { MiniBars, type BarDatum } from './components/MiniBars';
-import { cn } from '@/lib/utils';
-
-const FEATURE_LABELS: Record<UsageFeature, string> = {
-    chat: 'Chat',
-    explain_paraphrase: 'Explain & paraphrase',
-    auto_highlight_quick: 'Auto-highlight · quick',
-    auto_highlight_thorough: 'Auto-highlight · thorough',
-    summary: 'Summaries',
-    collection_insight: 'Collection insights',
-    paper_queries: 'Paper queries',
-};
-
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-
-/** null means "the provider reported nothing" — it is never rendered as 0. */
-function num(value: number | null | undefined): string {
-    return value == null ? '—' : compact.format(value);
-}
-
-function latency(ms: number | null): string {
-    if (ms == null) return '—';
-    return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
-}
-
-function Stat({
-    label,
-    value,
-    sub,
-    tone = 'default',
-}: {
-    label: string;
-    value: string;
-    sub?: string;
-    tone?: 'default' | 'danger';
-}) {
-    return (
-        <div className="bg-background px-4 py-3.5">
-            <Eyebrow>{label}</Eyebrow>
-            <Mono
-                className={cn(
-                    'mt-2 block text-xl font-semibold tracking-tight',
-                    tone === 'danger' ? 'text-destructive' : 'text-foreground',
-                )}
-            >
-                {value}
-            </Mono>
-            {sub && (
-                <span className="mt-1 block text-xs text-[hsl(var(--admin-quiet))]">{sub}</span>
-            )}
-        </div>
-    );
-}
-
-function Section({
-    title,
-    lede,
-    children,
-}: {
-    title: string;
-    lede: string;
-    children: React.ReactNode;
-}) {
-    return (
-        <section className="space-y-3">
-            <div>
-                <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-                <p className="mt-0.5 text-xs text-[hsl(var(--admin-quiet))]">{lede}</p>
-            </div>
-            {children}
-        </section>
-    );
-}
-
-function ChartCard({ title, data, label }: { title: string; data: BarDatum[]; label: string }) {
-    return (
-        <div className="border border-[hsl(var(--admin-rule))] bg-background px-4 py-3.5">
-            <Eyebrow>{title}</Eyebrow>
-            <div className="mt-3">
-                <MiniBars data={data} label={label} formatValue={(v) => num(v)} />
-            </div>
-        </div>
-    );
-}
+import { featureLabel } from './usageFeatures';
+import { latency, num } from './format';
 
 export function AdminDashboardPage() {
+    const navigate = useNavigate();
     const [days, setDays] = useState<DashboardDays>(7);
 
     const overview = useQuery({
@@ -141,20 +59,7 @@ export function AdminDashboardPage() {
             <PageHead
                 title="Dashboard"
                 lede="What the app is doing: who is using it, which models carry the load, and what it costs in tokens. Telemetry starts at deploy — there is no history before that."
-                actions={
-                    <Select
-                        value={String(days)}
-                        onValueChange={(v) => setDays(Number(v) === 30 ? 30 : 7)}
-                    >
-                        <SelectTrigger className="h-8 w-32 text-xs" aria-label="Dashboard window">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="7">Last 7 days</SelectItem>
-                            <SelectItem value="30">Last 30 days</SelectItem>
-                        </SelectContent>
-                    </Select>
-                }
+                actions={<WindowSelect value={days} onChange={setDays} />}
             />
 
             {overview.isError && (
@@ -206,59 +111,100 @@ export function AdminDashboardPage() {
                                     date: d.date,
                                     value: d.events,
                                 }))}
+                                errorData={usage.data.series.map((d) => ({
+                                    date: d.date,
+                                    value: d.errors,
+                                }))}
+                                errorLabel="Errors"
                             />
                             <ChartCard
                                 title="Tokens per day"
-                                label="Tokens (input + output) per day"
-                                data={usage.data.series.map((d) => ({
-                                    date: d.date,
-                                    // Both null means nothing was reported —
-                                    // a gap is honest, a zero bar is not.
-                                    value:
-                                        d.input_tokens == null && d.output_tokens == null
-                                            ? null
-                                            : (d.input_tokens ?? 0) + (d.output_tokens ?? 0),
-                                }))}
+                                label="Tokens (input + output + cached) per day"
+                                series={[
+                                    {
+                                        label: 'Input',
+                                        color: '--admin-chart-1',
+                                        data: usage.data.series.map((d) => ({
+                                            date: d.date,
+                                            value: d.input_tokens,
+                                        })),
+                                    },
+                                    {
+                                        label: 'Output',
+                                        color: '--admin-chart-2',
+                                        data: usage.data.series.map((d) => ({
+                                            date: d.date,
+                                            value: d.output_tokens,
+                                        })),
+                                    },
+                                    {
+                                        label: 'Cached',
+                                        color: '--admin-chart-3',
+                                        data: usage.data.series.map((d) => ({
+                                            date: d.date,
+                                            value: d.cached_tokens,
+                                        })),
+                                    },
+                                ]}
                             />
                         </div>
 
                         {usage.data.features.length === 0 ? (
                             <Empty>No LLM calls recorded in this window yet.</Empty>
                         ) : (
-                            <Grid>
-                                <table className="w-full border-collapse text-sm">
-                                    <GridHead>
-                                        <tr>
-                                            <Th>Feature</Th>
-                                            <Th className="w-24">Calls</Th>
-                                            <Th className="w-28">Input</Th>
-                                            <Th className="w-28">Output</Th>
-                                            <Th className="w-28">Cached</Th>
-                                        </tr>
-                                    </GridHead>
-                                    <tbody>
-                                        {usage.data.features.map((f) => (
-                                            <Tr key={f.feature}>
-                                                <Td className="font-medium text-foreground">
-                                                    {FEATURE_LABELS[f.feature] ?? f.feature}
-                                                </Td>
-                                                <Td>
-                                                    <Mono>{num(f.events)}</Mono>
-                                                </Td>
-                                                <Td>
-                                                    <Mono>{num(f.input_tokens)}</Mono>
-                                                </Td>
-                                                <Td>
-                                                    <Mono>{num(f.output_tokens)}</Mono>
-                                                </Td>
-                                                <Td>
-                                                    <Mono>{num(f.cached_tokens)}</Mono>
-                                                </Td>
-                                            </Tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </Grid>
+                            <>
+                                <TableExport
+                                    filename={`features-${days}d.csv`}
+                                    records={usage.data.features.map((f) => ({
+                                        Feature: featureLabel(f.feature),
+                                        Calls: f.events,
+                                        Input: f.input_tokens,
+                                        Output: f.output_tokens,
+                                        Cached: f.cached_tokens,
+                                    }))}
+                                />
+                                <Grid>
+                                    <table className="w-full border-collapse text-sm">
+                                        <GridHead>
+                                            <tr>
+                                                <Th>Feature</Th>
+                                                <Th className="w-24">Calls</Th>
+                                                <Th className="w-28">Input</Th>
+                                                <Th className="w-28">Output</Th>
+                                                <Th className="w-28">Cached</Th>
+                                            </tr>
+                                        </GridHead>
+                                        <tbody>
+                                            {usage.data.features.map((f) => (
+                                                <Tr
+                                                    key={f.feature}
+                                                    onClick={() =>
+                                                        navigate(
+                                                            `/admin/dashboard/feature/${encodeURIComponent(f.feature)}`,
+                                                        )
+                                                    }
+                                                >
+                                                    <Td className="font-medium text-foreground">
+                                                        {featureLabel(f.feature)}
+                                                    </Td>
+                                                    <Td>
+                                                        <Mono>{num(f.events)}</Mono>
+                                                    </Td>
+                                                    <Td>
+                                                        <Mono>{num(f.input_tokens)}</Mono>
+                                                    </Td>
+                                                    <Td>
+                                                        <Mono>{num(f.output_tokens)}</Mono>
+                                                    </Td>
+                                                    <Td>
+                                                        <Mono>{num(f.cached_tokens)}</Mono>
+                                                    </Td>
+                                                </Tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </Grid>
+                            </>
                         )}
                     </>
                 )}
@@ -276,7 +222,22 @@ export function AdminDashboardPage() {
                     <Empty>No model usage recorded in this window yet.</Empty>
                 )}
                 {models.data && models.data.models.length > 0 && (
-                    <Grid>
+                    <>
+                        <TableExport
+                            filename={`models-${days}d.csv`}
+                            records={models.data.models.map((m) => ({
+                                Model: m.model,
+                                Provider: m.provider,
+                                Key: m.key_mode,
+                                Calls: m.requests,
+                                Input: m.input_tokens,
+                                Output: m.output_tokens,
+                                Cached: m.cached_tokens,
+                                'Latency (ms)': m.avg_latency_ms,
+                                Errors: m.errors,
+                            }))}
+                        />
+                        <Grid>
                         <table className="w-full border-collapse text-sm">
                             <GridHead>
                                 <tr>
@@ -292,7 +253,12 @@ export function AdminDashboardPage() {
                             </GridHead>
                             <tbody>
                                 {models.data.models.map((m) => (
-                                    <Tr key={`${m.provider}/${m.model}/${m.key_mode}`}>
+                                    <Tr
+                                        key={`${m.provider}/${m.model}/${m.key_mode}`}
+                                        onClick={() =>
+                                            navigate(modelDetailPath(m.provider, m.model))
+                                        }
+                                    >
                                         <Td>
                                             <Mono className="block font-medium text-foreground">
                                                 {m.model}
@@ -336,7 +302,8 @@ export function AdminDashboardPage() {
                                 ))}
                             </tbody>
                         </table>
-                    </Grid>
+                        </Grid>
+                    </>
                 )}
             </Section>
 
@@ -378,7 +345,19 @@ export function AdminDashboardPage() {
                     <Empty>No consumption recorded in this window yet.</Empty>
                 )}
                 {topUsers.data && topUsers.data.users.length > 0 && (
-                    <Grid>
+                    <>
+                        <TableExport
+                            filename={`top-users-${days}d.csv`}
+                            records={topUsers.data.users.map((u) => ({
+                                User: u.display_name ?? u.email ?? 'System / background',
+                                Email: u.email,
+                                Calls: u.events,
+                                Input: u.input_tokens,
+                                Output: u.output_tokens,
+                                'Total tokens': u.total_tokens,
+                            }))}
+                        />
+                        <Grid>
                         <table className="w-full border-collapse text-sm">
                             <GridHead>
                                 <tr>
@@ -391,7 +370,10 @@ export function AdminDashboardPage() {
                             </GridHead>
                             <tbody>
                                 {topUsers.data.users.map((u) => (
-                                    <Tr key={u.user_id ?? 'system'}>
+                                    <Tr
+                                        key={u.user_id ?? 'system'}
+                                        onClick={() => navigate(userDetailPath(u.user_id))}
+                                    >
                                         <Td>
                                             <span className="block font-medium text-foreground">
                                                 {u.display_name ?? u.email ?? 'System / background'}
@@ -418,7 +400,8 @@ export function AdminDashboardPage() {
                                 ))}
                             </tbody>
                         </table>
-                    </Grid>
+                        </Grid>
+                    </>
                 )}
             </Section>
         </div>
