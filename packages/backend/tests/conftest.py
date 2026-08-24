@@ -3,6 +3,7 @@
 Uses PostgreSQL via testcontainers to match production behavior.
 """
 
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator, Generator
@@ -37,8 +38,21 @@ from tests.fixtures.pdf import MINIMAL_PDF  # noqa: E402
 def postgres_container() -> Generator[PostgresContainer, None, None]:
     """Start a PostgreSQL container with pgvector for the test session.
 
-    This container is reused across all tests for speed.
+    This container is reused across all tests for speed. When
+    TEST_DATABASE_URL is set (machines without a Docker daemon — e.g. a
+    local server started via `pgserver`), tests run against that server
+    instead; it must provide the pgvector extension.
     """
+
+    class _ExternalPostgres:
+        def get_connection_url(self) -> str:
+            return os.environ["TEST_DATABASE_URL"]
+
+    external_url = os.environ.get("TEST_DATABASE_URL")
+    if external_url:
+        yield _ExternalPostgres()  # type: ignore[misc]
+        return
+
     # Use pgvector-enabled image and enable the extension
     with PostgresContainer("pgvector/pgvector:pg16") as postgres:
         # Wait for the container to be ready
