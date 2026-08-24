@@ -25,6 +25,7 @@ from app.api.routes import settings as settings_routes
 from app.api.routes import auto_highlight, chat
 from app.api.routes import (
     admin_audit,
+    admin_dashboard,
     admin_models,
     admin_settings,
     admin_tiers,
@@ -129,6 +130,7 @@ for _admin_router in (
     admin_users.router,
     admin_settings.router,
     admin_audit.router,
+    admin_dashboard.router,
 ):
     app.include_router(
         _admin_router, prefix=f"{settings.API_V1_STR}/admin", tags=["admin"]

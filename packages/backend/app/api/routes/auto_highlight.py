@@ -41,6 +41,11 @@ from app.services.pdf_download_service import pdf_download_service
 from app.services.indexing_service import IndexingService
 from app.services.pdf_text_utils import extract_abstract_text
 from app.services.quota_service import quota_service
+from app.services.usage_service import (
+    UsageFeature,
+    effective_model,
+    record_usage_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -520,11 +525,21 @@ async def _generate_custom_queries(
     provider: str,
     api_key: str,
     model: Optional[str],
+    *,
+    user_id: Optional[uuid.UUID] = None,
+    key_mode: Optional[str] = None,
 ) -> dict[str, str] | None:
-    """Ask the LLM for paper-specific retrieval queries when enough context exists."""
+    """Ask the LLM for paper-specific retrieval queries when enough context exists.
+
+    Records one ``paper_queries`` usage event per LLM call. Provider
+    failures are swallowed inside generate_paper_queries (returning {}),
+    so from this layer every completed call records ok — with null tokens
+    when the provider reported nothing.
+    """
     if not setup.pdf_title or len(setup.abstract_text) < 50:
         return None
 
+    started = perf_counter()
     try:
         custom_queries = await llm_svc.generate_paper_queries(
             title=setup.pdf_title,
@@ -534,17 +549,28 @@ async def _generate_custom_queries(
             api_key=api_key,
             model=model,
         )
-        if custom_queries:
-            logger.info(
-                "Generated paper-specific queries for %d categories",
-                len(custom_queries),
-            )
-        return custom_queries
     except Exception:
         logger.exception(
             "Failed to generate paper-specific queries, falling back to canned queries"
         )
         return None
+    finally:
+        await _record_llm_usage(
+            llm_svc,
+            user_id=user_id,
+            key_mode=key_mode,
+            feature="paper_queries",
+            provider=provider,
+            model=model,
+            usage=getattr(llm_svc, "last_usage", None),
+            latency_ms=int((perf_counter() - started) * 1000),
+        )
+    if custom_queries:
+        logger.info(
+            "Generated paper-specific queries for %d categories",
+            len(custom_queries),
+        )
+    return custom_queries
 
 
 async def _augment_shortlist_with_custom_queries(
@@ -606,6 +632,46 @@ def _passage_char_count(passages: list) -> int:
     return sum(len(getattr(passage, "content", "")) for passage in passages)
 
 
+async def _record_llm_usage(
+    llm_svc,
+    *,
+    user_id: Optional[uuid.UUID],
+    key_mode: Optional[str],
+    feature: UsageFeature,
+    provider: str,
+    model: Optional[str],
+    usage,
+    latency_ms: int,
+    status: str = "ok",
+) -> None:
+    """Record one usage event on a short-lived session the caller commits.
+
+    Background analysis has no request session, so each event gets its own
+    SessionLocal() + commit (record_usage_event itself never commits).
+    Fail-open: telemetry must never break the analysis pipeline.
+    """
+    if user_id is None or key_mode is None:
+        return
+    try:
+        async with SessionLocal() as db:
+            await record_usage_event(
+                db,
+                user_id=user_id,
+                feature=feature,
+                provider=provider,
+                model=effective_model(llm_svc, provider, model) or "unknown",
+                key_mode=key_mode,
+                usage=usage,
+                latency_ms=latency_ms,
+                status=status,
+            )
+            await db.commit()
+    except Exception:
+        logger.warning(
+            "Failed to record usage event (feature=%s)", feature, exc_info=True
+        )
+
+
 async def _run_llm_analysis(
     llm_svc: LLMService,
     passages: list,
@@ -616,12 +682,21 @@ async def _run_llm_analysis(
     cache_id: uuid.UUID,
     label: str,
     on_rate_limit: Optional[Callable[[], Awaitable[None]]] = None,
+    *,
+    user_id: Optional[uuid.UUID] = None,
+    key_mode: Optional[str] = None,
+    feature: UsageFeature = "auto_highlight_quick",
 ) -> list[dict] | None:
     """Run extraction for a passage batch and validate quotes against the source.
 
     ``on_rate_limit`` (optional) is awaited when a provider rate-limit (429)
     error is observed, so callers running concurrent batches can back off
     before the retry lands.
+
+    When ``user_id``/``key_mode`` are supplied, one usage event is recorded
+    per provider attempt: ok with the reported tokens on success, error with
+    null tokens when the attempt raised (retried attempts each record —
+    every attempt is a distinct provider request).
     """
     max_attempts = len(_LLM_RETRY_DELAYS_SECONDS) + 1
     started = perf_counter()
@@ -661,6 +736,16 @@ async def _run_llm_analysis(
                 model=model,
             )
             latency_ms = int((perf_counter() - attempt_started) * 1000)
+            await _record_llm_usage(
+                llm_svc,
+                user_id=user_id,
+                key_mode=key_mode,
+                feature=feature,
+                provider=provider,
+                model=model,
+                usage=getattr(llm_svc, "last_usage", None),
+                latency_ms=latency_ms,
+            )
             reasoning_trace = llm_svc.last_reasoning_trace
             reasoning_chars = (
                 len(reasoning_trace) if isinstance(reasoning_trace, str) else 0
@@ -689,6 +774,17 @@ async def _run_llm_analysis(
             break
         except Exception as exc:
             latency_ms = int((perf_counter() - attempt_started) * 1000)
+            await _record_llm_usage(
+                llm_svc,
+                user_id=user_id,
+                key_mode=key_mode,
+                feature=feature,
+                provider=provider,
+                model=model,
+                usage=None,
+                latency_ms=latency_ms,
+                status="error",
+            )
             if isinstance(exc, LLMRateLimitError) and on_rate_limit is not None:
                 # Signal the orchestrator before the retry so concurrent
                 # batches back off immediately, not after this call finishes.
@@ -970,6 +1066,7 @@ async def _run_quick_analysis(
     model: Optional[str],
     llm_svc: LLMService,
     shortlist: list,
+    key_mode: Optional[str] = None,
 ) -> bool:
     if await _stop_if_cancelled(cache_id, "quick_before_llm"):
         return False
@@ -983,6 +1080,9 @@ async def _run_quick_analysis(
         model,
         cache_id,
         "quick",
+        user_id=user_id,
+        key_mode=key_mode,
+        feature="auto_highlight_quick",
     )
     if highlights is None:
         return False
@@ -1009,6 +1109,7 @@ async def _run_thorough_analysis(
     model: Optional[str],
     llm_client,
     shortlist: list,
+    key_mode: Optional[str] = None,
 ) -> bool:
     batches = [
         shortlist[i : i + _BATCH_SIZE_THOROUGH]
@@ -1107,6 +1208,9 @@ async def _run_thorough_analysis(
                         cache_id,
                         f"thorough, batch {idx + 1}/{total}",
                         on_rate_limit=_on_rate_limit,
+                        user_id=user_id,
+                        key_mode=key_mode,
+                        feature="auto_highlight_thorough",
                     )
 
                 if perf_counter() < rate_limited_until:
@@ -1194,8 +1298,13 @@ async def _run_analysis_background(
     model: Optional[str],
     tier: str,
     llm_client,
+    key_mode: Optional[str] = None,
 ) -> None:
-    """Background task: ensure indexed -> shortlist -> LLM extract -> annotations."""
+    """Background task: ensure indexed -> shortlist -> LLM extract -> annotations.
+
+    ``key_mode`` (app vs byok, from the triggering request's key resolution)
+    threads through to every usage-event recording site.
+    """
     run_started = perf_counter()
     logger.info(
         "Background analysis started: cache_id=%s pdf_id=%s user_id=%s "
@@ -1297,6 +1406,8 @@ async def _run_analysis_background(
                 provider,
                 api_key,
                 model,
+                user_id=user_id,
+                key_mode=key_mode,
             ),
         )
         if await _stop_if_cancelled(cache_id, "after_generate_custom_queries"):
@@ -1354,6 +1465,7 @@ async def _run_analysis_background(
                     model,
                     llm_svc,
                     shortlist,
+                    key_mode=key_mode,
                 ),
             )
         else:
@@ -1373,6 +1485,7 @@ async def _run_analysis_background(
                     model,
                     llm_client,
                     shortlist,
+                    key_mode=key_mode,
                 ),
             )
     except Exception:
@@ -1524,6 +1637,7 @@ async def analyze_paper(
             model=model,
             tier=data.tier,
             llm_client=llm_client,
+            key_mode="app" if resolution.is_in_house else "byok",
         )
     )
 

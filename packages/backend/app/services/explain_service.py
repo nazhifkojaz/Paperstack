@@ -11,8 +11,10 @@ Route handlers translate to appropriate HTTP status codes.
 """
 
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +27,7 @@ from app.services.embedding_service import EmbeddingService
 from app.services.indexing_service import IndexingService, get_indexing_service
 from app.services.llm_service import LLMService
 from app.services.pdf_download_service import pdf_download_service
+from app.services.usage_service import effective_model, record_usage_event
 from app.services.vector_search_service import vector_search_service
 
 
@@ -115,6 +118,43 @@ class ExplainService:
             kwargs["reasoning_effort"] = settings.OPENROUTER_REASONING_EFFORT
         return await self._llm_service.call_llm(provider, **kwargs)
 
+    async def _record_usage(
+        self,
+        db: Optional[AsyncSession],
+        user_id: Optional[uuid.UUID],
+        key_mode: Optional[str],
+        provider: str,
+        model: Optional[str],
+        usage,
+        latency_ms: int,
+        status: str = "ok",
+    ) -> None:
+        """Record one explain_paraphrase usage event (fail-open, adds only).
+
+        On success the row rides the caller's commit; on the error path the
+        caller commits it explicitly (nothing else is pending by then).
+        Fail-open end to end: even a telemetry bug must never break the
+        explain/paraphrase call.
+        """
+        if db is None or user_id is None:
+            return
+        try:
+            await record_usage_event(
+                db,
+                user_id=user_id,
+                feature="explain_paraphrase",
+                provider=provider,
+                model=effective_model(self._llm_service, provider, model) or "unknown",
+                key_mode=key_mode or "app",
+                usage=usage,
+                latency_ms=latency_ms,
+                status=status,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to record explain_paraphrase usage event", exc_info=True
+            )
+
     async def explain_with_provider(
         self,
         selected_text: str,
@@ -125,6 +165,7 @@ class ExplainService:
         api_key: str,
         db: AsyncSession,
         model: Optional[str] = None,
+        key_mode: Optional[str] = None,
     ) -> ExplainResult:
         """Generate explanation with explicit provider and API key. Main entry point for routes."""
         index_status = await self._indexing_service.get_or_create_status(
@@ -168,12 +209,43 @@ class ExplainService:
             f'Explain this passage from page {page_number}:\n\n"{selected_text}"'
         )
 
-        explanation = await self._call_provider(
-            provider=provider,
-            api_key=api_key,
-            system_prompt=system_prompt,
-            user_prompt=user_message,
-            model=model,
+        llm_started = perf_counter()
+        try:
+            explanation = await self._call_provider(
+                provider=provider,
+                api_key=api_key,
+                system_prompt=system_prompt,
+                user_prompt=user_message,
+                model=model,
+            )
+        except Exception:
+            # Telemetry only — the original exception propagates untouched.
+            try:
+                await self._record_usage(
+                    db,
+                    user.id,
+                    key_mode,
+                    provider,
+                    model,
+                    None,
+                    int((perf_counter() - llm_started) * 1000),
+                    status="error",
+                )
+                await db.commit()
+            except Exception:
+                logger.warning(
+                    "Failed to record explain usage error event", exc_info=True
+                )
+            raise
+
+        await self._record_usage(
+            db,
+            user.id,
+            key_mode,
+            provider,
+            model,
+            getattr(self._llm_service, "last_usage", None),
+            int((perf_counter() - llm_started) * 1000),
         )
 
         context_chunks_payload = [
@@ -200,8 +272,15 @@ class ExplainService:
         api_key: str,
         level: str = "same",
         model: Optional[str] = None,
+        db: Optional[AsyncSession] = None,
+        user_id: Optional[uuid.UUID] = None,
+        key_mode: Optional[str] = None,
     ) -> ParaphraseResult:
-        """Generate a paraphrase with explicit provider and API key."""
+        """Generate a paraphrase with explicit provider and API key.
+
+        ``db``/``user_id``/``key_mode`` are optional telemetry context; when
+        omitted (legacy callers) no usage event is recorded.
+        """
         normalized_level = level if level in PARAPHRASE_LEVEL_INSTRUCTIONS else "same"
         system_prompt = (
             PARAPHRASE_SYSTEM_PROMPT
@@ -212,12 +291,43 @@ class ExplainService:
             f'Paraphrase this passage from page {page_number}:\n\n"{selected_text}"'
         )
 
-        paraphrase = await self._call_provider(
-            provider=provider,
-            api_key=api_key,
-            system_prompt=system_prompt,
-            user_prompt=user_message,
-            model=model,
+        llm_started = perf_counter()
+        try:
+            paraphrase = await self._call_provider(
+                provider=provider,
+                api_key=api_key,
+                system_prompt=system_prompt,
+                user_prompt=user_message,
+                model=model,
+            )
+        except Exception:
+            try:
+                if db is not None:
+                    await self._record_usage(
+                        db,
+                        user_id,
+                        key_mode,
+                        provider,
+                        model,
+                        None,
+                        int((perf_counter() - llm_started) * 1000),
+                        status="error",
+                    )
+                    await db.commit()
+            except Exception:
+                logger.warning(
+                    "Failed to record paraphrase usage error event", exc_info=True
+                )
+            raise
+
+        await self._record_usage(
+            db,
+            user_id,
+            key_mode,
+            provider,
+            model,
+            getattr(self._llm_service, "last_usage", None),
+            int((perf_counter() - llm_started) * 1000),
         )
 
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

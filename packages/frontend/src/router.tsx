@@ -60,7 +60,37 @@ export const router = createBrowserRouter(
                             Component: m.AdminLayout,
                         })),
                     children: [
-                        { index: true, element: <Navigate to="/admin/models" replace /> },
+                        { index: true, element: <Navigate to="/admin/dashboard" replace /> },
+                        {
+                            path: 'dashboard',
+                            lazy: () =>
+                                import('@/features/admin/AdminDashboardPage').then((m) => ({
+                                    Component: m.AdminDashboardPage,
+                                })),
+                        },
+                        {
+                            path: 'dashboard/feature/:feature',
+                            lazy: () =>
+                                import('@/features/admin/AdminFeatureDetailPage').then((m) => ({
+                                    Component: m.AdminFeatureDetailPage,
+                                })),
+                        },
+                        {
+                            // Splat, not :model — OpenRouter ids contain
+                            // slashes (`openai/gpt-4o`).
+                            path: 'dashboard/model/:provider/*',
+                            lazy: () =>
+                                import('@/features/admin/AdminModelDetailPage').then((m) => ({
+                                    Component: m.AdminModelDetailPage,
+                                })),
+                        },
+                        {
+                            path: 'dashboard/user/:userId',
+                            lazy: () =>
+                                import('@/features/admin/AdminUserDetailPage').then((m) => ({
+                                    Component: m.AdminUserDetailPage,
+                                })),
+                        },
                         {
                             path: 'models',
                             lazy: () =>

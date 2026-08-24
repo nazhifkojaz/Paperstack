@@ -4,6 +4,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
+from time import perf_counter
 
 import httpx
 from sqlalchemy import select, update
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.engine import SessionLocal
 from app.db.models import CollectionInsight, PdfCollection, PdfSummary
 from app.services.llm_service import LLMService
+from app.services.usage_service import effective_model, record_usage_event
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +143,38 @@ def _resolve_chips(
     return resolved
 
 
+async def _record_usage(
+    llm_svc: LLMService,
+    *,
+    user_id: uuid.UUID,
+    key_mode: str | None,
+    provider: str,
+    model: str | None,
+    usage,
+    latency_ms: int,
+    status: str = "ok",
+) -> None:
+    """Record one collection_insight usage event on a short-lived session."""
+    if key_mode is None:
+        return
+    try:
+        async with SessionLocal() as db:
+            await record_usage_event(
+                db,
+                user_id=user_id,
+                feature="collection_insight",
+                provider=provider,
+                model=effective_model(llm_svc, provider, model) or "unknown",
+                key_mode=key_mode,
+                usage=usage,
+                latency_ms=latency_ms,
+                status=status,
+            )
+            await db.commit()
+    except Exception:
+        logger.warning("Failed to record insight usage event", exc_info=True)
+
+
 async def run_insight(
     collection_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -152,6 +186,7 @@ async def run_insight(
     api_key: str,
     model: str | None,
     llm_client: httpx.AsyncClient,
+    key_mode: str | None = None,
 ) -> None:
     """Background task for one collection insight. The route has already set
     status='generating' and committed."""
@@ -187,41 +222,66 @@ async def run_insight(
         # Retried once on transport errors; parse/kind ValueErrors propagate.
         llm_svc = LLMService(http_client=llm_client)
         raw = None
-        for attempt in range(_INSIGHT_LLM_ATTEMPTS):
-            try:
-                if kind == "synthesis":
-                    raw = await llm_svc.generate_collection_synthesis(
-                        collection_name=collection_name,
-                        papers_bundle=bundle,
-                        paper_count=paper_count,
-                        provider=provider,
-                        api_key=api_key,
-                        model=model,
+        llm_started = perf_counter()
+        try:
+            for attempt in range(_INSIGHT_LLM_ATTEMPTS):
+                try:
+                    if kind == "synthesis":
+                        raw = await llm_svc.generate_collection_synthesis(
+                            collection_name=collection_name,
+                            papers_bundle=bundle,
+                            paper_count=paper_count,
+                            provider=provider,
+                            api_key=api_key,
+                            model=model,
+                        )
+                    elif kind == "gaps":
+                        raw = await llm_svc.generate_collection_gaps(
+                            collection_name=collection_name,
+                            papers_bundle=bundle,
+                            paper_count=paper_count,
+                            provider=provider,
+                            api_key=api_key,
+                            model=model,
+                        )
+                    else:
+                        raise ValueError(f"Unknown insight kind: {kind}")
+                    break
+                except httpx.HTTPError:
+                    if attempt + 1 >= _INSIGHT_LLM_ATTEMPTS:
+                        raise
+                    logger.warning(
+                        "Insight LLM call failed (attempt %d/%d), retrying: "
+                        "collection_id=%s kind=%s",
+                        attempt + 1,
+                        _INSIGHT_LLM_ATTEMPTS,
+                        collection_id,
+                        kind,
                     )
-                elif kind == "gaps":
-                    raw = await llm_svc.generate_collection_gaps(
-                        collection_name=collection_name,
-                        papers_bundle=bundle,
-                        paper_count=paper_count,
-                        provider=provider,
-                        api_key=api_key,
-                        model=model,
-                    )
-                else:
-                    raise ValueError(f"Unknown insight kind: {kind}")
-                break
-            except httpx.HTTPError:
-                if attempt + 1 >= _INSIGHT_LLM_ATTEMPTS:
-                    raise
-                logger.warning(
-                    "Insight LLM call failed (attempt %d/%d), retrying: "
-                    "collection_id=%s kind=%s",
-                    attempt + 1,
-                    _INSIGHT_LLM_ATTEMPTS,
-                    collection_id,
-                    kind,
-                )
-                await asyncio.sleep(_INSIGHT_RETRY_DELAY_SECONDS)
+                    await asyncio.sleep(_INSIGHT_RETRY_DELAY_SECONDS)
+        except Exception:
+            # Scoped to the LLM phase: pre-LLM failures (superseded rows,
+            # missing summaries) return early above and never reach here.
+            await _record_usage(
+                llm_svc,
+                user_id=user_id,
+                key_mode=key_mode,
+                provider=provider,
+                model=model,
+                usage=None,
+                latency_ms=int((perf_counter() - llm_started) * 1000),
+                status="error",
+            )
+            raise
+        await _record_usage(
+            llm_svc,
+            user_id=user_id,
+            key_mode=key_mode,
+            provider=provider,
+            model=model,
+            usage=getattr(llm_svc, "last_usage", None),
+            latency_ms=int((perf_counter() - llm_started) * 1000),
+        )
 
         # Phase 3: resolve chips and persist.
         async with SessionLocal() as db:

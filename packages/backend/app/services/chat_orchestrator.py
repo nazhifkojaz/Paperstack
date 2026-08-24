@@ -41,6 +41,7 @@ from app.services.training_log_service import (
     TrainingLogService,
     training_log_service,
 )
+from app.services.usage_service import effective_model, record_usage_event
 from app.services.vector_search_service import vector_search_service
 
 
@@ -503,11 +504,37 @@ class ChatOrchestrator:
         context_chunks_payload: list[dict],
         db: AsyncSession,
         training_log_context: TrainingLogContext | None = None,
+        user_id: uuid.UUID | None = None,
+        key_mode: str | None = None,
     ) -> AsyncIterator[dict]:
-        """Stream LLM reply, persist assistant message, yield SSE event dicts."""
+        """Stream LLM reply, persist assistant message, yield SSE event dicts.
+
+        When ``user_id``/``key_mode`` are supplied (the route derives them
+        from the feature-key resolution), one usage_events row is recorded:
+        ``ok`` riding the assistant-message commit, ``error`` (with its own
+        best-effort commit) when the stream dies rate-limited before any
+        token, and ``ok`` with null tokens when it dies mid-stream after
+        tokens were already sent (accepted v1 limitation — the provider
+        usage chunk never arrives in that case anyway).
+        """
         full_reply: list[str] = []
         assistant_message_id = uuid.uuid4()
         started_at = perf_counter()
+
+        async def _record_usage(status: str, latency_ms: int) -> None:
+            await record_usage_event(
+                db,
+                user_id=user_id,
+                feature="chat",
+                provider=provider,
+                model=effective_model(self._llm_service, provider, model),
+                key_mode=key_mode or "app",
+                usage=getattr(self._llm_service, "last_stream_usage", None)
+                if status == "ok"
+                else None,
+                latency_ms=latency_ms,
+                status=status,
+            )
 
         try:
             try:
@@ -521,11 +548,26 @@ class ChatOrchestrator:
                     full_reply.append(token)
                     yield {"token": token}
             except LLMRateLimitError:
+                if user_id is not None:
+                    try:
+                        await _record_usage(
+                            "error", int((perf_counter() - started_at) * 1000)
+                        )
+                        await db.commit()
+                    except Exception:
+                        logger.warning(
+                            "Failed to record chat usage error event for "
+                            "conversation %s",
+                            conversation_id,
+                            exc_info=True,
+                        )
                 yield {
                     "error": "Free tier rate limited. Please try again later or use your own API key.",
                     "code": "rate_limited",
                 }
                 return
+
+            latency_ms = int((perf_counter() - started_at) * 1000)
 
             msg = ChatMessage(
                 id=assistant_message_id,
@@ -550,9 +592,19 @@ class ChatOrchestrator:
                 ],
             )
             db.add(msg)
+            if user_id is not None:
+                # Adds only — rides the assistant-message commit below.
+                # Fail-open: even a telemetry bug must not break the reply.
+                try:
+                    await _record_usage("ok", latency_ms)
+                except Exception:
+                    logger.warning(
+                        "Failed to record chat usage event for conversation %s",
+                        conversation_id,
+                        exc_info=True,
+                    )
             await db.commit()
             assistant_reply = "".join(full_reply)
-            latency_ms = int((perf_counter() - started_at) * 1000)
             logger.info(
                 "Saved assistant message for conversation %s (%d chars, %d chunks)",
                 conversation_id,
@@ -582,6 +634,21 @@ class ChatOrchestrator:
 
         except Exception:
             logger.exception("Streaming error for conversation %s", conversation_id)
+            if user_id is not None and full_reply:
+                # Mid-stream failure after tokens reached the client: the
+                # call happened and likely billed, so it records as ok with
+                # null tokens (v1 limitation). Best-effort own commit —
+                # nothing else is pending on the session at this point.
+                try:
+                    await _record_usage("ok", int((perf_counter() - started_at) * 1000))
+                    await db.commit()
+                except Exception:
+                    logger.warning(
+                        "Failed to record chat usage event after stream "
+                        "failure for conversation %s",
+                        conversation_id,
+                        exc_info=True,
+                    )
             yield {
                 "error": "Stream interrupted. Please try again.",
                 "code": "stream_error",

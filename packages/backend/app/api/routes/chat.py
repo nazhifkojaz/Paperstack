@@ -362,6 +362,8 @@ async def stream_message(
             context_chunks_payload=prepared.context_chunks_payload,
             db=db,
             training_log_context=training_log_context,
+            user_id=current_user.id,
+            key_mode="app" if resolution.is_in_house else "byok",
         ):
             yield f"data: {json.dumps(event)}\n\n"
 
@@ -485,6 +487,7 @@ async def explain_annotation(
             api_key=api_key,
             db=db,
             model=resolution.model,
+            key_mode="app" if resolution.is_in_house else "byok",
         )
     except LLMRateLimitError:
         raise HTTPException(
@@ -552,6 +555,9 @@ async def paraphrase_annotation(
             api_key=api_key,
             level=data.level,
             model=resolution.model,
+            db=db,
+            user_id=current_user.id,
+            key_mode="app" if resolution.is_in_house else "byok",
         )
     except LLMRateLimitError:
         raise HTTPException(

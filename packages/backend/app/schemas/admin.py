@@ -8,6 +8,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services.usage_service import UsageFeature
+
 
 # --- models ---------------------------------------------------------------
 
@@ -145,3 +147,213 @@ class AdminAuditListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+# --- usage dashboard ---------------------------------------------------------
+
+
+class DashboardOverview(BaseModel):
+    """Stat cards for /admin/dashboard.
+
+    Token fields are nullable: null means "no events reported tokens today",
+    which the UI must render as "—", never 0 (landmine 2).
+    """
+
+    total_users: int
+    signups_7d: int
+    signups_30d: int
+    active_users_today: int
+    events_today: int
+    errors_today: int
+    tokens_in_today: Optional[int] = None
+    tokens_out_today: Optional[int] = None
+    tokens_cached_today: Optional[int] = None
+
+
+class DashboardUsageDay(BaseModel):
+    """One UTC day bucket for a daily series (overview, feature, user).
+
+    ``errors`` is the per-day count of status='error' rows, so an error
+    overlay on the calls chart shares the exact calls scale. Token fields
+    stay nullable: null means "not reported", never 0 (landmine 2).
+    """
+
+    date: datetime
+    events: int
+    errors: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    active_users: int
+
+
+class DashboardFeatureUsage(BaseModel):
+    feature: UsageFeature
+    events: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+
+
+class DashboardGrowthDay(BaseModel):
+    """Daily signups — from users.created_at, independent of usage_events."""
+
+    date: datetime
+    signups: int
+
+
+class DashboardActivityDay(BaseModel):
+    """Daily PDF uploads and chat messages for the window."""
+
+    date: datetime
+    pdfs: int
+    chat_messages: int
+
+
+class DashboardUsageResponse(BaseModel):
+    days: int
+    series: list[DashboardUsageDay]
+    features: list[DashboardFeatureUsage]
+    growth: list[DashboardGrowthDay]
+    activity: list[DashboardActivityDay]
+
+
+class DashboardModelRow(BaseModel):
+    """One (model, provider, key_mode) aggregate over the window."""
+
+    model: str
+    provider: str
+    key_mode: str
+    requests: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    avg_latency_ms: Optional[float] = None
+    errors: int
+
+
+class DashboardModelsResponse(BaseModel):
+    days: int
+    models: list[DashboardModelRow]
+
+
+class DashboardTopUserRow(BaseModel):
+    user_id: Optional[uuid.UUID] = None
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+    events: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    total_tokens: Optional[int] = None
+
+
+class DashboardTopUsersResponse(BaseModel):
+    days: int
+    users: list[DashboardTopUserRow]
+
+
+class DashboardFeatureDetailResponse(BaseModel):
+    """Drill-down payload for one feature over the window.
+
+    Token fields stay nullable: null means "no events reported tokens",
+    which the UI renders as "—", never 0 (landmine 2). ``series`` is
+    zero-filled over the same UTC day range as the overview; ``models``
+    groups by (model, provider, key_mode) and ``users`` is capped at 10.
+    """
+
+    feature: UsageFeature
+    days: int
+    events: int
+    errors: int
+    distinct_users: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    avg_latency_ms: Optional[float] = None
+    series: list[DashboardUsageDay]
+    models: list[DashboardModelRow]
+    users: list[DashboardTopUserRow]
+
+
+class DashboardModelDay(BaseModel):
+    """Daily series for the model drill-down.
+
+    A parallel shape to ``DashboardUsageDay`` rather than an extension,
+    so the overview schema stays stable: per-day error counts and avg
+    latency replace active users. Token fields stay nullable (null =
+    "not reported", landmine 2).
+    """
+
+    date: datetime
+    requests: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    errors: int
+    avg_latency_ms: Optional[float] = None
+
+
+class DashboardModelKeyModeRow(BaseModel):
+    """One key_mode aggregate (app vs byok) for the model drill-down."""
+
+    key_mode: str
+    requests: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+
+
+class DashboardModelDetailResponse(BaseModel):
+    """Drill-down payload for one (provider, model) over the window.
+
+    ``error_rate`` is errors/requests and ``cache_share`` is cached/input;
+    the share is null whenever either side was not reported. Model ids
+    are only known from usage_events, so zero matching events in the
+    window is a 404, not an empty 200.
+    """
+
+    provider: str
+    model: str
+    days: int
+    requests: int
+    errors: int
+    error_rate: float
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    cache_share: Optional[float] = None
+    avg_latency_ms: Optional[float] = None
+    series: list[DashboardModelDay]
+    features: list[DashboardFeatureUsage]
+    key_modes: list[DashboardModelKeyModeRow]
+
+
+class DashboardUserDetailResponse(BaseModel):
+    """Drill-down payload for one user (or the system sentinel).
+
+    ``is_system`` marks the ``system`` path sentinel (usage_events rows
+    with user_id IS NULL — system/background jobs), which is rendered as
+    "System / background" and is never a 404 no matter how empty. For a
+    real user the endpoint 404s only when the users row itself is
+    missing; a real user with zero events is a valid empty state.
+    ``series`` reuses DashboardUsageDay — active_users is 1 on days the
+    account made at least one call, 0 otherwise. Token fields stay
+    nullable: null means "not reported" (landmine 2).
+    """
+
+    user_id: Optional[uuid.UUID] = None
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+    is_system: bool
+    days: int
+    calls: int
+    errors: int
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    active_days: int
+    features_used: int
+    series: list[DashboardUsageDay]
+    features: list[DashboardFeatureUsage]
+    models: list[DashboardModelRow]

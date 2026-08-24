@@ -923,3 +923,49 @@ class OpenrouterUsageCache(Base):
     last_key_fetched_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True)
     )
+
+
+class UsageEvent(Base):
+    """Append-only telemetry for one LLM call (admin usage dashboard).
+
+    Written exclusively by usage_service.record_usage_event on the caller's
+    session; rows are never updated or deleted. Null user_id is reserved for
+    system/background jobs. Token columns are nullable because providers
+    differ in what they report — null means "not reported", never zero.
+    """
+
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        Index("idx_usage_events_created", "created_at"),
+        Index("idx_usage_events_model_created", "model", "created_at"),
+        Index("idx_usage_events_user_created", "user_id", "created_at"),
+        Index("idx_usage_events_feature_created", "feature", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    # chat | explain_paraphrase | auto_highlight_quick | auto_highlight_thorough
+    # | summary | collection_insight | paper_queries — vocabulary lives in
+    # usage_service.UsageFeature (single source, landmine 4).
+    feature: Mapped[str] = mapped_column(String(32), nullable=False)
+    # openrouter | opencode
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    # Resolved model actually used (post-fallback), not the requested one.
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    # app | byok — who bears the cost.
+    key_mode: Mapped[str] = mapped_column(String(10), nullable=False)
+    input_tokens: Mapped[Optional[int]] = mapped_column(Integer)
+    output_tokens: Mapped[Optional[int]] = mapped_column(Integer)
+    cached_tokens: Mapped[Optional[int]] = mapped_column(Integer)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer)
+    # ok | error
+    status: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default=text("'ok'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
