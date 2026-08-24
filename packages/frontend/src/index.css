@@ -110,6 +110,15 @@
     --admin-rule: 215 20% 88%;
     --admin-signal: 38 92% 50%;
     --admin-quiet: 215 16% 47%;
+    /* Categorical chart palette — series identity only, so it borrows no
+       colour from the semantics above: no amber, no red. Fixed use:
+       tokens input=1, output=2, cached=3; other series assign in display
+       order from chart-1, cycling. */
+    --admin-chart-1: 217 91% 48%;
+    --admin-chart-2: 188 71% 28%;
+    --admin-chart-3: 262 78% 46%;
+    --admin-chart-4: 142 60% 30%;
+    --admin-chart-5: 215 15% 40%;
   }
 
   .dark .admin-scope {
@@ -119,6 +128,11 @@
     --admin-rule: 217 20% 22%;
     --admin-signal: 38 92% 55%;
     --admin-quiet: 215 16% 62%;
+    --admin-chart-1: 213 94% 66%;
+    --admin-chart-2: 187 70% 52%;
+    --admin-chart-3: 258 85% 70%;
+    --admin-chart-4: 143 55% 46%;
+    --admin-chart-5: 215 18% 64%;
   }
 }
 
