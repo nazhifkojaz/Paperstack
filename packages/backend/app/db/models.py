@@ -121,6 +121,12 @@ class LLMModelConfig(Base):
     is_provider_default: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # Verified native tool-calling support (agent harness). Seeded from the
+    # smoke script's verdicts; editable from /admin. Models without it stay on
+    # the one-shot RAG path.
+    supports_tools: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )

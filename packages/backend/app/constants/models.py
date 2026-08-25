@@ -24,26 +24,43 @@ def _model_entry(
     label: str,
     description: str,
     requires_byok: bool,
+    supports_tools: bool = False,
 ) -> ModelEntry:
     return {
         "id": model_id,
         "label": label,
         "description": description,
         "requires_byok": requires_byok,
+        "supports_tools": supports_tools,
     }
 
 
-def _opencode_model(model_id: str, label: str, description: str) -> ModelEntry:
-    return _model_entry(model_id, label, description, requires_byok=False)
+def _opencode_model(
+    model_id: str,
+    label: str,
+    description: str,
+    supports_tools: bool = False,
+) -> ModelEntry:
+    return _model_entry(model_id, label, description, False, supports_tools)
 
 
-def _openrouter_model(model_id: str, label: str, description: str) -> ModelEntry:
-    return _model_entry(model_id, label, description, requires_byok=True)
+def _openrouter_model(
+    model_id: str,
+    label: str,
+    description: str,
+    supports_tools: bool = False,
+) -> ModelEntry:
+    return _model_entry(model_id, label, description, True, supports_tools)
 
 
 # Free-tier models served through the in-house OpenCode Go subscription.
 # Only Go models that speak the OpenAI chat/completions protocol are listed;
 # Go's /responses- and /messages-style models are out of scope.
+#
+# supports_tools values come from scripts/smoke_tool_calling.py. Everything
+# except ox-alpha-free is PROVISIONAL: the smoke run hit the subscription's
+# 5-hour usage cap before those models could be probed, so they seed false
+# (safe: one-shot RAG) pending a re-run once the cap resets.
 FALLBACK_OPENCODE_MODELS: list[ModelEntry] = [
     _opencode_model(
         "deepseek-v4-flash",
@@ -74,50 +91,61 @@ FALLBACK_OPENCODE_MODELS: list[ModelEntry] = [
         "ox-alpha-free",
         "Ox Alpha",
         "Ox Alpha preview model (also the automatic fallback)",
+        supports_tools=True,
     ),
 ]
 
 # BYOK-only models served through the user's own OpenRouter key.
+# supports_tools values verified live via scripts/smoke_tool_calling.py
+# (qwen/qwen3.6-plus fails round 2 of the tool loop — empty final content).
 FALLBACK_OPENROUTER_MODELS: list[ModelEntry] = [
     _openrouter_model(
         "anthropic/claude-fable-5",
         "Claude Fable 5",
         "Anthropic's Claude Fable model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "qwen/qwen3.7-plus",
         "Qwen3.7 Plus",
         "Qwen's plus model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "minimax/minimax-m3",
         "MiniMax M3",
         "MiniMax's M3 model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "anthropic/claude-opus-4.8",
         "Claude Opus 4.8",
         "Anthropic's Claude Opus model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "x-ai/grok-4.3",
         "Grok 4.3",
         "xAI's Grok model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "openai/gpt-5.5",
         "GPT-5.5",
         "OpenAI's GPT model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "deepseek/deepseek-v4-pro",
         "DeepSeek V4 Pro",
         "DeepSeek's V4 Pro model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "deepseek/deepseek-v4-flash",
         "DeepSeek V4 Flash",
         "DeepSeek's V4 Flash model through OpenRouter",
+        supports_tools=True,
     ),
     _openrouter_model(
         "qwen/qwen3.6-plus",

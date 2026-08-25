@@ -14,6 +14,7 @@ export interface AdminModel {
     min_tier: UserTier
     sort_order: number
     is_provider_default: boolean
+    supports_tools: boolean
 }
 
 export type AdminModelCreate = Omit<AdminModel, 'id'>

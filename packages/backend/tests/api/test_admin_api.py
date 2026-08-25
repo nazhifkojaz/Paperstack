@@ -167,6 +167,34 @@ class TestModelCatalog:
         )
         assert resp.status_code == 422
 
+    async def test_supports_tools_toggle_round_trip(
+        self, admin_api, isolated_config, db_session
+    ):
+        """The agent-harness capability flag is editable and cache-visible."""
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/toolful",
+                "provider": "opencode",
+                "label": "Toolful",
+                "supports_tools": True,
+            },
+        )
+        assert created.status_code == 201
+        assert created.json()["supports_tools"] is True
+        assert isolated_config.model_supports_tools("vendor/toolful") is True
+
+        model_uuid = created.json()["id"]
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{model_uuid}",
+            json={"supports_tools": False},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["supports_tools"] is False
+        # The PATCH refreshed the cache (isolated_config is the admin module's
+        # config service), so the running app sees the downgrade immediately.
+        assert isolated_config.model_supports_tools("vendor/toolful") is False
+
     async def test_only_one_provider_default_survives(
         self, admin_api, isolated_config, db_session
     ):

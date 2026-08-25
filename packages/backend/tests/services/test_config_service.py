@@ -41,6 +41,7 @@ async def _add_model(db, **overrides):
         min_tier=overrides.get("min_tier", "free"),
         sort_order=overrides.get("sort_order", 0),
         is_provider_default=overrides.get("is_provider_default", False),
+        supports_tools=overrides.get("supports_tools", False),
     )
     db.add(row)
     await db.commit()
@@ -194,6 +195,41 @@ class TestProviderDefaults:
         await config_service.refresh(db_session)
 
         assert config_service.default_model_for("opencode") == "vendor/still-on"
+
+
+@pytest.mark.asyncio
+class TestToolSupport:
+    async def test_fallback_catalog_carries_the_smoke_verdicts(self, config_service):
+        # ox-alpha-free is the one OpenCode model verified live by the smoke
+        # script; qwen/qwen3.6-plus is the one verified failure.
+        assert config_service.model_supports_tools("ox-alpha-free") is True
+        assert config_service.model_supports_tools("qwen/qwen3.6-plus") is False
+
+    async def test_database_row_overrides_the_fallback(
+        self, config_service, db_session
+    ):
+        await _add_model(db_session, model_id="vendor/toolful", supports_tools=True)
+        await config_service.refresh(db_session)
+
+        assert config_service.model_supports_tools("vendor/toolful") is True
+
+        await db_session.execute(
+            update(LLMModelConfig)
+            .where(LLMModelConfig.model_id == "vendor/toolful")
+            .values(supports_tools=False)
+        )
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        assert config_service.model_supports_tools("vendor/toolful") is False
+
+    async def test_unknown_or_missing_model_id_is_never_tool_capable(
+        self, config_service, db_session
+    ):
+        await config_service.refresh(db_session)
+
+        assert config_service.model_supports_tools("vendor/never-heard-of") is False
+        assert config_service.model_supports_tools(None) is False
 
 
 @pytest.mark.asyncio

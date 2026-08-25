@@ -25,6 +25,7 @@ class AdminModelResponse(BaseModel):
     min_tier: str
     sort_order: int
     is_provider_default: bool
+    supports_tools: bool
     model_config = ConfigDict(from_attributes=True, protected_namespaces=())
 
 
@@ -42,6 +43,7 @@ class AdminModelCreate(BaseModel):
     min_tier: Literal["free", "paid"] = "free"
     sort_order: int = 0
     is_provider_default: bool = False
+    supports_tools: bool = False
     model_config = ConfigDict(protected_namespaces=())
 
 
@@ -53,6 +55,7 @@ class AdminModelUpdate(BaseModel):
     min_tier: Optional[Literal["free", "paid"]] = None
     sort_order: Optional[int] = None
     is_provider_default: Optional[bool] = None
+    supports_tools: Optional[bool] = None
     model_config = ConfigDict(protected_namespaces=())
 
 
