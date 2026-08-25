@@ -15,8 +15,9 @@ import { Loader2, User, Bot, Copy, Check, RefreshCw, X, AlertCircle } from 'luci
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import { Badge } from '@/components/ui/badge';
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card';
-import { type ContextChunk } from '@/api/chat';
+import { type AgentStep, type ChatMode, type ContextChunk } from '@/api/chat';
 import { useCitation } from '@/api/citations';
+import { AgentStepsTrace } from './AgentStepsTrace';
 import { CitationPreview } from './CitationPreview';
 import { InlineCitationLink } from './InlineCitationLink';
 import { createPageRefPlugin } from '@/lib/remarkPageRefs';
@@ -28,6 +29,10 @@ export interface ChatMessageProps {
     role: 'user' | 'assistant';
     content: string;
     context_chunks: ContextChunk[] | null;
+    /** Agent-harness activity trace; null/absent on one-shot and legacy messages. */
+    agent_steps?: AgentStep[] | null;
+    /** Reply mode from the live stream; absent on reloaded history. */
+    mode?: ChatMode | null;
     isStreaming?: boolean;
     error?: string | null;
     created_at?: string;
@@ -167,6 +172,13 @@ function MessageBubble({ message, userAvatarUrl, onChunkClick, onChunkClickUrl, 
             </div>
 
             <div className={`flex flex-col gap-0.5 max-w-[85%] ${isUser ? 'items-end' : 'items-start'}`}>
+                {/* Agent activity trace — absent on user, legacy, and one-shot messages */}
+                {!isUser && !message.error && message.agent_steps && message.agent_steps.length > 0 && (
+                    <AgentStepsTrace
+                        steps={message.agent_steps}
+                        isStreaming={message.isStreaming}
+                    />
+                )}
                 <div
                     className={`rounded-xl px-3.5 py-2.5 text-sm break-words relative group ${
                         isUser
@@ -247,11 +259,27 @@ function MessageBubble({ message, userAvatarUrl, onChunkClick, onChunkClickUrl, 
                     )}
                 </div>
 
-                {/* Timestamp */}
-                {message.created_at && (
-                    <span className="text-[10px] text-muted-foreground px-1">
-                        {formatTime(message.created_at)}
-                    </span>
+                {/* Timestamp + mode badge (badge only on live fallback replies) */}
+                {(message.created_at || (!isUser && message.mode && message.mode !== 'agent')) && (
+                    <div className="flex items-center gap-1.5 px-1">
+                        {message.created_at && (
+                            <span className="text-[10px] text-muted-foreground">
+                                {formatTime(message.created_at)}
+                            </span>
+                        )}
+                        {!isUser && message.mode && message.mode !== 'agent' && (
+                            <span
+                                className="text-[10px] leading-4 text-muted-foreground border border-border rounded px-1"
+                                title={
+                                    message.mode === 'oneshot'
+                                        ? 'Answered with the one-shot pipeline (agent fallback)'
+                                        : 'Answered via the text tool protocol'
+                                }
+                            >
+                                {message.mode === 'oneshot' ? 'one-shot' : 'text mode'}
+                            </span>
+                        )}
+                    </div>
                 )}
 
                 {/* Context chunk badges */}
