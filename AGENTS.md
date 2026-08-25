@@ -95,6 +95,15 @@ fallback — a seeded database keeps serving its own value.
 | LLM model catalog | `llm_models` table | `app/constants/models.py` |
 | Per-tier daily quotas | `tier_quotas` table | `QUOTA_*` / `QUOTA_PAID_*` in `config.py` |
 | Curated tuning knobs | `app_settings` table | the matching `Settings` field |
+| Agent chat harness | `AGENT_*` keys in `app_settings`; per-model capability in `llm_models.supports_tools` (toggle in the admin models UI) | `AGENT_*` fields in `config.py`; smoke-verified seeds in `app/constants/models.py` |
+
+Agent-chat specifics: `AGENT_CHAT_ENABLED` is the rollout kill switch
+(defaults false — chat stays one-shot RAG until enabled). A conversation only
+enters the agent loop when that flag is on *and* the resolved model's
+`supports_tools` is true; everything else falls through to the classic path.
+`supports_tools` seeds come from `scripts/smoke_tool_calling.py` — re-run it
+before flipping models to true. `AGENT_TEXT_PROTOCOL_ENABLED` ships but has no
+effect until the text-protocol rung (plan Task 7) lands.
 
 Everything reads through `app/services/config_service.py`, which caches in
 process. Two rules when touching it:
