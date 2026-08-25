@@ -1,0 +1,218 @@
+"""Live smoke test for native tool-calling support across the model catalog.
+
+One two-round tool-calling round-trip per catalog model against its provider:
+round 1 offers a tool and must get a well-formed tool_call back; round 2 feeds
+the tool result and must get a final text answer. Output is the recommended
+``supports_tools`` seed for ``llm_models`` (agent harness, plan Task 0).
+
+Requires OPENCODE_API_KEY and/or OPENROUTER_API_KEY in .env. Mirrors
+smoke_opencode.py: keys and provider flakiness stay out of CI.
+
+Run from packages/backend:
+    uv run python scripts/smoke_tool_calling.py                # full catalog
+    uv run python scripts/smoke_tool_calling.py --provider opencode
+    uv run python scripts/smoke_tool_calling.py --model glm-5.3 --model kimi-k3
+"""
+
+import argparse
+import asyncio
+import json
+import sys
+
+import httpx
+
+from app.core.config import settings
+from app.services.config_service import config_service
+from app.services.llm_service import OPENCODE_BASE_URL, OPENROUTER_BASE_URL
+
+SYSTEM = "You are a terse assistant with access to tools."
+PROMPT = "What's the weather in Paris right now? Use the tool to find out."
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get the current weather for a city.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string", "description": "City name"},
+                },
+                "required": ["city"],
+            },
+        },
+    }
+]
+
+TOOL_RESULT = '{"temperature_c": 18, "condition": "clear", "wind_kph": 12}'
+
+
+def report(name: str, ok: bool, detail: str = "") -> bool:
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" — {detail}" if detail else ""))
+    return ok
+
+
+def _extract_tool_call(data: dict) -> tuple[dict | None, str]:
+    """Pull the first well-formed tool call out of a completion response.
+
+    Returns (assistant_message, error). The assistant message is returned as
+    the raw dict so round 2 can echo it verbatim — providers validate the
+    tool_calls block they emitted.
+    """
+    try:
+        message = data["choices"][0]["message"]
+    except (KeyError, IndexError):
+        return None, f"malformed response: {str(data)[:120]}"
+    if "error" in data:
+        return None, f"error body: {str(data['error'])[:120]}"
+    calls = message.get("tool_calls") or []
+    for call in calls:
+        fn = call.get("function") or {}
+        args_raw = fn.get("arguments", "{}")
+        try:
+            args = json.loads(args_raw) if args_raw else {}
+        except json.JSONDecodeError:
+            return None, f"tool_call arguments not JSON: {args_raw[:60]!r}"
+        if not call.get("id") or not fn.get("name") or not isinstance(args, dict):
+            return None, f"malformed tool_call: {str(call)[:120]}"
+        return message, ""
+    return None, ""
+
+
+async def probe_model(
+    client: httpx.AsyncClient,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    provider_name: str,
+) -> tuple[bool, str]:
+    """Two-round native tool-calling round trip. Returns (ok, detail)."""
+    url = f"{base_url}/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    # Explicit max_tokens: without it OpenRouter applies provider defaults as
+    # high as 65536, which 402s against a small credit balance.
+    base_payload = {
+        "model": model,
+        "temperature": 0.0,
+        "tools": TOOLS,
+        "max_tokens": 300,
+    }
+
+    messages: list[dict] = [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": PROMPT},
+    ]
+
+    # Round 1: the model must emit a tool call.
+    payload = {**base_payload, "messages": messages, "tool_choice": "auto"}
+    try:
+        resp = await client.post(url, headers=headers, json=payload)
+    except httpx.HTTPError as exc:
+        return False, f"round 1 transport error: {exc}"
+    if resp.status_code != 200:
+        return False, f"round 1 HTTP {resp.status_code}: {resp.text[:120]}"
+    data = resp.json()
+    if "error" in data:
+        return False, f"round 1 error body: {str(data['error'])[:120]}"
+    message, err = _extract_tool_call(data)
+    if message is None:
+        if err:
+            return False, f"round 1 {err}"
+        text = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+        return False, f"no tool_call emitted (content: {str(text)[:60]!r})"
+    call = message["tool_calls"][0]
+
+    # Round 2: feed the tool result, expect a final text answer.
+    messages = messages + [
+        message,
+        {"role": "tool", "tool_call_id": call["id"], "content": TOOL_RESULT},
+    ]
+    payload = {**base_payload, "messages": messages}
+    try:
+        resp = await client.post(url, headers=headers, json=payload)
+    except httpx.HTTPError as exc:
+        return False, f"round 2 transport error: {exc}"
+    if resp.status_code != 200:
+        return False, f"round 2 HTTP {resp.status_code}: {resp.text[:120]}"
+    data = resp.json()
+    if "error" in data:
+        return False, f"round 2 error body: {str(data['error'])[:120]}"
+    try:
+        text = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError):
+        return False, f"round 2 malformed: {str(data)[:120]}"
+    if not (isinstance(text, str) and text.strip()):
+        again = data["choices"][0]["message"].get("tool_calls")
+        if again:
+            return False, "round 2 re-emitted tool_calls instead of answering"
+        return False, "round 2 returned empty content"
+
+    fn = call["function"]
+    return (
+        True,
+        f"called {fn['name']}({fn['arguments']}), answered: {text.strip()[:50]!r}",
+    )
+
+
+async def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--provider", choices=["opencode", "openrouter"])
+    parser.add_argument(
+        "--model", action="append", default=[], help="limit to these model ids"
+    )
+    args = parser.parse_args()
+
+    keys = {
+        "opencode": settings.OPENCODE_API_KEY,
+        "openrouter": settings.OPENROUTER_API_KEY,
+    }
+    base_urls = {
+        "opencode": OPENCODE_BASE_URL,
+        "openrouter": OPENROUTER_BASE_URL,
+    }
+
+    providers = [args.provider] if args.provider else ["opencode", "openrouter"]
+    missing_key = [p for p in providers if not keys[p]]
+    if missing_key:
+        print(f"FAIL  no API key for: {', '.join(missing_key)} (set in .env)")
+        return 1
+
+    results: dict[str, bool] = {}
+    async with httpx.AsyncClient(timeout=90.0) as client:
+        for provider in providers:
+            models = [
+                m
+                for m in config_service.models()
+                if m.get("provider") == provider
+                and (not args.model or str(m["id"]) in args.model)
+            ]
+            if args.model and not models:
+                print(f"      (no catalog models match --model for {provider})")
+            for entry in models:
+                model_id = str(entry["id"])
+                ok, detail = await probe_model(
+                    client,
+                    base_url=base_urls[provider],
+                    api_key=keys[provider],
+                    model=model_id,
+                    provider_name=provider,
+                )
+                results[model_id] = ok
+                report(f"{provider:11s} {model_id}", ok, detail)
+
+    if not results:
+        print("No models probed.")
+        return 1
+
+    print("\nRecommended supports_tools seed:")
+    for model_id, ok in results.items():
+        print(f"    {model_id}: {'true' if ok else 'false'}")
+    failures = sum(1 for ok in results.values() if not ok)
+    print(f"\n{'SMOKE OK' if failures == 0 else f'{failures} FAILURE(S)'}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
