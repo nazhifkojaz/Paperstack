@@ -16,7 +16,8 @@ Guardrails implemented here (see plan § The loop and § Guardrails):
   tool outputs are blanked first).
 - **Grounding gate**: finalizing with zero grounding calls injects one nudge
   (verify with a tool, or produce the scoped redirect). One nudge per run,
-  never more.
+  never more — and never on the final step, where no call remains to
+  answer it.
 - **Duplicate-call guard**: the identical tool+args called twice in a row
   gets a "you already have this result" note instead of a re-execution.
 
@@ -74,6 +75,16 @@ def _truncate_tool_content(content: str, max_chars: int) -> str:
     return content[:max_chars] + "\n…[truncated]"
 
 
+def _message_token_cost(message: dict) -> int:
+    """Content plus any tool_call arguments — the soft cap's unit of account."""
+    cost = _count_tokens(str(message.get("content") or ""))
+    for call in message.get("tool_calls") or []:
+        if isinstance(call, dict):
+            fn = call.get("function") or {}
+            cost += _count_tokens(str(fn.get("arguments") or ""))
+    return cost
+
+
 def _enforce_context_budget(messages: list[dict], cap_tokens: int) -> None:
     """Blank the oldest tool outputs until the conversation fits the cap.
 
@@ -81,7 +92,7 @@ def _enforce_context_budget(messages: list[dict], cap_tokens: int) -> None:
     role:"tool" contents — the model's own messages and the user question
     always survive intact.
     """
-    total = sum(_count_tokens(str(m.get("content") or "")) for m in messages)
+    total = sum(_message_token_cost(m) for m in messages)
     if total <= cap_tokens:
         return
     omitted_cost = _count_tokens(_OMITTED_TOOL_OUTPUT)
@@ -168,11 +179,22 @@ class AgentRunner:
                 # one-shot fallback would only repeat the 429.
                 await _record_usage("error", int((perf_counter() - started) * 1000))
                 raise
+            except Exception:
+                # Non-rate-limit infra failure: the caller re-runs the
+                # classic pipeline, but the failed call still happened —
+                # record it so the dashboard doesn't undercount.
+                await _record_usage("error", int((perf_counter() - started) * 1000))
+                raise
             result.llm_calls += 1
             await _record_usage("ok", int((perf_counter() - started) * 1000))
 
             if not response.tool_calls:
-                if require_grounding and result.grounding_calls == 0 and not nudged:
+                if (
+                    require_grounding
+                    and result.grounding_calls == 0
+                    and not nudged
+                    and step_n < max_steps  # a nudge needs a step left to answer it
+                ):
                     nudged = True
                     result.nudged = True
                     nudge_step = {

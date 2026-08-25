@@ -312,6 +312,20 @@ class TestGroundingGate:
         assert runner.result.nudged is False
         assert runner.result.llm_calls == 1
 
+    async def test_no_nudge_on_final_step(self):
+        # A nudge consumes the remaining step; at the budget edge no call
+        # remains to answer it, so the loop finalizes cleanly instead of
+        # leaving dead nudge/budget_exhausted noise in the trace.
+        llm = ScriptedLLM([FakeResponse.text("direct answer")])
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([FakeTool()]))
+
+        with patch.object(settings, "AGENT_MAX_STEPS", 1):
+            await _run(runner, **_kwargs(llm, FakeTool()))
+
+        assert runner.result.nudged is False
+        assert runner.result.llm_calls == 1
+        assert runner.result.steps == []
+
     async def test_no_second_nudge_after_grounding(self):
         # Grounded once, then the model finalizes, then (post-nudge semantics
         # aside) grounding>0 means no nudge can fire again.
