@@ -18,6 +18,12 @@ Case matrix (plan § Testing strategy):
  8. supports_tools=false model → straight one-shot (legacy wire shape)
  9. quota decremented once; one usage_events row per LLM step
  10. agent_steps persisted and re-served on history reload
+ 11. honest empty search (grounded, zero chunks) → streamed empty-context
+     answer, NOT the off-topic scoped redirect
+ 12. intent gate on + below-threshold similarity → short-circuit before
+     any LLM call, intent_gate step persisted
+ 13. intent gate on + on-topic similarity → gate passes, loop runs
+ 14. intent gate search failure → gate fails open, loop runs normally
 """
 
 import json
@@ -94,13 +100,16 @@ class ProviderScript:
         self.final_tokens: list[str] = ["Grounded ", "answer [p.2]."]
         self.chat_calls: list[dict] = []
         self.fail_first_non_stream = False
+        # Query embedding served for every embed request; tests may swap it
+        # (e.g. negate it) to steer similarity-based paths.
+        self.embedding: list = list(TEST_EMBEDDING)
         router.post(OPENROUTER_CHAT).side_effect = self._handle_chat
         router.post(OPENROUTER_EMBED).side_effect = self._handle_embed
 
     def _handle_embed(self, request) -> Response:
         return Response(
             200,
-            json={"data": [{"index": 0, "embedding": TEST_EMBEDDING}]},
+            json={"data": [{"index": 0, "embedding": self.embedding}]},
         )
 
     def _handle_chat(self, request) -> Response:
@@ -614,3 +623,187 @@ class TestAgentChatE2E:
             "tool_call",
             "tool_result",
         ]
+
+    async def test_11_honest_empty_search_streams_not_covered_answer(
+        self, client, auth_headers, db_session, test_user, agent_env, provider
+    ):
+        """Grounded-but-empty: the model searched, found nothing, and gets to
+        say so — instead of the misleading off-topic redirect."""
+        _setup_http_clients()
+        pdf = await create_test_pdf(
+            db_session, user_id=test_user.id, title="Chunkless Paper"
+        )
+        await db_session.commit()
+        conv_resp = await client.post(
+            "/v1/chat/conversations",
+            json={"pdf_id": str(pdf.id)},
+            headers=auth_headers,
+        )
+        conv_id = uuid.UUID(conv_resp.json()["id"])
+        provider.non_stream_script = [
+            _tool_round("call-1", "search_paper", {"query": "quantum computing"}),
+            _text_round("Nothing in this paper about that."),
+        ]
+        provider.final_tokens = ["This paper ", "doesn't cover that topic."]
+
+        resolve_patch, _ = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            events = await _stream(
+                client, auth_headers, conv_id, "Does it discuss quantum computing?"
+            )
+
+        steps = [e["step"] for e in events if e.get("type") == "step"]
+        assert [(s["kind"], s.get("status")) for s in steps] == [
+            ("tool_call", "running"),
+            ("tool_result", "ok"),
+        ]
+        assert steps[1]["summary"] == "0 chunks"  # the search ran, honestly empty
+
+        done = _done(events)
+        assert done["mode"] == "agent"
+        assert done["context_chunks"] == []
+        tokens = "".join(e["token"] for e in events if e.get("token"))
+        assert tokens == "This paper doesn't cover that topic."
+        assert not tokens.startswith("I'm tuned to")
+
+        result = await db_session.execute(
+            select(ChatMessage)
+            .where(ChatMessage.conversation_id == conv_id)
+            .order_by(ChatMessage.created_at.asc())
+        )
+        messages = result.scalars().all()
+        assert messages[-1].content == tokens
+        assert messages[-1].agent_steps == steps
+        assert messages[-1].context_chunks == []
+
+    async def test_12_intent_gate_short_circuits_before_any_llm_call(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        test_user,
+        agent_env,
+        provider,
+        monkeypatch,
+    ):
+        _setup_http_clients()
+        _, conv_id = await _make_pdf_conversation(
+            client, auth_headers, db_session, test_user
+        )
+        monkeypatch.setattr(settings, "AGENT_INTENT_GATE_ENABLED", True)
+        monkeypatch.setattr(settings, "AGENT_INTENT_GATE_MIN_SIMILARITY", 0.5)
+        # Negated query vector → max similarity ≈ −1, far below threshold.
+        provider.embedding = [-x for x in TEST_EMBEDDING]
+
+        resolve_patch, _ = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            events = await _stream(
+                client, auth_headers, conv_id, "How do I center a div in CSS?"
+            )
+
+        # Zero LLM calls: the short-circuit is LLM-free by design.
+        assert provider.chat_calls == []
+        done = _done(events)
+        assert done["mode"] == "agent"
+        assert done["context_chunks"] == []
+        assert done["agent_steps"][0]["kind"] == "intent_gate"
+        tokens = "".join(e["token"] for e in events if e.get("token"))
+        assert tokens.startswith('I\'m tuned to the paper "E2E Paper"')
+
+        result = await db_session.execute(
+            select(ChatMessage)
+            .where(ChatMessage.conversation_id == conv_id)
+            .order_by(ChatMessage.created_at.asc())
+        )
+        messages = result.scalars().all()
+        assert messages[-1].content == tokens
+        assert messages[-1].agent_steps[0]["kind"] == "intent_gate"
+
+    async def test_13_intent_gate_passes_on_topic_messages_through(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        test_user,
+        agent_env,
+        provider,
+        monkeypatch,
+    ):
+        _setup_http_clients()
+        _, conv_id = await _make_pdf_conversation(
+            client, auth_headers, db_session, test_user
+        )
+        monkeypatch.setattr(settings, "AGENT_INTENT_GATE_ENABLED", True)
+        # Default threshold; identical embeddings → similarity ≈ 1 passes.
+        provider.non_stream_script = [
+            _tool_round("call-1", "search_paper", {"query": "hybrid search retrieval"}),
+            _text_round("Found it."),
+        ]
+        provider.final_tokens = ["Grounded ", "answer [p.2]."]
+
+        resolve_patch, _ = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            events = await _stream(
+                client, auth_headers, conv_id, "How does retrieval work?"
+            )
+
+        # The gate let the loop run: normal two-round planning + streamed reply.
+        assert len(provider.non_stream_requests()) == 2
+        done = _done(events)
+        assert done["mode"] == "agent"
+        assert done["context_chunks"]
+        kinds = [s["kind"] for s in done["agent_steps"]]
+        assert kinds == ["tool_call", "tool_result"]
+        assert "intent_gate" not in kinds
+
+    async def test_14_intent_gate_failure_fails_open(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        test_user,
+        agent_env,
+        provider,
+        monkeypatch,
+    ):
+        _setup_http_clients()
+        _, conv_id = await _make_pdf_conversation(
+            client, auth_headers, db_session, test_user
+        )
+        monkeypatch.setattr(settings, "AGENT_INTENT_GATE_ENABLED", True)
+
+        # The gate's similarity search explodes (it is the only search_pdf
+        # caller without query_text); the tool's searches keep working.
+        import app.services.chat_orchestrator as orchestrator_module
+
+        real_search = orchestrator_module.vector_search_service.search_pdf
+
+        async def _gate_only_failure(*args, **kwargs):
+            if kwargs.get("query_text") is None:
+                raise RuntimeError("simulated gate search failure")
+            return await real_search(*args, **kwargs)
+
+        provider.non_stream_script = [
+            _tool_round("call-1", "search_paper", {"query": "hybrid search retrieval"}),
+            _text_round("Found it."),
+        ]
+        provider.final_tokens = ["Grounded ", "anyway [p.2]."]
+
+        resolve_patch, _ = _resolve_patch()
+        with (
+            resolve_patch,
+            _indexing_patch(),
+            patch.object(
+                orchestrator_module.vector_search_service,
+                "search_pdf",
+                _gate_only_failure,
+            ),
+        ):
+            events = await _stream(
+                client, auth_headers, conv_id, "How does retrieval work?"
+            )
+
+        assert len(provider.non_stream_requests()) == 2
+        done = _done(events)
+        assert done["mode"] == "agent"
+        assert done["context_chunks"]
