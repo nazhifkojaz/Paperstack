@@ -11,12 +11,25 @@ import logging
 import uuid
 from dataclasses import dataclass
 from time import perf_counter
+from types import SimpleNamespace
 from typing import AsyncIterator, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import ChatConversation, ChatMessage, Citation, Pdf, User
+from app.agent import events as agent_events
+from app.agent.loop import AgentRunner
+from app.agent.prompts import build_agent_system_prompt, build_scoped_redirect
+from app.agent.tools import ToolContext
+from app.agent.tools_chat import build_chat_tool_registry
+from app.db.models import (
+    ChatConversation,
+    ChatMessage,
+    Citation,
+    Collection,
+    Pdf,
+    User,
+)
 from app.core.config import settings
 from app.schemas.types import ChatMessageDict, PaperMetadata
 from app.services.chat_service import (
@@ -24,6 +37,7 @@ from app.services.chat_service import (
     COLLECTION_SYSTEM_PROMPT,
     _count_tokens,
 )
+from app.services.config_service import config_service
 from app.services.embedding_service import EmbeddingService
 from app.services.exceptions import (
     EmbeddingError,
@@ -33,7 +47,7 @@ from app.services.exceptions import (
     RerankError,
 )
 from app.services.indexing_service import IndexingService, get_indexing_service
-from app.services.llm_service import LLMService
+from app.services.llm_service import LLMService, default_model_for
 from app.services.pdf_download_service import pdf_download_service
 from app.services.training_log_service import (
     ScopeType,
@@ -67,6 +81,15 @@ class PreparedContext:
 class PreparedMessages:
     system_prompt: str
     messages: list[ChatMessageDict]
+
+
+@dataclass
+class AgentScope:
+    """Conversation scope resolved before the agent stream starts."""
+
+    scope_type: ScopeType
+    scope_label: str
+    pdf_row: Optional[Pdf] = None
 
 
 class ChatOrchestrator:
@@ -506,6 +529,8 @@ class ChatOrchestrator:
         training_log_context: TrainingLogContext | None = None,
         user_id: uuid.UUID | None = None,
         key_mode: str | None = None,
+        agent_steps: list[dict] | None = None,
+        mode: str | None = None,
     ) -> AsyncIterator[dict]:
         """Stream LLM reply, persist assistant message, yield SSE event dicts.
 
@@ -516,6 +541,11 @@ class ChatOrchestrator:
         token, and ``ok`` with null tokens when it dies mid-stream after
         tokens were already sent (accepted v1 limitation — the provider
         usage chunk never arrives in that case anyway).
+
+        ``agent_steps``/``mode`` are set only by the agent path: the step
+        trace is persisted onto the message and surfaced on the done event.
+        Legacy callers leave them unset and see byte-for-byte the previous
+        behavior.
         """
         full_reply: list[str] = []
         assistant_message_id = uuid.uuid4()
@@ -590,6 +620,7 @@ class ChatOrchestrator:
                     }
                     for c in context_chunks_payload
                 ],
+                agent_steps=agent_steps,
             )
             db.add(msg)
             if user_id is not None:
@@ -626,11 +657,16 @@ class ChatOrchestrator:
                     conversation_id,
                 )
 
-            yield {
+            done_event: dict = {
                 "done": True,
                 "message_id": str(assistant_message_id),
                 "context_chunks": context_chunks_payload,
             }
+            if agent_steps is not None:
+                done_event["agent_steps"] = agent_steps
+            if mode is not None:
+                done_event["mode"] = mode
+            yield done_event
 
         except Exception:
             logger.exception("Streaming error for conversation %s", conversation_id)
@@ -653,3 +689,549 @@ class ChatOrchestrator:
                 "error": "Stream interrupted. Please try again.",
                 "code": "stream_error",
             }
+
+    # --- Agent harness entry (plan: 2026-08-24-agentic-chat-harness) ------
+    # Nothing outside app/agent knows loop internals; the route keeps talking
+    # to this orchestrator. The final answer reuses the one-shot machinery
+    # (build_messages → stream_and_save) over the union of retrieved chunks,
+    # so citations, persistence, and training logs keep their exact shape.
+
+    @staticmethod
+    def agent_mode_enabled(*, provider: str, model: str | None) -> bool:
+        """Per-request mode selection: native agent loop vs one-shot RAG.
+
+        AGENT_TEXT_PROTOCOL_ENABLED is deliberately not consulted yet — the
+        text-protocol rung is plan Task 7, so supports_tools=false models go
+        straight to one-shot until it lands.
+        """
+        if not settings.AGENT_CHAT_ENABLED:
+            return False
+        resolved = model or default_model_for(provider)
+        return config_service.model_supports_tools(resolved)
+
+    async def prepare_agent_run(
+        self,
+        *,
+        pdf_id: uuid.UUID | None,
+        collection_id: uuid.UUID | None,
+        user: User,
+        db: AsyncSession,
+    ) -> AgentScope:
+        """Pre-stream prep for agent mode: ensure indexing + resolve scope.
+
+        Runs before the StreamingResponse starts so indexing failures keep
+        their HTTP status mapping (409 in-progress, 502 failed), exactly like
+        prepare_context does for the one-shot path.
+        """
+        if pdf_id is not None:
+            pdf_result = await db.execute(
+                select(Pdf).where(Pdf.id == pdf_id, Pdf.user_id == user.id)
+            )
+            pdf_row = pdf_result.scalar_one_or_none()
+            if not pdf_row:
+                raise ValueError("PDF not found.")
+
+            index_status = await self._indexing_service.get_or_create_status(
+                str(pdf_id), str(user.id), db
+            )
+            try:
+                await self._indexing_service.ensure_indexed(
+                    pdf_row, user, index_status, db
+                )
+                await db.commit()
+            except IndexInProgressError:
+                raise
+            except (EmbeddingError, IndexingError):
+                await db.commit()
+                raise
+
+            label = f'the paper "{pdf_row.title}"'
+            return AgentScope(
+                scope_type="single_pdf", scope_label=label, pdf_row=pdf_row
+            )
+
+        if collection_id is not None:
+            col_result = await db.execute(
+                select(Collection).where(
+                    Collection.id == collection_id, Collection.user_id == user.id
+                )
+            )
+            col_row = col_result.scalar_one_or_none()
+            if not col_row:
+                raise ValueError("Collection not found.")
+            return AgentScope(
+                scope_type="collection",
+                scope_label=f'the collection "{col_row.name}"',
+            )
+
+        raise ValueError("Conversation has neither pdf_id nor collection_id.")
+
+    async def stream_agent_reply(
+        self,
+        *,
+        query: str,
+        history: list[ChatMessageDict],
+        conversation_id: uuid.UUID,
+        pdf_id: uuid.UUID | None,
+        collection_id: uuid.UUID | None,
+        user: User,
+        db: AsyncSession,
+        provider: str,
+        api_key: str,
+        model: str | None,
+        scope: AgentScope,
+        user_message_id: uuid.UUID | None = None,
+        user_id: uuid.UUID | None = None,
+        key_mode: str | None = None,
+    ) -> AsyncIterator[dict]:
+        """Agent-mode SSE generator: typed step events + streamed reply.
+
+        Failure posture (plan § Guardrails): any exception before the first
+        streamed token falls back silently onto the one-shot pipeline;
+        LLMRateLimitError is the deliberate exception — it surfaces as the
+        standard rate-limit event because a one-shot retry would just repeat
+        the 429.
+        """
+        if settings.AGENT_INTENT_GATE_ENABLED:
+            gate_summary = await self._intent_gate(
+                query=query,
+                pdf_id=pdf_id,
+                collection_id=collection_id,
+                user=user,
+                db=db,
+            )
+            if gate_summary:
+                logger.info(
+                    "Intent gate short-circuited conversation %s (%s)",
+                    conversation_id,
+                    gate_summary,
+                )
+                async for event in self._short_circuit_reply(
+                    conversation_id=conversation_id,
+                    db=db,
+                    scope=scope,
+                    summary=gate_summary,
+                ):
+                    yield event
+                return
+
+        tool_context = ToolContext(
+            user=user,
+            db=db,
+            pdf_id=pdf_id,
+            collection_id=collection_id,
+            embedding_service=self._embedding_service,
+            llm_service=self._llm_service,
+        )
+        runner = AgentRunner(
+            llm_service=self._llm_service,
+            registry=build_chat_tool_registry(),
+        )
+
+        async def _usage_callback(*, status: str, latency_ms: int) -> None:
+            if user_id is None:
+                return
+            # Fail-open by contract (record_usage_event never raises); one row
+            # per LLM call in the loop, feature="chat" like the one-shot path.
+            await record_usage_event(
+                db,
+                user_id=user_id,
+                feature="chat",
+                provider=provider,
+                model=effective_model(self._llm_service, provider, model),
+                key_mode=key_mode or "app",
+                usage=self._llm_service.last_usage if status == "ok" else None,
+                latency_ms=latency_ms,
+                status=status,
+            )
+
+        try:
+            async for event in runner.run(
+                system_prompt=build_agent_system_prompt(scope.scope_label),
+                user_message=query,
+                history=history,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                tool_context=tool_context,
+                scope_label=scope.scope_label,
+                usage_callback=_usage_callback,
+            ):
+                yield event
+        except LLMRateLimitError:
+            # Mirror stream_and_save's rate-limit branch: commit the error
+            # usage rows the runner queued, then surface the standard error.
+            try:
+                await db.commit()
+            except Exception:
+                logger.warning(
+                    "Failed to commit agent rate-limit usage for conversation %s",
+                    conversation_id,
+                    exc_info=True,
+                )
+            yield agent_events.error_event(
+                "Free tier rate limited. Please try again later or use your own API key.",
+                "rate_limited",
+            )
+            return
+        except Exception:
+            logger.exception(
+                "Agent loop failed for conversation %s; falling back to one-shot RAG",
+                conversation_id,
+            )
+            async for event in self._oneshot_fallback(
+                query=query,
+                history=history,
+                conversation_id=conversation_id,
+                pdf_id=pdf_id,
+                collection_id=collection_id,
+                user=user,
+                db=db,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                user_message_id=user_message_id,
+                user_id=user_id,
+                key_mode=key_mode,
+            ):
+                yield event
+            return
+
+        result = runner.result
+        if not result.chunks:
+            # Zero grounded context survived the loop (nothing retrieved, or
+            # the model declined to ground after the nudge). The only
+            # tool-free answer is the scoped redirect.
+            async for event in self._short_circuit_reply(
+                conversation_id=conversation_id,
+                db=db,
+                scope=scope,
+                steps=result.steps or None,
+                summary="no grounded context after agent run",
+            ):
+                yield event
+            return
+
+        async for event in self._stream_grounded_reply(
+            query=query,
+            history=history,
+            conversation_id=conversation_id,
+            pdf_id=pdf_id,
+            collection_id=collection_id,
+            user=user,
+            db=db,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            user_message_id=user_message_id,
+            user_id=user_id,
+            key_mode=key_mode,
+            scope=scope,
+            chunks=result.chunks,
+            steps=result.steps,
+        ):
+            yield event
+
+    async def _intent_gate(
+        self,
+        *,
+        query: str,
+        pdf_id: uuid.UUID | None,
+        collection_id: uuid.UUID | None,
+        user: User,
+        db: AsyncSession,
+    ) -> str | None:
+        """Optional off-topic pre-gate; returns a summary when short-circuiting.
+
+        Pure max-similarity against the scope's chunk vectors (no keyword
+        signal), conservative threshold, and fail-open on any error: mixed
+        messages must pass through to the loop, and the gate must never be
+        the reason chat breaks.
+        """
+        threshold = settings.AGENT_INTENT_GATE_MIN_SIMILARITY
+        try:
+            query_vector = await self._embedding_service.embed_query(query)
+            if pdf_id is not None:
+                results = await vector_search_service.search_pdf(
+                    query_vector=query_vector,
+                    pdf_id=pdf_id,
+                    user_id=user.id,
+                    top_k=1,
+                    db=db,
+                )
+            else:
+                results = await vector_search_service.search_collection(
+                    query_vector=query_vector,
+                    collection_id=collection_id,
+                    user_id=user.id,
+                    top_k=1,
+                    db=db,
+                )
+        except Exception:
+            logger.warning(
+                "Intent gate check failed; letting the loop run", exc_info=True
+            )
+            return None
+        if not results:
+            # An unindexed scope says nothing about topical relevance.
+            return None
+        top_score = float(results[0].score or 0.0)
+        if top_score < threshold:
+            return f"max similarity {top_score:.2f} < {threshold:.2f}"
+        return None
+
+    async def _short_circuit_reply(
+        self,
+        *,
+        conversation_id: uuid.UUID,
+        db: AsyncSession,
+        scope: AgentScope,
+        summary: str,
+        steps: list[dict] | None = None,
+    ) -> AsyncIterator[dict]:
+        """Canned scoped redirect with zero further LLM calls.
+
+        Used by the intent pre-gate (before any call) and the zero-grounding
+        finalize (after the loop). Persisted like any assistant message so
+        reload shows it; no training log — there was no generation.
+        """
+        text = build_scoped_redirect(scope.scope_label)
+        message_id = uuid.uuid4()
+        gate_steps = (
+            steps
+            if steps
+            else [
+                {
+                    "n": 0,
+                    "kind": "intent_gate",
+                    "status": "short_circuit",
+                    "summary": summary,
+                }
+            ]
+        )
+        db.add(
+            ChatMessage(
+                id=message_id,
+                conversation_id=conversation_id,
+                role="assistant",
+                content=text,
+                context_chunks=[],
+                agent_steps=gate_steps,
+            )
+        )
+        try:
+            await db.commit()
+        except Exception:
+            logger.exception(
+                "Failed to persist short-circuit reply for conversation %s",
+                conversation_id,
+            )
+        yield agent_events.token_event(text)
+        yield agent_events.done_event(
+            message_id=str(message_id),
+            context_chunks=[],
+            agent_steps=gate_steps,
+            mode="agent",
+        )
+
+    async def _stream_grounded_reply(
+        self,
+        *,
+        query: str,
+        history: list[ChatMessageDict],
+        conversation_id: uuid.UUID,
+        pdf_id: uuid.UUID | None,
+        collection_id: uuid.UUID | None,
+        user: User,
+        db: AsyncSession,
+        provider: str,
+        api_key: str,
+        model: str | None,
+        user_message_id: uuid.UUID | None,
+        user_id: uuid.UUID | None,
+        key_mode: str | None,
+        scope: AgentScope,
+        chunks: list[dict],
+        steps: list[dict],
+    ) -> AsyncIterator[dict]:
+        """Final answer over the union of tool-retrieved chunks.
+
+        Deliberately the same assembly as the one-shot path: dedup/rank →
+        build_context_with_metadata → build_messages → stream_and_save — so
+        the persisted message, citation payload, and training log are
+        indistinguishable in shape from a classic reply.
+        """
+        chunk_objs = [SimpleNamespace(**c) for c in chunks]
+        context_input = [
+            {
+                "chunk_id": c.chunk_id,
+                "page_number": c.page_number,
+                "end_page_number": c.end_page_number,
+                "content": c.content,
+                "section_title": c.section_title,
+            }
+            for c in chunk_objs
+        ]
+        built = self._chat_service.build_context_with_metadata(context_input)
+
+        if scope.pdf_row is not None:
+            paper_metadata = await self._fetch_pdf_citation(
+                scope.pdf_row.id, scope.pdf_row, user, db
+            )
+        else:
+            paper_metadata = await self._fetch_collection_citations(
+                chunk_objs, user, db
+            )
+        prepared_msgs = await self.build_messages(
+            context=built.context,
+            history=history,
+            user_message=query,
+            collection_id=collection_id,
+            paper_metadata=paper_metadata,
+        )
+
+        training_log_context = None
+        if settings.TRAINING_DATA_LOGGING_ENABLED and user_message_id is not None:
+            query_embedding: list = []
+            try:
+                query_embedding = await self._embedding_service.embed_query(query)
+            except EmbeddingError:
+                logger.warning(
+                    "Agent training-log embedding failed; logging without vector"
+                )
+            training_log_context = TrainingLogContext(
+                user_id=user.id,
+                conversation_id=conversation_id,
+                user_message_id=user_message_id,
+                query_text=query,
+                query_embedding=query_embedding,
+                embedding_model=EmbeddingService.MODEL,
+                embedding_dimensions=EmbeddingService.DIMENSIONS,
+                scope_type=scope.scope_type,
+                pdf_id=pdf_id,
+                collection_id=collection_id,
+                retrieved_chunks=self._build_training_chunks_payload(
+                    chunk_objs,
+                    included_chunk_ids=built.included_chunk_ids,
+                    fallback_pdf_id=str(pdf_id) if pdf_id else None,
+                    fallback_pdf_title=scope.pdf_row.title if scope.pdf_row else None,
+                ),
+                retrieval_top_k=len(chunks),
+                # v1 logs the final assembled context only; per-step retrieval
+                # traces are a later extension (plan § Persistence).
+                retrieval_config={"mode": "agent", "steps": len(steps)},
+                prompt_context=built.context,
+                system_prompt=prepared_msgs.system_prompt,
+                prompt_messages=prepared_msgs.messages,
+                llm_provider=provider,
+                llm_model=model or default_model_for(provider),
+                generation_config={},
+                training_eligible=settings.TRAINING_DATA_DEFAULT_ELIGIBLE,
+                consent_version=settings.TRAINING_DATA_CONSENT_VERSION,
+            )
+
+        async for event in self.stream_and_save(
+            system_prompt=prepared_msgs.system_prompt,
+            messages=prepared_msgs.messages,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            conversation_id=conversation_id,
+            context_chunks_payload=self._build_chunks_payload(chunk_objs),
+            db=db,
+            training_log_context=training_log_context,
+            user_id=user_id,
+            key_mode=key_mode,
+            agent_steps=steps,
+            mode="agent",
+        ):
+            yield agent_events.typed_event(event)
+
+    async def _oneshot_fallback(
+        self,
+        *,
+        query: str,
+        history: list[ChatMessageDict],
+        conversation_id: uuid.UUID,
+        pdf_id: uuid.UUID | None,
+        collection_id: uuid.UUID | None,
+        user: User,
+        db: AsyncSession,
+        provider: str,
+        api_key: str,
+        model: str | None,
+        user_message_id: uuid.UUID | None,
+        user_id: uuid.UUID | None,
+        key_mode: str | None,
+    ) -> AsyncIterator[dict]:
+        """Rescue net onto the classic pipeline, tagged ``mode:"oneshot"``.
+
+        The rescue itself can still fail (e.g. embedding down); that yields
+        the standard stream error rather than a 500, since headers are
+        already sent by the time the agent path runs.
+        """
+        try:
+            prepared = await self.prepare_context(
+                query=query,
+                pdf_id=pdf_id,
+                collection_id=collection_id,
+                user=user,
+                db=db,
+            )
+            prepared_msgs = await self.build_messages(
+                context=prepared.context,
+                history=history,
+                user_message=query,
+                collection_id=collection_id,
+                paper_metadata=prepared.paper_metadata,
+            )
+        except Exception:
+            logger.exception(
+                "One-shot fallback failed for conversation %s", conversation_id
+            )
+            yield agent_events.error_event(
+                "Stream interrupted. Please try again.", "stream_error"
+            )
+            return
+
+        training_log_context = None
+        if settings.TRAINING_DATA_LOGGING_ENABLED and user_message_id is not None:
+            training_log_context = TrainingLogContext(
+                user_id=user.id,
+                conversation_id=conversation_id,
+                user_message_id=user_message_id,
+                query_text=query,
+                query_embedding=prepared.query_embedding,
+                embedding_model=EmbeddingService.MODEL,
+                embedding_dimensions=EmbeddingService.DIMENSIONS,
+                scope_type=prepared.scope_type,
+                pdf_id=prepared.pdf_id,
+                collection_id=prepared.collection_id,
+                retrieved_chunks=prepared.training_chunks_payload,
+                retrieval_top_k=prepared.retrieval_top_k,
+                retrieval_config={**prepared.retrieval_config, "agent_fallback": True},
+                prompt_context=prepared.context,
+                system_prompt=prepared_msgs.system_prompt,
+                prompt_messages=prepared_msgs.messages,
+                llm_provider=provider,
+                llm_model=model or default_model_for(provider),
+                generation_config={},
+                training_eligible=settings.TRAINING_DATA_DEFAULT_ELIGIBLE,
+                consent_version=settings.TRAINING_DATA_CONSENT_VERSION,
+            )
+
+        async for event in self.stream_and_save(
+            system_prompt=prepared_msgs.system_prompt,
+            messages=prepared_msgs.messages,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            conversation_id=conversation_id,
+            context_chunks_payload=prepared.context_chunks_payload,
+            db=db,
+            training_log_context=training_log_context,
+            user_id=user_id,
+            key_mode=key_mode,
+            mode="oneshot",
+        ):
+            yield agent_events.typed_event(event)

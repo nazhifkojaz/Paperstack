@@ -728,6 +728,9 @@ class ChatMessage(Base):
     context_chunks: Mapped[Optional[list[ContextChunkDict]]] = mapped_column(
         JSONB
     )  # [{chunk_id, page_number, snippet}]
+    # Agent-harness activity trace for this reply (tool_call / tool_result /
+    # grounding_nudge / budget_exhausted records). Null = one-shot message.
+    agent_steps: Mapped[Optional[list[dict]]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )

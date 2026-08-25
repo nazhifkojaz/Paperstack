@@ -206,6 +206,7 @@ async def get_messages(
                 role=msg.role,
                 content=msg.content,
                 context_chunks=chunks,
+                agent_steps=msg.agent_steps,
                 created_at=msg.created_at,
             )
         )
@@ -275,26 +276,56 @@ async def stream_message(
         llm_service=llm_svc,
     )
 
-    # Prepare RAG context (embedding, indexing, vector search, citations)
-    try:
-        prepared = await orchestrator.prepare_context(
-            query=data.content,
-            pdf_id=conv.pdf_id,
-            collection_id=conv.collection_id,
-            user=current_user,
-            db=db,
-        )
-    except EmbeddingError as exc:
-        raise HTTPException(status_code=502, detail=f"Embedding failed: {exc}")
-    except IndexInProgressError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-    except IndexingError as exc:
-        raise HTTPException(status_code=502, detail=f"Indexing failed: {exc}")
-    except ValueError as exc:
-        msg = str(exc)
-        if msg == "PDF not found.":
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=422, detail=msg)
+    # Agent mode is chosen per request (plan § Architecture): the kill switch
+    # plus the catalog's supports_tools flag for the resolved model. Indexing
+    # prep happens here — before the StreamingResponse starts — so indexing
+    # failures keep their HTTP status mapping on both paths.
+    agent_scope = None
+    if ChatOrchestrator.agent_mode_enabled(
+        provider=resolution.provider, model=resolution.model
+    ):
+        try:
+            agent_scope = await orchestrator.prepare_agent_run(
+                pdf_id=conv.pdf_id,
+                collection_id=conv.collection_id,
+                user=current_user,
+                db=db,
+            )
+        except EmbeddingError as exc:
+            raise HTTPException(status_code=502, detail=f"Embedding failed: {exc}")
+        except IndexInProgressError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except IndexingError as exc:
+            raise HTTPException(status_code=502, detail=f"Indexing failed: {exc}")
+        except ValueError as exc:
+            msg = str(exc)
+            if msg == "PDF not found.":
+                raise HTTPException(status_code=404, detail=msg)
+            raise HTTPException(status_code=422, detail=msg)
+
+    # Prepare RAG context (embedding, indexing, vector search, citations) —
+    # one-shot path only; the agent path retrieves inside its tool loop.
+    prepared = None
+    if agent_scope is None:
+        try:
+            prepared = await orchestrator.prepare_context(
+                query=data.content,
+                pdf_id=conv.pdf_id,
+                collection_id=conv.collection_id,
+                user=current_user,
+                db=db,
+            )
+        except EmbeddingError as exc:
+            raise HTTPException(status_code=502, detail=f"Embedding failed: {exc}")
+        except IndexInProgressError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except IndexingError as exc:
+            raise HTTPException(status_code=502, detail=f"Indexing failed: {exc}")
+        except ValueError as exc:
+            msg = str(exc)
+            if msg == "PDF not found.":
+                raise HTTPException(status_code=404, detail=msg)
+            raise HTTPException(status_code=422, detail=msg)
 
     # Fetch history
     history_result = await db.execute(
@@ -307,13 +338,15 @@ async def stream_message(
     ]
 
     # Build LLM messages
-    prepared_msgs = await orchestrator.build_messages(
-        context=prepared.context,
-        history=history,
-        user_message=data.content,
-        collection_id=conv.collection_id,
-        paper_metadata=prepared.paper_metadata,
-    )
+    prepared_msgs = None
+    if prepared is not None:
+        prepared_msgs = await orchestrator.build_messages(
+            context=prepared.context,
+            history=history,
+            user_message=data.content,
+            collection_id=conv.collection_id,
+            paper_metadata=prepared.paper_metadata,
+        )
 
     # Persist user message
     user_message_id = await orchestrator.persist_user_message(
@@ -324,7 +357,7 @@ async def stream_message(
     )
 
     training_log_context = None
-    if settings.TRAINING_DATA_LOGGING_ENABLED:
+    if settings.TRAINING_DATA_LOGGING_ENABLED and prepared_msgs is not None:
         effective_model = resolution.model or default_model_for(resolution.provider)
         training_log_context = TrainingLogContext(
             user_id=current_user.id,
@@ -352,19 +385,38 @@ async def stream_message(
 
     # Stream response
     async def event_stream():
-        async for event in orchestrator.stream_and_save(
-            system_prompt=prepared_msgs.system_prompt,
-            messages=prepared_msgs.messages,
-            provider=resolution.provider,
-            api_key=resolution.api_key,
-            model=resolution.model,
-            conversation_id=conversation_id,
-            context_chunks_payload=prepared.context_chunks_payload,
-            db=db,
-            training_log_context=training_log_context,
-            user_id=current_user.id,
-            key_mode="app" if resolution.is_in_house else "byok",
-        ):
+        if agent_scope is not None:
+            generator = orchestrator.stream_agent_reply(
+                query=data.content,
+                history=history,
+                conversation_id=conversation_id,
+                pdf_id=conv.pdf_id,
+                collection_id=conv.collection_id,
+                user=current_user,
+                db=db,
+                provider=resolution.provider,
+                api_key=resolution.api_key,
+                model=resolution.model,
+                scope=agent_scope,
+                user_message_id=user_message_id,
+                user_id=current_user.id,
+                key_mode="app" if resolution.is_in_house else "byok",
+            )
+        else:
+            generator = orchestrator.stream_and_save(
+                system_prompt=prepared_msgs.system_prompt,
+                messages=prepared_msgs.messages,
+                provider=resolution.provider,
+                api_key=resolution.api_key,
+                model=resolution.model,
+                conversation_id=conversation_id,
+                context_chunks_payload=prepared.context_chunks_payload,
+                db=db,
+                training_log_context=training_log_context,
+                user_id=current_user.id,
+                key_mode="app" if resolution.is_in_house else "byok",
+            )
+        async for event in generator:
             yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(
