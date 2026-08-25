@@ -227,6 +227,61 @@ _SPECS: tuple[SettingSpec, ...] = (
         "Reasoning depth for OpenRouter calls.",
         choices=("low", "medium", "high"),
     ),
+    # --- Agent chat harness ---
+    SettingSpec(
+        "AGENT_CHAT_ENABLED",
+        "bool",
+        "Agent chat enabled",
+        "Kill switch for the agentic chat loop. Only models flagged as "
+        "tool-calling in the catalog use it; everything else stays one-shot.",
+    ),
+    SettingSpec(
+        "AGENT_MAX_STEPS",
+        "int",
+        "Agent max steps",
+        "Hard cap on LLM calls per message in the agent loop.",
+        minimum=1,
+        maximum=20,
+    ),
+    SettingSpec(
+        "AGENT_MAX_TOOL_OUTPUT_CHARS",
+        "int",
+        "Agent tool output cap",
+        "Characters kept per tool result fed back to the model.",
+        minimum=500,
+        maximum=20000,
+    ),
+    SettingSpec(
+        "AGENT_TEXT_PROTOCOL_ENABLED",
+        "bool",
+        "Text protocol enabled",
+        "Reserved for the text-protocol fallback rung; has no effect until "
+        "that ships. Models without native tool calling go straight to "
+        "one-shot RAG for now.",
+    ),
+    SettingSpec(
+        "AGENT_REQUIRE_GROUNDING",
+        "bool",
+        "Require grounding",
+        "When the model tries to finalize without any tool call, nudge it "
+        "once to verify against the paper or give a scoped redirect.",
+    ),
+    SettingSpec(
+        "AGENT_INTENT_GATE_ENABLED",
+        "bool",
+        "Intent gate enabled",
+        "Embedding-similarity pre-gate that short-circuits clearly "
+        "off-scope messages before any LLM call. Tune the threshold from "
+        "telemetry before enabling.",
+    ),
+    SettingSpec(
+        "AGENT_INTENT_GATE_MIN_SIMILARITY",
+        "float",
+        "Intent gate threshold",
+        "Max chunk similarity below which the pre-gate short-circuits.",
+        minimum=0.0,
+        maximum=1.0,
+    ),
 )
 
 EDITABLE_SETTINGS: dict[str, SettingSpec] = {spec.key: spec for spec in _SPECS}

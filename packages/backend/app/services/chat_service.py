@@ -35,6 +35,10 @@ SYSTEM_PROMPT = (
     "\n- Use bullet points (-) for lists, never numbered lists."
     "\n- Bold key terms inline only, never use bold for section headings."
     "\n- Keep paragraphs short (2-3 sentences max)."
+    "\n\nIf the message mixes questions this context can answer with questions it "
+    "cannot, answer the supported parts with citations and give a one-line "
+    "redirect for the rest — do not answer the out-of-scope parts from general "
+    "knowledge."
 )
 
 COLLECTION_SYSTEM_PROMPT = (
@@ -58,6 +62,10 @@ COLLECTION_SYSTEM_PROMPT = (
     "\n- Use bullet points (-) for lists, never numbered lists."
     "\n- Bold key terms inline only, never use bold for section headings."
     "\n- Keep paragraphs short (2-3 sentences max)."
+    "\n\nIf the message mixes questions this context can answer with questions it "
+    "cannot, answer the supported parts with citations and give a one-line "
+    "redirect for the rest — do not answer the out-of-scope parts from general "
+    "knowledge."
 )
 
 CONTEXT_WINDOW = 10  # maximum number of past messages sent as conversation history

@@ -195,6 +195,24 @@ class Settings(BaseSettings):
     TRAINING_DATA_DEFAULT_ELIGIBLE: bool = False
     TRAINING_DATA_CONSENT_VERSION: str | None = None
 
+    # --- Agent chat harness (docs/plans/2026-08-24-agentic-chat-harness.md) ---
+    # Cold-start fallbacks; the live values sit in app_settings and are edited
+    # from /admin. AGENT_CHAT_ENABLED is the rollout kill switch: false keeps
+    # every chat on the one-shot RAG path.
+    AGENT_CHAT_ENABLED: bool = False
+    AGENT_MAX_STEPS: int = 5
+    AGENT_MAX_TOOL_OUTPUT_CHARS: int = 4000
+    # Ships with the harness but has no effect until the text-protocol rung
+    # (plan Task 7) lands; models without supports_tools go straight to
+    # one-shot RAG until then.
+    AGENT_TEXT_PROTOCOL_ENABLED: bool = True
+    AGENT_REQUIRE_GROUNDING: bool = True
+    # Embedding-similarity off-topic pre-gate. Default off: the threshold must
+    # be tuned from telemetry first, and the loop must never false-positive on
+    # paper-adjacent externals.
+    AGENT_INTENT_GATE_ENABLED: bool = False
+    AGENT_INTENT_GATE_MIN_SIMILARITY: float = 0.15
+
     # HTTP Client Connection Pooling
     HTTP_CONNECTION_LIMIT: int = 100  # Max concurrent connections
     HTTP_TIMEOUT_CONNECT: float = 10.0  # Connection timeout in seconds
