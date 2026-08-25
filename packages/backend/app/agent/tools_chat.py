@@ -140,7 +140,10 @@ class SearchPaperTool:
             )
 
         results = await _search_with_rerank(_reranked, query, query_vector, top_k)
-        if results is None:
+        # ``not results`` (rather than ``is None``) also covers an empty
+        # result from a *successful* rerank — same fallback rule as the
+        # one-shot orchestrator path.
+        if not results:
             results = await vector_search_service.search_pdf(
                 query_vector=query_vector,
                 pdf_id=ctx.pdf_id,
@@ -209,7 +212,10 @@ class SearchCollectionTool:
             )
 
         results = await _search_with_rerank(_reranked, query, query_vector, top_k)
-        if results is None:
+        # ``not results`` (rather than ``is None``) also covers an empty
+        # result from a *successful* rerank — same fallback rule as the
+        # one-shot orchestrator path.
+        if not results:
             results = await vector_search_service.search_collection(
                 query_vector=query_vector,
                 collection_id=ctx.collection_id,
