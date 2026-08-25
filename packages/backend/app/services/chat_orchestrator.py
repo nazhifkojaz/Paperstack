@@ -898,10 +898,14 @@ class ChatOrchestrator:
             return
 
         result = runner.result
-        if not result.chunks:
-            # Zero grounded context survived the loop (nothing retrieved, or
-            # the model declined to ground after the nudge). The only
-            # tool-free answer is the scoped redirect.
+        if (
+            not result.chunks
+            and result.grounding_calls == 0
+            and settings.AGENT_REQUIRE_GROUNDING
+        ):
+            # Ungrounded finalize: the model declined to consult the scope
+            # even after the nudge. The only tool-free answer is the scoped
+            # redirect.
             async for event in self._short_circuit_reply(
                 conversation_id=conversation_id,
                 db=db,
@@ -912,6 +916,12 @@ class ChatOrchestrator:
                 yield event
             return
 
+        # Grounded runs stream the final answer over whatever the union
+        # holds — possibly empty after an honest search that found nothing,
+        # which reproduces the one-shot path's empty-context "not covered
+        # by this paper" reply instead of a misleading off-topic redirect.
+        # With the gate disabled, an ungrounded finalize lands here too,
+        # respecting the operator's choice to allow tool-free answers.
         async for event in self._stream_grounded_reply(
             query=query,
             history=history,
