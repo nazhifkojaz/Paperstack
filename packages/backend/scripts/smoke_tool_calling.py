@@ -11,7 +11,7 @@ smoke_opencode.py: keys and provider flakiness stay out of CI.
 Run from packages/backend:
     uv run python scripts/smoke_tool_calling.py                # full catalog
     uv run python scripts/smoke_tool_calling.py --provider opencode
-    uv run python scripts/smoke_tool_calling.py --model glm-5.3 --model kimi-k3
+    uv run python scripts/smoke_tool_calling.py --model glm-5.3 --model mimo-v2.5-pro
 """
 
 import argparse

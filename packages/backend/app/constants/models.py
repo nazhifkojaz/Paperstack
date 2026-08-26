@@ -57,35 +57,42 @@ def _openrouter_model(
 # Only Go models that speak the OpenAI chat/completions protocol are listed;
 # Go's /responses- and /messages-style models are out of scope.
 #
-# supports_tools values come from scripts/smoke_tool_calling.py. Everything
-# except ox-alpha-free is PROVISIONAL: the smoke run hit the subscription's
-# 5-hour usage cap before those models could be probed, so they seed false
-# (safe: one-shot RAG) pending a re-run once the cap resets.
+# supports_tools values come from scripts/smoke_tool_calling.py, re-run
+# 2026-08-26 once the subscription's 5-hour usage cap had reset. Every model
+# listed here passed the two-round probe; see the note below on the one Go
+# model deliberately left out.
 FALLBACK_OPENCODE_MODELS: list[ModelEntry] = [
     _opencode_model(
         "deepseek-v4-flash",
         "DeepSeek V4 Flash",
         "DeepSeek's fast V4 Flash model (default)",
+        supports_tools=True,
     ),
     _opencode_model(
         "deepseek-v4-pro",
         "DeepSeek V4 Pro",
         "DeepSeek's V4 Pro model",
+        supports_tools=True,
     ),
-    _opencode_model(
-        "kimi-k3",
-        "Kimi K3",
-        "Moonshot AI's Kimi K3 model",
-    ),
+    # kimi-k3 is deliberately absent. The provider lists it in /models, but
+    # this subscription's key gets HTTP 403 {"model":"kimi-k3"} on every
+    # request — plain chat included, not just tool calls. That is an
+    # entitlement gate, not a bad id: an unknown id returns 401 "Model X is
+    # not supported" instead. 403 is not in _should_fall_back's retry set
+    # (llm_service.py), so offering it would hand users a hard failure with
+    # no fallback. Re-add it (and re-probe supports_tools) if the plan
+    # starts granting it.
     _opencode_model(
         "glm-5.3",
         "GLM-5.3",
         "Zhipu AI's GLM-5.3 model",
+        supports_tools=True,
     ),
     _opencode_model(
         "mimo-v2.5-pro",
         "MiMo-V2.5-Pro",
         "Xiaomi's MiMo V2.5 Pro model",
+        supports_tools=True,
     ),
     _opencode_model(
         "ox-alpha-free",
