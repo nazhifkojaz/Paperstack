@@ -239,7 +239,7 @@ class TestChatWiring:
 
         monkeypatch.setattr(
             chat_orchestrator,
-            "record_usage_event",
+            "charge_and_record",
             AsyncMock(side_effect=RuntimeError("telemetry bug")),
         )
         llm = MagicMock()

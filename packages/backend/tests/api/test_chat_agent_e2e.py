@@ -16,7 +16,7 @@ Case matrix (plan § Testing strategy):
  6. tool failure mid-loop → error fed back, run completes
  7. provider failure pre-token → silent one-shot fallback (mode: oneshot)
  8. supports_tools=false model → straight one-shot (legacy wire shape)
- 9. quota decremented once; one usage_events row per LLM step
+ 9. credits gated once, charged per call; one usage_events row per LLM step
  10. agent_steps persisted and re-served on history reload
  11. honest empty search (grounded, zero chunks) → streamed empty-context
      answer, NOT the off-topic scoped redirect
@@ -30,7 +30,7 @@ Case matrix (plan § Testing strategy):
      reaches the answer context
  17. unindexed collection → 422 index error, same as the one-shot path
  18. ungrounded finalize → labelled as such, never as the intent gate
- 19. quota charged per provider call, not once per request
+ 19. credits charged per provider call, not once per request
 """
 
 import json
@@ -52,6 +52,7 @@ from app.db.models import (
     UserUsageQuota,
 )
 from app.services.config_service import config_service
+from app.services.quota_service import quota_service
 from tests.fixtures import create_test_collection, create_test_pdf
 from tests.helpers import TEST_EMBEDDING, make_resolve_result
 
@@ -981,18 +982,19 @@ class TestAgentChatE2E:
             done["agent_steps"][-1]["summary"] == "no grounded context after agent run"
         )
 
-    async def test_19_quota_is_charged_per_provider_call(
+    async def test_19_credits_are_charged_per_provider_call(
         self, client, auth_headers, db_session, test_user, agent_env, provider
     ):
-        """One reserved unit must not buy a whole multi-call agent run."""
+        """One pre-flight gate must not buy a whole multi-call agent run."""
         _setup_http_clients()
         _, conv_id = await _make_pdf_conversation(
             client, auth_headers, db_session, test_user
         )
+        seeded = 200_000
         db_session.add(
             UserUsageQuota(
                 user_id=test_user.id,
-                chat_uses_remaining=20,
+                credit_balance_millis=seeded,
                 reset_at=datetime.now(timezone.utc).date(),
             )
         )
@@ -1010,17 +1012,26 @@ class TestAgentChatE2E:
             )
         _ = _done(events)
 
-        # The route still reserves exactly one unit up front...
+        # The route gates exactly once up front and charges nothing there...
         assert resolver.await_count == 1
-        # ...but the run made three provider calls (two loop rounds + the
-        # streamed reply), and the two beyond the reservation are settled.
+        # ...and each of the three provider calls (two loop rounds + the
+        # streamed reply) is charged afterwards from its own token counts. The
+        # streamed reply reports no usage block, so it falls back to the flat
+        # unreported-call estimate rather than costing nothing.
         assert len(provider.chat_calls) == 3
+        expected = (
+            quota_service.charge_for(TOOL_MODEL, 120 + 20)
+            + quota_service.charge_for(TOOL_MODEL, 100 + 10)
+            + quota_service.charge_for(
+                TOOL_MODEL, settings.DEFAULT_UNREPORTED_CALL_TOKENS
+            )
+        )
         await db_session.refresh(test_user)
         remaining = (
             await db_session.execute(
-                select(UserUsageQuota.chat_uses_remaining).where(
+                select(UserUsageQuota.credit_balance_millis).where(
                     UserUsageQuota.user_id == test_user.id
                 )
             )
         ).scalar_one()
-        assert remaining == 18  # 20 - 2 extra calls (the resolver is patched)
+        assert seeded - remaining == expected
