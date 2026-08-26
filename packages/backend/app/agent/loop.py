@@ -12,14 +12,17 @@ Guardrails implemented here (see plan § The loop and § Guardrails):
 
 - **Step budget**: AGENT_MAX_STEPS LLM calls per user message.
 - **Context guards**: each tool result truncated to
-  AGENT_MAX_TOOL_OUTPUT_CHARS; accumulated tool context soft-capped (oldest
-  tool outputs are blanked first).
+  AGENT_MAX_TOOL_OUTPUT_CHARS — structurally, by dropping whole list entries,
+  so the model always receives parseable JSON and an explicit count of what
+  was dropped; accumulated tool context soft-capped (oldest tool outputs are
+  blanked first); the chunk union ranked by score and capped.
 - **Grounding gate**: finalizing with zero grounding calls injects one nudge
   (verify with a tool, or produce the scoped redirect). One nudge per run,
   never more — and never on the final step, where no call remains to
   answer it.
 - **Duplicate-call guard**: the identical tool+args called twice in a row
-  gets a "you already have this result" note instead of a re-execution.
+  gets a note instead of a re-execution — reporting what the first call
+  actually did, so replaying a failure cannot satisfy the grounding gate.
 
 Tool errors are returned to the model as error ToolResults — never raised.
 Only infra failures escape: LLMRateLimitError propagates for the caller to
@@ -53,7 +56,18 @@ logger = logging.getLogger(__name__)
 # and step count are the admin-editable ones.
 _MAX_LOOP_CONTEXT_TOKENS = 24_000
 
+# Ceiling on the chunk union handed to the orchestrator. Also structural: the
+# downstream context builder stops at DEFAULT_CONTEXT_MAX_TOKENS (~15 chunks),
+# and every union entry becomes a citation badge and a training-log row, so an
+# unbounded union costs far more than it can ever contribute to the prompt.
+_MAX_UNION_CHUNKS = 24
+
 _OMITTED_TOOL_OUTPUT = "[older tool output omitted]"
+
+_CLIP_MARKER = "…[clipped]"
+
+# Payload keys whose list values can be shortened without breaking the JSON.
+_TRUNCATABLE_LIST_KEYS = ("chunks", "papers")
 
 
 @dataclass
@@ -61,18 +75,124 @@ class AgentRunResult:
     """What the orchestrator needs once the loop finishes."""
 
     steps: list[dict] = field(default_factory=list)
-    # Union of retrieved chunks across all tool calls, deduped by chunk_id in
-    # first-seen (rank) order.
+    # Union of retrieved chunks across all tool calls, deduped by chunk_id and
+    # ranked by retrieval score (see _rank_union).
     chunks: list[dict] = field(default_factory=list)
+    # Observations from grounding tools that answer with facts rather than
+    # chunks (get_paper_metadata, list_collection_papers). They carry the whole
+    # answer for "what paper is this?" style questions, so dropping them would
+    # leave the final composition with nothing to work from.
+    notes: list[dict] = field(default_factory=list)
     grounding_calls: int = 0
     nudged: bool = False
     llm_calls: int = 0
 
 
 def _truncate_tool_content(content: str, max_chars: int) -> str:
+    """Fit a tool result into the per-result budget without breaking its JSON.
+
+    Tool content is a JSON document, so a raw character slice hands the model
+    an unparseable fragment — unbalanced braces, a string cut mid-token — for
+    every result that overflows, which at realistic chunk sizes is most
+    searches and every page read. Truncating structurally instead drops whole
+    list entries from the tail and records how many went, so the model can both
+    parse the result and see that it is partial.
+    """
     if len(content) <= max_chars:
         return content
-    return content[:max_chars] + "\n…[truncated]"
+    try:
+        payload = json.loads(content)
+    except (TypeError, ValueError):
+        # Not JSON after all (or malformed) — the raw slice is all there is.
+        return content[:max_chars] + "\n…[truncated]"
+    if not isinstance(payload, dict):
+        return content[:max_chars] + "\n…[truncated]"
+    key = next(
+        (k for k in _TRUNCATABLE_LIST_KEYS if isinstance(payload.get(k), list)),
+        None,
+    )
+    if key is None or not payload[key]:
+        return content[:max_chars] + "\n…[truncated]"
+    return _truncate_json_list(payload, key, max_chars)
+
+
+def _truncate_json_list(payload: dict, key: str, max_chars: int) -> str:
+    """Drop tail entries of ``payload[key]`` until the document fits."""
+    items = list(payload[key])
+    kept = list(items)
+    while len(kept) > 1:
+        rendered = json.dumps(_with_truncation_note(payload, key, kept, len(items)))
+        if len(rendered) <= max_chars:
+            return rendered
+        kept.pop()
+
+    rendered = json.dumps(_with_truncation_note(payload, key, kept, len(items)))
+    if len(rendered) <= max_chars:
+        return rendered
+
+    # One entry and it still overflows: clip its text rather than return an
+    # empty list, so a lone oversized chunk is degraded instead of lost. A
+    # budget too small to hold even the empty envelope is a misconfiguration,
+    # not a case to design for — that alone can exceed the cap.
+    lone = dict(kept[0])
+    text = str(lone.get("content") or "")
+
+    def _render(keep_chars: int) -> str:
+        lone["content"] = (text[:keep_chars] if keep_chars > 0 else "") + _CLIP_MARKER
+        return json.dumps(
+            _with_truncation_note(payload, key, [lone], len(items), clipped=True)
+        )
+
+    room = max_chars - len(_render(0))
+    rendered = _render(room)
+    # JSON escaping expands quotes, newlines, and non-ASCII, so a character
+    # count is only an estimate. Rescale by the expansion actually measured
+    # rather than subtracting the raw excess, which would throw away most of a
+    # heavily-escaped chunk to save a few characters.
+    while len(rendered) > max_chars and room > 0:
+        room = min(room - 1, room * max_chars // len(rendered))
+        rendered = _render(room)
+    return rendered
+
+
+def _with_truncation_note(
+    payload: dict, key: str, kept: list, total: int, clipped: bool = False
+) -> dict:
+    out = dict(payload)
+    out[key] = kept
+    dropped = total - len(kept)
+    if dropped <= 0 and not clipped:
+        return out
+    what = []
+    if dropped > 0:
+        what.append(f"{dropped} of {total} {key} omitted")
+    if clipped:
+        what.append("the remaining entry's text clipped")
+    out["truncated"] = {
+        "dropped": dropped,
+        "returned": len(kept),
+        "clipped": clipped,
+        "note": (
+            f"{' and '.join(what)} to fit the tool-output budget. Narrow the "
+            "query or read a smaller range to see the rest."
+        ),
+    }
+    return out
+
+
+def _rank_union(chunks) -> list[dict]:
+    """Rank the gathered chunks by retrieval score, then cap.
+
+    The union accumulates in tool-call order, so without this an early bulk
+    read_pages fills the downstream context budget ahead of the targeted search
+    hits that came later and they never reach the prompt at all. Sorting by
+    score puts the chunks with an actual relevance signal first; unscored ones
+    (page reads) keep their natural order behind them, since ``sorted`` is
+    stable. The cap then bounds what is persisted, streamed as citation badges,
+    and written to the training log.
+    """
+    ranked = sorted(chunks, key=lambda c: -float(c.get("score") or 0.0))
+    return ranked[:_MAX_UNION_CHUNKS]
 
 
 def _message_token_cost(message: dict) -> int:
@@ -153,6 +273,7 @@ class AgentRunner:
         union: dict[str, dict] = {}
         nudged = False
         last_signature: Optional[tuple] = None
+        last_call_ok = False
 
         async def _record_usage(status: str, latency_ms: int) -> None:
             if usage_callback is None:
@@ -230,18 +351,37 @@ class AgentRunner:
                     call.name,
                     json.dumps(call.arguments, sort_keys=True, default=str),
                 )
-                if signature == last_signature:
+                suppressed = signature == last_signature
+                if suppressed:
                     # Duplicate-call guard: same tool+args as the immediately
-                    # previous call. Feed a note instead of re-executing.
-                    note = (
-                        "You already have this result — the identical call was "
-                        "just executed. Use it, call a different tool, or finish."
-                    )
-                    tool_result = ToolResult(
-                        ok=True,
-                        content=json.dumps({"note": note}),
-                        summary="duplicate call skipped",
-                    )
+                    # previous call. Feed back what that call actually did
+                    # instead of re-executing it — replaying a failure as a
+                    # success would let a call that never produced anything
+                    # satisfy the grounding gate.
+                    if last_call_ok:
+                        tool_result = ToolResult(
+                            ok=True,
+                            content=json.dumps(
+                                {
+                                    "note": "You already have this result — the "
+                                    "identical call was just executed. Use it, "
+                                    "call a different tool, or finish."
+                                }
+                            ),
+                            summary="duplicate call skipped",
+                        )
+                    else:
+                        tool_result = ToolResult(
+                            ok=False,
+                            content=json.dumps(
+                                {
+                                    "error": "That identical call just failed. "
+                                    "Change the arguments, call a different "
+                                    "tool, or answer without it."
+                                }
+                            ),
+                            summary="duplicate failed call skipped",
+                        )
                     duration_ms = 0
                 else:
                     call_started = perf_counter()
@@ -250,15 +390,30 @@ class AgentRunner:
                     )
                     duration_ms = int((perf_counter() - call_started) * 1000)
                     last_signature = signature
+                    last_call_ok = tool_result.ok
 
                 tool = self._registry.get(call.name)
-                if tool_result.ok and tool is not None and tool.grounding:
+                grounded_call = (
+                    not suppressed
+                    and tool_result.ok
+                    and tool is not None
+                    and tool.grounding
+                )
+                if grounded_call:
                     result.grounding_calls += 1
                 for chunk in tool_result.chunks:
                     chunk_id = str(chunk.get("chunk_id") or "")
                     if chunk_id and chunk_id in union:
                         continue
                     union[chunk_id or f"_{len(union)}"] = chunk
+                if grounded_call and not tool_result.chunks and tool_result.content:
+                    # A grounding tool that answers with facts rather than
+                    # passages (metadata, paper lists). Carried separately so
+                    # the orchestrator can compose over it — the chunk union
+                    # alone would be empty.
+                    result.notes.append(
+                        {"tool": call.name, "content": tool_result.content}
+                    )
 
                 step_record = {
                     "n": step_n,
@@ -293,4 +448,4 @@ class AgentRunner:
             result.steps.append(exhausted)
             yield events.step_event(exhausted)
 
-        result.chunks = list(union.values())
+        result.chunks = _rank_union(union.values())

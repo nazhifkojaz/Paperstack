@@ -6,12 +6,12 @@ rails, and event stream all run for real.
 
 import json
 from dataclasses import dataclass, field
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from unittest.mock import patch
 
-from app.agent.loop import AgentRunner
+from app.agent.loop import _MAX_UNION_CHUNKS, AgentRunner, _truncate_tool_content
 from app.agent.tools import NullToolRegistry, ToolRegistry, ToolResult
 from app.core.config import settings
 from app.services.exceptions import LLMRateLimitError, LLMProviderError
@@ -117,7 +117,22 @@ class FakeTool:
         )
 
 
-def _chunk(chunk_id: str, content: str = "passage") -> dict:
+class FakeLookupTool:
+    """A grounding tool that answers with facts, not passages (metadata-style)."""
+
+    grounding = True
+    name = "fake_lookup"
+    description = "Look up details."
+    parameters = {"type": "object", "properties": {}}
+
+    def __init__(self, content: str = '{"title": "Test Paper"}'):
+        self.content = content
+
+    async def run(self, args, ctx):
+        return ToolResult(ok=True, content=self.content, summary="metadata")
+
+
+def _chunk(chunk_id: str, content: str = "passage", score: float | None = 0.9) -> dict:
     return {
         "chunk_id": chunk_id,
         "content": content,
@@ -125,14 +140,15 @@ def _chunk(chunk_id: str, content: str = "passage") -> dict:
         "end_page_number": 1,
         "section_title": None,
         "section_level": None,
-        "score": 0.9,
+        "score": score,
         "pdf_id": None,
         "pdf_title": None,
     }
 
 
 def _ctx():
-    return MagicMock(pdf_id="pdf-1", collection_id=None)
+    # db is awaited on the tool-failure path (rollback), so it has to be async.
+    return MagicMock(pdf_id="pdf-1", collection_id=None, db=AsyncMock())
 
 
 async def _run(runner, **kwargs):
@@ -372,6 +388,63 @@ class TestDuplicateCallGuard:
         dup_step = [s for s in runner.result.steps if s["kind"] == "tool_result"][1]
         assert dup_step["summary"] == "duplicate call skipped"
 
+    async def test_duplicate_of_a_failed_call_replays_the_failure(self):
+        """A suppressed retry must not be reported as a result that exists."""
+        tool = FakeTool(fail=True)
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "x"})),
+                FakeResponse.tool(FakeToolCall("c2", "fake_search", {"query": "x"})),
+                FakeResponse.text("done"),
+                FakeResponse.text("done after the nudge"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool))
+
+        assert len(tool.executions) == 1  # still suppressed
+        dup_message = [
+            m for m in llm.calls[2]["messages"] if m.get("tool_call_id") == "c2"
+        ][0]
+        assert "just failed" in dup_message["content"]
+        results = [s for s in runner.result.steps if s["kind"] == "tool_result"]
+        assert [s["status"] for s in results] == ["error", "error"]
+
+    async def test_suppressed_duplicate_does_not_count_as_grounding(self):
+        """Otherwise a failed call retried once satisfies the grounding gate."""
+        tool = FakeTool(fail=True)
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "x"})),
+                FakeResponse.tool(FakeToolCall("c2", "fake_search", {"query": "x"})),
+                FakeResponse.text("done"),
+                FakeResponse.text("done after the nudge"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool))
+
+        assert runner.result.grounding_calls == 0
+        # The gate can only do its job because nothing was falsely credited.
+        assert runner.result.nudged is True
+
+    async def test_duplicate_of_a_success_is_not_counted_twice(self):
+        tool = FakeTool(chunks=[_chunk("c1")])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "x"})),
+                FakeResponse.tool(FakeToolCall("c2", "fake_search", {"query": "x"})),
+                FakeResponse.text("done"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool))
+
+        assert runner.result.grounding_calls == 1
+
     async def test_same_tool_different_args_still_executes(self):
         tool = FakeTool(chunks=[_chunk("c1")])
         llm = ScriptedLLM(
@@ -386,6 +459,80 @@ class TestDuplicateCallGuard:
         await _run(runner, **_kwargs(llm, tool))
 
         assert len(tool.executions) == 2
+
+
+@pytest.mark.asyncio
+class TestObservationCarrying:
+    async def test_non_chunk_grounding_results_are_carried_as_notes(self):
+        """Metadata lookups answer outright; dropping them empties the context."""
+        tool = FakeLookupTool()
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_lookup", {})),
+                FakeResponse.text("done"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool))
+
+        assert runner.result.chunks == []
+        assert runner.result.notes == [
+            {"tool": "fake_lookup", "content": '{"title": "Test Paper"}'}
+        ]
+
+    async def test_failed_lookups_are_not_carried(self):
+        tool = FakeTool(fail=True, name="fake_lookup")
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_lookup", {})),
+                FakeResponse.text("done"),
+                FakeResponse.text("done after the nudge"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool))
+
+        assert runner.result.notes == []
+
+
+@pytest.mark.asyncio
+class TestUnionRanking:
+    async def test_union_is_ranked_by_score_not_tool_call_order(self):
+        """A bulk read must not crowd later search hits out of the context."""
+        reader = FakeTool(
+            chunks=[_chunk(f"r{i}", score=None) for i in range(5)], name="fake_read"
+        )
+        searcher = FakeTool(chunks=[_chunk("s1", score=0.4), _chunk("s2", score=0.8)])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_read", {"page": 1})),
+                FakeResponse.tool(FakeToolCall("c2", "fake_search", {"query": "a"})),
+                FakeResponse.text("done"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([reader, searcher]))
+
+        await _run(runner, **_kwargs(llm, reader))
+
+        ids = [c["chunk_id"] for c in runner.result.chunks]
+        assert ids[:2] == ["s2", "s1"]  # scored hits first, in rank order
+        assert ids[2:] == ["r0", "r1", "r2", "r3", "r4"]  # reads keep their order
+
+    async def test_union_is_capped(self):
+        tool = FakeTool(chunks=[_chunk(f"c{i}") for i in range(60)])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "a"})),
+                FakeResponse.text("done"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool))
+
+        assert len(runner.result.chunks) == _MAX_UNION_CHUNKS
 
 
 @pytest.mark.asyncio
@@ -408,8 +555,9 @@ class TestContextGuards:
         assert [c["chunk_id"] for c in runner.result.chunks] == ["c1", "c2", "c3"]
         assert runner.result.chunks[0]["content"] == "first"  # first seen wins
 
-    async def test_tool_output_truncated_to_cap(self):
-        tool = FakeTool(chunks=[_chunk("c1", "x" * 5000)])
+    async def test_tool_output_truncated_to_cap_stays_parseable(self):
+        """The model plans over the truncated result, so it has to parse."""
+        tool = FakeTool(chunks=[_chunk(f"c{i}", "x" * 500) for i in range(10)])
         llm = ScriptedLLM(
             [
                 FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "a"})),
@@ -418,12 +566,43 @@ class TestContextGuards:
         )
         runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
 
-        with patch.object(settings, "AGENT_MAX_TOOL_OUTPUT_CHARS", 100):
+        with patch.object(settings, "AGENT_MAX_TOOL_OUTPUT_CHARS", 2000):
             await _run(runner, **_kwargs(llm, tool))
 
-        tool_message = llm.calls[1]["messages"][-1]
-        assert len(tool_message["content"]) < 130
-        assert tool_message["content"].endswith("…[truncated]")
+        content = llm.calls[1]["messages"][-1]["content"]
+        assert len(content) <= 2000
+        payload = json.loads(content)  # a raw slice would raise here
+        assert 0 < len(payload["chunks"]) < 10
+        assert payload["truncated"]["dropped"] == 10 - len(payload["chunks"])
+
+    async def test_lone_oversized_chunk_is_clipped_rather_than_dropped(self):
+        tool = FakeTool(chunks=[_chunk("c1", "x" * 20000)])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "a"})),
+                FakeResponse.text("done"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        with patch.object(settings, "AGENT_MAX_TOOL_OUTPUT_CHARS", 4000):
+            await _run(runner, **_kwargs(llm, tool))
+
+        content = llm.calls[1]["messages"][-1]["content"]
+        assert len(content) <= 4000
+        payload = json.loads(content)
+        assert len(payload["chunks"]) == 1
+        assert payload["chunks"][0]["content"].endswith("…[clipped]")
+        assert payload["truncated"]["clipped"] is True
+
+    async def test_non_json_tool_output_falls_back_to_a_raw_slice(self):
+        out = _truncate_tool_content("plain text " * 100, 50)
+        assert len(out) < 80
+        assert out.endswith("…[truncated]")
+
+    async def test_output_within_the_cap_is_untouched(self):
+        raw = json.dumps({"chunks": [_chunk("c1")]})
+        assert _truncate_tool_content(raw, 4000) == raw
 
     async def test_old_tool_outputs_blanked_under_context_budget(self):
         big = "y" * 4000  # ~1000 tokens each; 30 of these blow the 24k cap
@@ -474,6 +653,24 @@ class TestRegistryAndEvents:
         await _run(runner, **_kwargs(llm, tool), usage_callback=cb)
 
         assert [r[0] for r in recorded] == ["ok", "ok"]
+
+    async def test_tool_failure_rolls_back_the_shared_session(self):
+        """Swallowing a DB error without a rollback poisons the whole request."""
+        ctx = _ctx()
+        registry = ToolRegistry([FakeTool(fail=True)])
+
+        result = await registry.execute("fake_search", {"query": "a"}, ctx)
+
+        assert not result.ok
+        ctx.db.rollback.assert_awaited_once()
+
+    async def test_unknown_tool_does_not_touch_the_session(self):
+        ctx = _ctx()
+
+        result = await NullToolRegistry().execute("nope", {}, ctx)
+
+        assert not result.ok
+        ctx.db.rollback.assert_not_awaited()
 
     async def test_null_registry_unknown_tool_returns_error_result(self):
         llm = ScriptedLLM(

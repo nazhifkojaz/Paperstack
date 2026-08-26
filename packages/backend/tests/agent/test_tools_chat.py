@@ -249,6 +249,11 @@ class TestReadPages:
 
     async def test_invalid_ranges_are_error_results(self, db_session, test_user):
         pdf = await create_test_pdf(db_session, user_id=test_user.id)
+        # Page 1 is readable, so an argument that wrongly coerces to it comes
+        # back ok rather than hiding behind "no indexed text".
+        await _seed_chunks(
+            db_session, pdf.id, test_user.id, [{"page": 1, "content": "intro"}]
+        )
         tool = build_chat_tool_registry().get("read_pages")
         ctx = _pdf_ctx(test_user, db_session, pdf.id)
 
@@ -257,11 +262,93 @@ class TestReadPages:
             {"page_start": 5, "page_end": 2},
             {"page_start": 1, "page_end": 50},
             {"page_start": "one"},
+            # Silently truncating these to a page number would read the wrong
+            # pages and report success.
+            {"page_start": 3.7},
+            {"page_start": True},
         ]
         for args in bad_ranges:
             result = await tool.run(args, ctx)
             assert not result.ok, args
             assert "error" in result.content
+
+    async def test_null_page_end_reads_the_single_page(self, db_session, test_user):
+        """Models doing strict schema completion send optional args as null."""
+        pdf = await create_test_pdf(db_session, user_id=test_user.id)
+        await _seed_chunks(
+            db_session,
+            pdf.id,
+            test_user.id,
+            [
+                {"page": 1, "content": "intro paragraph"},
+                {"page": 2, "content": "methods section"},
+            ],
+        )
+
+        tool = build_chat_tool_registry().get("read_pages")
+        result = await tool.run(
+            {"page_start": 2, "page_end": None}, _pdf_ctx(test_user, db_session, pdf.id)
+        )
+
+        assert result.ok
+        assert [c["content"] for c in result.chunks] == ["methods section"]
+
+    async def test_read_chunks_are_unscored(self, db_session, test_user):
+        """A stand-in score would outrank real search hits and mislabel training rows."""
+        pdf = await create_test_pdf(db_session, user_id=test_user.id)
+        await _seed_chunks(
+            db_session, pdf.id, test_user.id, [{"page": 1, "content": "intro"}]
+        )
+
+        tool = build_chat_tool_registry().get("read_pages")
+        result = await tool.run(
+            {"page_start": 1}, _pdf_ctx(test_user, db_session, pdf.id)
+        )
+
+        assert result.ok
+        assert [c["score"] for c in result.chunks] == [None]
+
+    async def test_dense_range_reports_being_capped(self, db_session, test_user):
+        """Otherwise the model answers about pages it was never shown."""
+        from app.agent.tools_chat import MAX_READ_CHUNKS
+
+        pdf = await create_test_pdf(db_session, user_id=test_user.id)
+        await _seed_chunks(
+            db_session,
+            pdf.id,
+            test_user.id,
+            [
+                {"page": 1 + i // 5, "content": f"paragraph {i}"}
+                for i in range(MAX_READ_CHUNKS + 10)
+            ],
+        )
+
+        tool = build_chat_tool_registry().get("read_pages")
+        result = await tool.run(
+            {"page_start": 1, "page_end": 10}, _pdf_ctx(test_user, db_session, pdf.id)
+        )
+
+        assert result.ok
+        assert len(result.chunks) == MAX_READ_CHUNKS
+        payload = json.loads(result.content)
+        assert payload["truncated"]["requested_through_page"] == 10
+        assert payload["truncated"]["returned_through_page"] < 10
+        assert "capped" in result.summary
+
+    async def test_range_within_the_cap_reports_no_truncation(
+        self, db_session, test_user
+    ):
+        pdf = await create_test_pdf(db_session, user_id=test_user.id)
+        await _seed_chunks(
+            db_session, pdf.id, test_user.id, [{"page": 1, "content": "only one"}]
+        )
+
+        tool = build_chat_tool_registry().get("read_pages")
+        result = await tool.run(
+            {"page_start": 1}, _pdf_ctx(test_user, db_session, pdf.id)
+        )
+
+        assert "truncated" not in json.loads(result.content)
 
     async def test_empty_range_is_an_error_result(self, db_session, test_user):
         pdf = await create_test_pdf(db_session, user_id=test_user.id)

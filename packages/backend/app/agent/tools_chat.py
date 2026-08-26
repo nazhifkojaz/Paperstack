@@ -34,6 +34,24 @@ def _clamp_top_k(raw) -> int:
     return max(1, min(MAX_TOP_K, value))
 
 
+def _coerce_page(raw) -> int | None:
+    """A page number, or None if the argument is not one.
+
+    Stricter than ``int()``: booleans and non-integral floats are rejected
+    rather than silently becoming page 1 or the floor of the value, and the
+    caller distinguishes "absent" from "not a page" itself.
+    """
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if value != int(value):
+        return None
+    return int(value)
+
+
 def _chunk_payload(result) -> dict:
     """Canonical chunk dict: one shape for tool output, union, and context."""
     return {
@@ -59,10 +77,15 @@ def _pages_summary(chunks: list[dict]) -> str:
     return f"{len(chunks)} chunks, {span}"
 
 
-def _chunks_result(chunks: list[dict], summary: str) -> ToolResult:
+def _chunks_result(
+    chunks: list[dict], summary: str, truncated: dict | None = None
+) -> ToolResult:
+    payload: dict = {"chunks": chunks}
+    if truncated:
+        payload["truncated"] = truncated
     return ToolResult(
         ok=True,
-        content=json.dumps({"chunks": chunks}),
+        content=json.dumps(payload),
         summary=summary,
         chunks=chunks,
     )
@@ -249,14 +272,15 @@ class ReadPagesTool:
             return error_result(
                 "read_pages is only available in a single-paper conversation."
             )
-        try:
-            page_start = int(args.get("page_start"))
-        except (TypeError, ValueError):
+        page_start = _coerce_page(args.get("page_start"))
+        if page_start is None:
             return error_result("page_start must be an integer")
-        raw_end = args.get("page_end", page_start)
-        try:
-            page_end = int(raw_end)
-        except (TypeError, ValueError):
+        # page_end is optional, and models doing strict schema completion send
+        # optional properties as an explicit null — which is "absent", not a
+        # bad value.
+        raw_end = args.get("page_end")
+        page_end = page_start if raw_end is None else _coerce_page(raw_end)
+        if page_end is None:
             return error_result("page_end must be an integer")
         if page_start < 1 or page_end < page_start:
             return error_result("page range must satisfy 1 <= page_start <= page_end")
@@ -265,7 +289,9 @@ class ReadPagesTool:
                 f"page span too wide; read at most {MAX_PAGE_SPAN} pages at a time"
             )
 
-        rows = (
+        # One row over the cap, so a range that exceeds it can be reported as
+        # truncated instead of silently answering about the pages it reached.
+        rows = list(
             (
                 await ctx.db.execute(
                     select(PdfChunk)
@@ -276,12 +302,14 @@ class ReadPagesTool:
                         PdfChunk.end_page_number >= page_start,
                     )
                     .order_by(PdfChunk.chunk_index)
-                    .limit(MAX_READ_CHUNKS)
+                    .limit(MAX_READ_CHUNKS + 1)
                 )
             )
             .scalars()
             .all()
         )
+        capped = len(rows) > MAX_READ_CHUNKS
+        rows = rows[:MAX_READ_CHUNKS]
         chunks = [
             {
                 "chunk_id": str(row.id),
@@ -290,7 +318,10 @@ class ReadPagesTool:
                 "end_page_number": row.end_page_number,
                 "section_title": row.section_title,
                 "section_level": row.section_level,
-                "score": 1.0,
+                # Explicitly unscored: these chunks were selected by page, never
+                # ranked against a query. A stand-in relevance score here would
+                # outrank real search hits downstream and mislabel training rows.
+                "score": None,
                 "pdf_id": str(row.pdf_id),
                 "pdf_title": None,
             }
@@ -300,7 +331,23 @@ class ReadPagesTool:
             return error_result(
                 f"no indexed text on pages {page_start}–{page_end} of this paper"
             )
-        return _chunks_result(chunks, _pages_summary(chunks))
+        summary = _pages_summary(chunks)
+        if not capped:
+            return _chunks_result(chunks, summary)
+        last_page = max(c["end_page_number"] or c["page_number"] for c in chunks)
+        return _chunks_result(
+            chunks,
+            f"{summary} (capped at {MAX_READ_CHUNKS} chunks)",
+            truncated={
+                "returned_through_page": last_page,
+                "requested_through_page": page_end,
+                "note": (
+                    f"This range is denser than the {MAX_READ_CHUNKS}-chunk read "
+                    f"limit; text past page {last_page} was not returned. Read a "
+                    "narrower range to see the rest."
+                ),
+            },
+        )
 
 
 class GetPaperMetadataTool:

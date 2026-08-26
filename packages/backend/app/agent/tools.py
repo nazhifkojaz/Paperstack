@@ -123,8 +123,26 @@ class ToolRegistry:
             return await tool.run(args, ctx)
         except Exception as exc:
             logger.exception("Agent tool %s failed", name)
+            await self._rollback(ctx, name)
             detail = str(exc)[:200] or exc.__class__.__name__
             return error_result(f"{name} failed: {detail}")
+
+    @staticmethod
+    async def _rollback(ctx: ToolContext, name: str) -> None:
+        """Undo a failed statement on the request session before continuing.
+
+        Tools share the orchestrator's session, so a database error leaves it
+        needing a rollback: without one, every later tool query and the
+        orchestrator's own commit raise PendingRollbackError, and the user
+        loses a reply that already streamed. Swallowing the tool error is only
+        safe once the session is usable again.
+        """
+        if ctx.db is None:
+            return
+        try:
+            await ctx.db.rollback()
+        except Exception:
+            logger.warning("Rollback after %s failed", name, exc_info=True)
 
 
 class NullToolRegistry(ToolRegistry):
