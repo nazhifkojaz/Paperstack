@@ -72,22 +72,22 @@ class Settings(BaseSettings):
 
     # Embedding — server key reused from OPENROUTER_API_KEY
 
-    # Daily free-tier quotas for users without their own LLM API key
-    QUOTA_CHAT_DAILY: int = 50
-    QUOTA_EXPLAIN_PARAPHRASE_DAILY: int = 30
-    QUOTA_AUTO_HIGHLIGHT_QUICK_DAILY: int = 5
-    QUOTA_AUTO_HIGHLIGHT_THOROUGH_DAILY: int = 3
-    QUOTA_SUMMARY_DAILY: int = 10
+    # Daily credit budget for users on the in-house key, in whole credits.
+    # One credit buys 1,000 weighted tokens, where the weight is the model's
+    # credit_multiplier — so the same budget stretches three times further on
+    # PaperFast than on PaperSmart. -1 means unlimited.
+    #
+    # These are the code-level fallback: the tier_quotas table wins whenever it
+    # has a `daily_credits` row, and /admin -> Tiers edits that table. Users on
+    # their own OpenRouter key are never charged and never gated, on any tier.
+    QUOTA_CREDITS_DAILY: int = 200
+    QUOTA_PAID_CREDITS_DAILY: int = 2000
 
-    # Paid-tier equivalents. These are the code-level fallback; once the
-    # tier_quotas table lands (Phase B) the DB value wins and these remain the
-    # seed + safety net. Users who bring their own key stay unlimited on every
-    # tier, so these only govern in-house (app-key) usage.
-    QUOTA_PAID_CHAT_DAILY: int = 500
-    QUOTA_PAID_EXPLAIN_PARAPHRASE_DAILY: int = 300
-    QUOTA_PAID_AUTO_HIGHLIGHT_QUICK_DAILY: int = 50
-    QUOTA_PAID_AUTO_HIGHLIGHT_THOROUGH_DAILY: int = 30
-    QUOTA_PAID_SUMMARY_DAILY: int = 100
+    # What one LLM call costs when the provider reports no usage block at all.
+    # Charging zero would make an unreported model free to spin on; charging a
+    # large guess would punish users for a provider's omission. A flat ~1K
+    # tokens is the order of magnitude of the smallest real call here.
+    DEFAULT_UNREPORTED_CALL_TOKENS: int = 1000
     # Bulk collection summarization: papers processed concurrently (VPS is
     # 2 vCPU — mirror the auto-highlight thorough cap rationale).
     SUMMARY_BULK_CONCURRENCY: int = 2

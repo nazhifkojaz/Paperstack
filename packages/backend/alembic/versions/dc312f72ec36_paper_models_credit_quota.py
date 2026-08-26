@@ -12,8 +12,14 @@ served a call, while `usage_events.model` keeps meaning the upstream id that was
 actually sent — once a Paper* model is re-pointable, "what did PaperSmart cost
 us" and "what did glm-5.3 cost us" are different questions.
 
-**Phase B — credit quota.** Not in this revision yet; see the marked slot in
-``upgrade``.
+**Phase B — credit quota.** The five per-feature daily counters collapse into
+one pool: `user_usage_quotas.credit_balance_millis` holds today's balance in
+millicredits (1 credit = 1,000 weighted tokens, so a millicredit is one
+weighted token and all the arithmetic stays integer), and `tier_quotas` swaps
+its five per-feature rows for a single `daily_credits` budget per tier. The old
+`*_remaining` columns are left standing but dead — dropping them in the same
+forward-only migration that replaces them would make a code rollback lossy, so
+a follow-up revision does it once this deploy is verified.
 
 The old OpenCode rows are deleted rather than relabelled: a Paper* alias is a
 different thing from the raw provider model it currently points at, and keeping
@@ -81,6 +87,11 @@ _PAPER_MODELS = [
 ]
 
 _DEFAULT_MODEL = "paper-fast"
+
+# Daily credit budgets, in whole credits (1 credit = 1,000 weighted tokens).
+# Both are tunable from /admin -> Tiers after deploy; these are only the seed.
+_FREE_DAILY_CREDITS = 200
+_PAID_DAILY_CREDITS = 2000
 
 # Old id -> Paper* id, for user_llm_preferences. Ids not listed here
 # (mimo-v2.5-pro, ox-alpha-free, the retired kimi-k3) are nulled instead.
@@ -169,20 +180,58 @@ def upgrade() -> None:
         )
 
     # --- Phase B: credit quota --------------------------------------------
-    # SLOT FOR PHASE B (task B1), to be added in this same revision:
-    #   * user_usage_quotas.credit_balance_millis (BigInteger NOT NULL,
-    #     server_default = the free-tier seed in millicredits)
-    #   * tier_quotas: insert ('free','daily_credits',200) and
-    #     ('paid','daily_credits',2000); delete the five per-feature rows
-    #   * the five *_remaining columns stay in place but go dead; they are
-    #     dropped in a separate follow-up migration after the deploy is
-    #     verified
-    # Add the matching teardown to downgrade() at the marked slot there.
+    # One pool replaces the five per-feature counters. The old columns are
+    # deliberately left in place: dropping them in the same forward-only
+    # migration that introduces their replacement leaves no way to roll the
+    # code back without losing data. A follow-up migration drops them once
+    # this deploy is verified.
+    op.add_column(
+        "user_usage_quotas",
+        sa.Column(
+            "credit_balance_millis",
+            sa.BigInteger(),
+            nullable=False,
+            server_default=str(_FREE_DAILY_CREDITS * 1000),
+        ),
+    )
+
+    # Existing rows all take the free-tier seed above, so every user gets one
+    # fresh budget mid-day at deploy. Seeding per-tier would need a join
+    # against users for a value the next UTC rollover overwrites anyway.
+
+    # The five per-feature allowances are meaningless in credits — a request
+    # count does not convert into a weighted-token budget — so they go rather
+    # than being rescaled into a number nobody chose.
+    op.execute(
+        sa.text(
+            "DELETE FROM tier_quotas WHERE feature IN "
+            "('chat', 'explain_paraphrase', 'auto_highlight_quick', "
+            "'auto_highlight_thorough', 'summary')"
+        )
+    )
+    for tier, credits in (
+        ("free", _FREE_DAILY_CREDITS),
+        ("paid", _PAID_DAILY_CREDITS),
+    ):
+        op.execute(
+            sa.text(
+                """
+                INSERT INTO tier_quotas (tier, feature, daily_limit)
+                VALUES (:tier, 'daily_credits', :daily_limit)
+                ON CONFLICT ON CONSTRAINT uq_tier_quotas_tier_feature
+                DO UPDATE SET daily_limit = EXCLUDED.daily_limit
+                """
+            ).bindparams(tier=tier, daily_limit=credits)
+        )
 
 
 def downgrade() -> None:
     # --- Phase B: credit quota --------------------------------------------
-    # SLOT FOR PHASE B: reverse of the block marked in upgrade().
+    # The per-feature rows are not restored: their pre-upgrade values are
+    # unrecoverable, and an empty tier_quotas falls back to the QUOTA_* env
+    # defaults — which is what an unseeded install serves anyway.
+    op.execute("DELETE FROM tier_quotas WHERE feature = 'daily_credits'")
+    op.drop_column("user_usage_quotas", "credit_balance_millis")
 
     # --- Phase A ----------------------------------------------------------
     # Preferences are not un-remapped: the reverse mapping would be wrong for

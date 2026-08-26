@@ -547,6 +547,14 @@ class UserUsageQuota(Base):
     summary_uses_remaining: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("10")
     )
+    # Today's remaining budget, in millicredits (1 credit = 1,000 weighted
+    # tokens, so one millicredit is one weighted token and every charge stays
+    # integer). This is the live counter; the five *_remaining columns above
+    # are dead weight kept only so a rollback of this deploy is not lossy, and
+    # a follow-up migration drops them.
+    credit_balance_millis: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("200000")
+    )
     reset_at: Mapped[date] = mapped_column(
         Date, nullable=False, server_default=text("(now() AT TIME ZONE 'UTC')::date")
     )
