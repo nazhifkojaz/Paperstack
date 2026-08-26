@@ -32,6 +32,24 @@ def default_model_for(provider: str) -> str:
     return config_service.default_model_for(provider)
 
 
+def resolve_opencode_model(model: str | None) -> tuple[str, str, str | None]:
+    """Turn a requested OpenCode model into (alias, upstream, alias_or_None).
+
+    The catalog publishes branded ids (``paper-fast``) that map to whatever
+    provider model currently serves them. This is the one place that mapping
+    is applied, so every OpenCode entry point — plain call, tool round, stream
+    — brands identically and no call site has to know aliases exist.
+
+    The third element is the alias *only when it differs* from the upstream id,
+    which is exactly the value telemetry and the credit charge want: null for a
+    model sent under its own name, including the fallback target, which has no
+    catalog row and is therefore priced at the default multiplier.
+    """
+    alias = model or default_model_for("opencode")
+    upstream = config_service.upstream_model_for(alias)
+    return alias, upstream, (alias if alias != upstream else None)
+
+
 CATEGORY_DEFINITIONS = {
     "findings": "Key results, conclusions, statistical outcomes, novel contributions",
     "methods": "Core experimental design, techniques, key parameters",
@@ -431,12 +449,17 @@ class LLMService:
         # failure, never part of any method's return type.
         self.last_usage: TokenUsage | None = None
         self.last_stream_usage: TokenUsage | None = None
-        # Model id actually sent on the last call (post default-resolution
-        # and post fallback-retry), set where the payload model is resolved.
-        # Call sites read this for usage-event attribution: the model they
-        # pass in may be None (resolved to a default here) or superseded by
+        # Model id actually sent on the last call (post default-resolution,
+        # post alias translation, and post fallback-retry), set where the
+        # payload model is resolved. Call sites read this for usage-event
+        # attribution: the model they pass in may be None (resolved to a
+        # default here), a branded alias (translated here), or superseded by
         # the OpenCode fallback model on a retried call.
         self.last_model: str | None = None
+        # Branded catalog id the user actually selected, when it differs from
+        # what went on the wire. None for unaliased models and for the
+        # fallback retry, whose target has no catalog row.
+        self.last_model_alias: str | None = None
 
     def _require_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -507,6 +530,7 @@ class LLMService:
         # evaluated once at import, which would pin the boot-time catalog.
         model = model or default_model_for("openrouter")
         self.last_model = model
+        self.last_model_alias = None
         logger.info(
             "Calling OpenRouter %s (prompt: %d chars, reasoning: %s)",
             model,
@@ -594,16 +618,24 @@ class LLMService:
         """Call the OpenCode Go API (OpenAI-compatible) and return text content.
 
         No reasoning parameter is sent — Go's support for it is unverified.
+
+        ``model`` is a catalog id, which may be a branded alias; the payload
+        always carries the upstream id it resolves to.
         """
-        model = model or default_model_for("opencode")
-        self.last_model = model
-        logger.info("Calling OpenCode %s (prompt: %d chars)", model, len(user_prompt))
+        alias, upstream, alias_used = resolve_opencode_model(model)
+        self.last_model = upstream
+        self.last_model_alias = alias_used
+        logger.info(
+            "Calling OpenCode %s (prompt: %d chars)",
+            f"{alias} -> {upstream}" if alias_used else upstream,
+            len(user_prompt),
+        )
         self.last_reasoning_trace = None
         result = await self._call_provider(
             url=f"{OPENCODE_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             json_body={
-                "model": model,
+                "model": upstream,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -633,6 +665,7 @@ class LLMService:
         timed out, or 5xxed.
         """
         self.last_model = None
+        self.last_model_alias = None
         if provider == "openrouter":
             return await self.call_openrouter(
                 system_prompt,
@@ -642,14 +675,19 @@ class LLMService:
                 reasoning_effort=reasoning_effort,
             )
         if provider == "opencode":
-            primary = model or default_model_for("opencode")
+            primary, primary_upstream, _ = resolve_opencode_model(model)
             try:
                 return await self.call_opencode(
                     system_prompt, user_prompt, api_key, model=primary
                 )
             except (LLMRateLimitError, LLMProviderError) as exc:
                 fallback = settings.OPENCODE_FALLBACK_MODEL
-                if not (fallback and fallback != primary and _should_fall_back(exc)):
+                # Compared against the *upstream* id: an alias that already
+                # resolves to the fallback target would otherwise retry the
+                # identical request.
+                if not (
+                    fallback and fallback != primary_upstream and _should_fall_back(exc)
+                ):
                     raise
                 logger.warning(
                     "OpenCode %s failed (%s); retrying on fallback %s",
@@ -674,14 +712,20 @@ class LLMService:
         tools: list[dict],
         api_key: str,
         model: str,
+        model_alias: str | None = None,
     ) -> ToolCallResponse:
         """One non-streaming OpenAI-compatible chat/completions call with tools.
 
         Both providers speak the same protocol, so one request builder covers
         them; only the endpoint and the error pre-check differ. Usage lands in
         ``self.last_usage`` via ``_call_provider`` as usual.
+
+        ``model`` is the upstream id to send; ``model_alias`` is the branded
+        catalog id it came from, when there was one. Callers resolve the pair
+        because only they know which provider's naming applies.
         """
         self.last_model = model
+        self.last_model_alias = model_alias
         message = await self._call_provider(
             url=url,
             headers={"Authorization": f"Bearer {api_key}"},
@@ -721,6 +765,7 @@ class LLMService:
         rate-limited, timed out, or 5xxed — same ladder as call_llm.
         """
         self.last_model = None
+        self.last_model_alias = None
         if provider == "openrouter":
             return await self._call_chat_with_tools(
                 url=f"{OPENROUTER_BASE_URL}/chat/completions",
@@ -732,7 +777,7 @@ class LLMService:
                 model=model or default_model_for("openrouter"),
             )
         if provider == "opencode":
-            primary = model or default_model_for("opencode")
+            primary, primary_upstream, alias_used = resolve_opencode_model(model)
             try:
                 return await self._call_chat_with_tools(
                     url=f"{OPENCODE_BASE_URL}/chat/completions",
@@ -741,11 +786,14 @@ class LLMService:
                     messages=messages,
                     tools=tools,
                     api_key=api_key,
-                    model=primary,
+                    model=primary_upstream,
+                    model_alias=alias_used,
                 )
             except (LLMRateLimitError, LLMProviderError) as exc:
                 fallback = settings.OPENCODE_FALLBACK_MODEL
-                if not (fallback and fallback != primary and _should_fall_back(exc)):
+                if not (
+                    fallback and fallback != primary_upstream and _should_fall_back(exc)
+                ):
                     raise
                 logger.warning(
                     "OpenCode %s tool round failed (%s); retrying on fallback %s",
@@ -810,6 +858,7 @@ class LLMService:
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenRouter (OpenAI-compatible SSE)."""
         self.last_model = model or default_model_for("openrouter")
+        self.last_model_alias = None
         async for token in self._stream_openai_compatible(
             url=f"{OPENROUTER_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
@@ -831,13 +880,19 @@ class LLMService:
         api_key: str,
         model: str | None = None,
     ) -> AsyncIterator[str]:
-        """Stream tokens from OpenCode Go (OpenAI-compatible SSE)."""
-        self.last_model = model or default_model_for("opencode")
+        """Stream tokens from OpenCode Go (OpenAI-compatible SSE).
+
+        ``model`` is a catalog id, possibly a branded alias; the payload
+        carries the upstream id it resolves to.
+        """
+        _, upstream, alias_used = resolve_opencode_model(model)
+        self.last_model = upstream
+        self.last_model_alias = alias_used
         return self._stream_openai_compatible(
             url=f"{OPENCODE_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             payload={
-                "model": model or default_model_for("opencode"),
+                "model": upstream,
                 "messages": [{"role": "system", "content": system_prompt}] + messages,
                 "temperature": 0.3,
                 "stream": True,
@@ -862,6 +917,7 @@ class LLMService:
         client.
         """
         self.last_model = None
+        self.last_model_alias = None
         if provider == "openrouter":
             async for token in self.stream_openrouter(
                 system_prompt,
@@ -874,7 +930,7 @@ class LLMService:
         if provider != "opencode":
             raise ValueError(f"Unknown provider: {provider}")
 
-        primary = model or default_model_for("opencode")
+        primary, primary_upstream, _ = resolve_opencode_model(model)
         stream = self.stream_opencode(system_prompt, messages, api_key, model=primary)
         try:
             first = await anext(stream)
@@ -882,7 +938,9 @@ class LLMService:
             return
         except (LLMRateLimitError, LLMProviderError) as exc:
             fallback = settings.OPENCODE_FALLBACK_MODEL
-            if not (fallback and fallback != primary and _should_fall_back(exc)):
+            if not (
+                fallback and fallback != primary_upstream and _should_fall_back(exc)
+            ):
                 raise
             logger.warning(
                 "OpenCode %s stream failed before first token (%s); "
