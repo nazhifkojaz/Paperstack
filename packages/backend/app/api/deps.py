@@ -114,12 +114,20 @@ async def resolve_api_key_with_quota(
     *,
     commit: bool = True,
 ):
-    """Resolve API key for a feature, check quotas, raise HTTPException on errors.
+    """Resolve an API key for a feature and gate on remaining credits.
 
-    Queries UserLLMPreferences for the preferred model, resolves the key
-    via api_key_service, and decrements daily quotas for in-house usage.
-    With ``commit=False``, the quota update remains pending so the caller
-    can commit it atomically with its own reservation.
+    Queries UserLLMPreferences for the preferred model and resolves the key
+    via api_key_service. ``feature`` still selects the preference column and
+    the resolver — it no longer selects a quota counter, because there is only
+    one pool now.
+
+    The gate is pre-flight and only asks whether the balance is above zero:
+    what the call actually costs is unknown until it returns, and is settled by
+    ``usage_service.charge_and_record`` where the token counts land. BYOK
+    resolutions skip the gate entirely.
+
+    With ``commit=False``, the reset a stale gate may have performed remains
+    pending so the caller can commit it atomically with its own reservation.
     """
     from app.services.api_key_service import api_key_service
     from app.services.exceptions import (
@@ -151,9 +159,7 @@ async def resolve_api_key_with_quota(
         return resolution, quota_service.unlimited()
 
     try:
-        quota_result = await quota_service.check_and_decrement(
-            user.id, db, feature, tier=user.tier
-        )
+        quota_result = await quota_service.check_credits(user.id, db, tier=user.tier)
     except QuotaExhaustedError as exc:
         raise HTTPException(status_code=402, detail=str(exc))
 
