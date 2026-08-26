@@ -18,6 +18,7 @@ import { useAutoHighlightQuota, useCreateApiKey, useDeleteApiKey } from '@/api/a
 import type { LLMModel, LLMPreferencesUpdate } from '@/api/settings'
 import { toast } from 'sonner'
 import { SettingsOnboardingModal } from '@/features/onboarding/SettingsOnboardingModal'
+import { creditBadgeLabel } from './creditCost'
 
 interface Props {
     open: boolean
@@ -275,9 +276,11 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                             </span>
                         </div>
                         <p className="text-xs text-muted-foreground mt-1">
-                            App key mode serves free models through the app&apos;s
-                            OpenCode subscription. BYOK mode uses your OpenRouter
-                            key for every LLM request.
+                            App key mode serves models through the app&apos;s own
+                            subscription and spends your daily credits — the badge
+                            next to each model is what it costs per request. BYOK
+                            mode uses your OpenRouter key instead, and costs no
+                            credits at all.
                         </p>
                     </div>
 
@@ -334,9 +337,17 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                                         <SelectItem value="__auto__">Auto (default model)</SelectItem>
                                         {models.map((m) => {
                                             const disabled = m.requires_byok && !isByokMode
+                                            const cost = creditBadgeLabel(m)
                                             return (
                                                 <SelectItem key={m.id} value={m.id} disabled={disabled}>
-                                                    {m.label}{m.requires_byok ? ' (BYOK)' : ''}
+                                                    <span className="flex w-full items-center gap-2">
+                                                        <span>{m.label}{m.requires_byok ? ' (BYOK)' : ''}</span>
+                                                        {cost && (
+                                                            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium leading-none text-secondary-foreground">
+                                                                {cost}
+                                                            </span>
+                                                        )}
+                                                    </span>
                                                 </SelectItem>
                                             )
                                         })}
