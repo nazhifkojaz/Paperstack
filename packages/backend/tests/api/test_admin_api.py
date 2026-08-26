@@ -195,6 +195,91 @@ class TestModelCatalog:
         # config service), so the running app sees the downgrade immediately.
         assert isolated_config.model_supports_tools("vendor/toolful") is False
 
+    async def test_upstream_alias_round_trip(self, admin_api, isolated_config):
+        """Re-pointing a branded model must not need a deploy.
+
+        This is the whole benefit of the alias: the id users have stored in
+        their preferences stays put while what goes on the wire moves.
+        """
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-test",
+                "provider": "opencode",
+                "label": "PaperTest",
+                "upstream_model": "vendor/original",
+            },
+        )
+        assert created.status_code == 201
+        assert created.json()["upstream_model"] == "vendor/original"
+        assert isolated_config.upstream_model_for("paper-test") == "vendor/original"
+
+        model_uuid = created.json()["id"]
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{model_uuid}",
+            json={"upstream_model": "vendor/successor"},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["model_id"] == "paper-test"
+        assert isolated_config.upstream_model_for("paper-test") == "vendor/successor"
+
+        # Explicit null clears the alias: the id goes upstream as-is again.
+        cleared = await admin_api.patch(
+            f"/v1/admin/models/{model_uuid}", json={"upstream_model": None}
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["upstream_model"] is None
+        assert isolated_config.upstream_model_for("paper-test") == "paper-test"
+
+    async def test_credit_multiplier_round_trip(self, admin_api, isolated_config):
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-priced",
+                "provider": "opencode",
+                "label": "Priced",
+                "credit_multiplier": 3.0,
+            },
+        )
+        assert created.status_code == 201
+        assert created.json()["credit_multiplier"] == 3.0
+        assert isolated_config.credit_multiplier_for("paper-priced") == 3.0
+
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{created.json()['id']}",
+            json={"credit_multiplier": 1.5},
+        )
+        assert patched.status_code == 200
+        assert isolated_config.credit_multiplier_for("paper-priced") == 1.5
+
+    async def test_credit_multiplier_must_be_positive(self, admin_api, isolated_config):
+        """A zero or negative price would make a model free or refund credits."""
+        for bad in (0, -1):
+            resp = await admin_api.post(
+                "/v1/admin/models",
+                json={
+                    "model_id": f"paper-bad-{bad}",
+                    "provider": "opencode",
+                    "label": "Bad",
+                    "credit_multiplier": bad,
+                },
+            )
+            assert resp.status_code == 422, bad
+
+    async def test_new_model_defaults_to_no_alias_at_neutral_price(
+        self, admin_api, isolated_config
+    ):
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/plain",
+                "provider": "opencode",
+                "label": "Plain",
+            },
+        )
+        assert created.json()["upstream_model"] is None
+        assert created.json()["credit_multiplier"] == 1.0
+
     async def test_only_one_provider_default_survives(
         self, admin_api, isolated_config, db_session
     ):

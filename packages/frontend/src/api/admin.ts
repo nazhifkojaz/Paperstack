@@ -6,6 +6,8 @@ import type { UserRole, UserTier } from '@/types/user'
 export interface AdminModel {
     id: string
     model_id: string
+    /** Provider-side id actually sent. Null means model_id goes upstream as-is. */
+    upstream_model: string | null
     provider: 'opencode' | 'openrouter'
     label: string
     description: string
@@ -15,6 +17,8 @@ export interface AdminModel {
     sort_order: number
     is_provider_default: boolean
     supports_tools: boolean
+    /** Weight on (input + output) tokens when charging the daily credit budget. */
+    credit_multiplier: number
 }
 
 export type AdminModelCreate = Omit<AdminModel, 'id'>

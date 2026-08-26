@@ -17,6 +17,8 @@ from app.services.usage_service import UsageFeature
 class AdminModelResponse(BaseModel):
     id: uuid.UUID
     model_id: str
+    # Provider-side id actually sent; None means model_id is used as-is.
+    upstream_model: Optional[str] = None
     provider: str
     label: str
     description: str
@@ -26,6 +28,8 @@ class AdminModelResponse(BaseModel):
     sort_order: int
     is_provider_default: bool
     supports_tools: bool
+    # Weight on (input + output) tokens when charging the credit budget.
+    credit_multiplier: float = 1.0
     model_config = ConfigDict(from_attributes=True, protected_namespaces=())
 
 
@@ -35,6 +39,7 @@ class AdminModelListResponse(BaseModel):
 
 class AdminModelCreate(BaseModel):
     model_id: str = Field(min_length=1, max_length=128)
+    upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
     provider: Literal["opencode", "openrouter"]
     label: str = Field(min_length=1, max_length=128)
     description: str = ""
@@ -44,10 +49,14 @@ class AdminModelCreate(BaseModel):
     sort_order: int = 0
     is_provider_default: bool = False
     supports_tools: bool = False
+    credit_multiplier: float = Field(default=1.0, gt=0)
     model_config = ConfigDict(protected_namespaces=())
 
 
 class AdminModelUpdate(BaseModel):
+    # upstream_model is nullable *and* optional: absent leaves it alone, an
+    # explicit null clears the alias so model_id goes upstream as-is.
+    upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
     label: Optional[str] = Field(default=None, min_length=1, max_length=128)
     description: Optional[str] = None
     requires_byok: Optional[bool] = None
@@ -56,6 +65,7 @@ class AdminModelUpdate(BaseModel):
     sort_order: Optional[int] = None
     is_provider_default: Optional[bool] = None
     supports_tools: Optional[bool] = None
+    credit_multiplier: Optional[float] = Field(default=None, gt=0)
     model_config = ConfigDict(protected_namespaces=())
 
 

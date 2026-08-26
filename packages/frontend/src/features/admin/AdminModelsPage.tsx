@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Plus, Star, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { cn } from '@/lib/utils';
 import {
     Dialog,
     DialogContent,
@@ -42,6 +43,71 @@ import {
     Th,
     Tr,
 } from './components/AdminPrimitives';
+
+/**
+ * A text cell that commits on blur or Enter and reverts on Escape.
+ *
+ * Both fields it serves — the upstream id a branded model points at, and that
+ * model's credit price — are values an operator changes in response to
+ * something (a provider deprecation, a bill), one row at a time. A dialog per
+ * edit would be ceremony; a switch can't hold a string. Committing on blur
+ * keeps the table itself the editor.
+ *
+ * The draft lives in state seeded from `value`, so callers must pass a `key`
+ * that includes `value`: when a save lands and the query refetches, the
+ * remount is what discards the now-stale draft. Focus is already gone by then
+ * — the commit happened on blur.
+ */
+function InlineField({
+    value,
+    onCommit,
+    placeholder,
+    label,
+    className,
+    type = 'text',
+}: {
+    value: string;
+    onCommit: (next: string) => void;
+    placeholder?: string;
+    label: string;
+    className?: string;
+    type?: 'text' | 'number';
+}) {
+    const [draft, setDraft] = useState(value);
+    // Escape blurs to leave the field, and blur is what commits — so it has to
+    // say so out of band. Reverting `draft` instead would not be seen by the
+    // blur handler, which still closes over this render's value.
+    const abandoned = useRef(false);
+
+    return (
+        <Input
+            type={type}
+            aria-label={label}
+            value={draft}
+            placeholder={placeholder}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => {
+                if (abandoned.current) {
+                    abandoned.current = false;
+                    setDraft(value);
+                    return;
+                }
+                if (draft.trim() === value.trim()) return;
+                onCommit(draft.trim());
+            }}
+            onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                    abandoned.current = true;
+                    e.currentTarget.blur();
+                }
+            }}
+            className={cn('admin-mono h-7 px-2 text-xs', className)}
+        />
+    );
+}
 
 function useModelMutation(onDone: () => void) {
     const queryClient = useQueryClient();
@@ -129,8 +195,8 @@ export function AdminModelsPage() {
                                 </h2>
                                 <p className="text-xs text-[hsl(var(--admin-quiet))]">
                                     {provider === 'opencode'
-                                        ? 'Served on the in-house subscription. Counts against daily quotas.'
-                                        : 'Served with each user’s own key. Never counts against quotas.'}
+                                        ? 'Served on the in-house subscription. Users pick the name; “sent upstream” is what the provider actually gets, and credits are what a request costs them.'
+                                        : 'Served with each user’s own key. Never counts against credits.'}
                                 </p>
                             </div>
 
@@ -146,6 +212,10 @@ export function AdminModelsPage() {
                                             <tr>
                                                 <Th className="w-16">Order</Th>
                                                 <Th>Model</Th>
+                                                {provider === 'opencode' && (
+                                                    <Th className="w-48">Sent upstream</Th>
+                                                )}
+                                                <Th className="w-24">Credits</Th>
                                                 <Th className="w-40">Availability</Th>
                                                 <Th className="w-28">Enabled</Th>
                                                 <Th className="w-28">Default</Th>
@@ -191,6 +261,51 @@ export function AdminModelsPage() {
                                                             {model.label}
                                                             {model.description && ` — ${model.description}`}
                                                         </span>
+                                                    </Td>
+                                                    {provider === 'opencode' && (
+                                                        <Td>
+                                                            <InlineField
+                                                                key={model.upstream_model ?? ''}
+                                                                label={`Upstream model for ${model.label}`}
+                                                                value={model.upstream_model ?? ''}
+                                                                placeholder={model.model_id}
+                                                                onCommit={(next) =>
+                                                                    update.mutate({
+                                                                        id: model.id,
+                                                                        upstream_model: next || null,
+                                                                    })
+                                                                }
+                                                            />
+                                                        </Td>
+                                                    )}
+                                                    <Td>
+                                                        {model.requires_byok ? (
+                                                            <span
+                                                                className="text-xs text-[hsl(var(--admin-quiet))]"
+                                                                title="BYOK models spend the user's own key, never credits."
+                                                            >
+                                                                —
+                                                            </span>
+                                                        ) : (
+                                                            <InlineField
+                                                                key={String(model.credit_multiplier)}
+                                                                type="number"
+                                                                label={`Credit multiplier for ${model.label}`}
+                                                                value={String(model.credit_multiplier)}
+                                                                onCommit={(next) => {
+                                                                    const parsed = Number(next);
+                                                                    if (!Number.isFinite(parsed) || parsed <= 0) {
+                                                                        toast.error('Credit multiplier must be greater than 0');
+                                                                        return;
+                                                                    }
+                                                                    update.mutate({
+                                                                        id: model.id,
+                                                                        credit_multiplier: parsed,
+                                                                    });
+                                                                }}
+                                                                className="w-20"
+                                                            />
+                                                        )}
                                                     </Td>
                                                     <Td>
                                                         <div className="flex flex-wrap gap-1">
@@ -349,6 +464,8 @@ function AddModelDialog({
     handlers: { onSuccess: () => void; onError: (err: Error) => void };
 }) {
     const [modelId, setModelId] = useState('');
+    const [upstreamModel, setUpstreamModel] = useState('');
+    const [creditMultiplier, setCreditMultiplier] = useState('1');
     const [provider, setProvider] = useState<AdminModel['provider']>('opencode');
     const [label, setLabel] = useState('');
     const [description, setDescription] = useState('');
@@ -358,6 +475,8 @@ function AddModelDialog({
 
     function reset() {
         setModelId('');
+        setUpstreamModel('');
+        setCreditMultiplier('1');
         setLabel('');
         setDescription('');
         setPaidOnly(false);
@@ -384,13 +503,23 @@ function AddModelDialog({
                     className="space-y-4"
                     onSubmit={(e) => {
                         e.preventDefault();
+                        const multiplier = Number(creditMultiplier);
+                        if (!Number.isFinite(multiplier) || multiplier <= 0) {
+                            toast.error('Credit multiplier must be greater than 0');
+                            return;
+                        }
                         create.mutate({
                             model_id: modelId.trim(),
+                            upstream_model:
+                                provider === 'opencode' && upstreamModel.trim()
+                                    ? upstreamModel.trim()
+                                    : null,
                             provider,
                             label: label.trim() || modelId.trim(),
                             description: description.trim(),
                             requires_byok: provider === 'openrouter',
                             min_tier: paidOnly ? 'paid' : 'free',
+                            credit_multiplier: multiplier,
                         });
                     }}
                 >
@@ -421,15 +550,32 @@ function AddModelDialog({
                             required
                             value={modelId}
                             onChange={(e) => setModelId(e.target.value)}
-                            placeholder={
-                                provider === 'opencode' ? 'deepseek-v4-flash' : 'vendor/model-name'
-                            }
+                            placeholder={provider === 'opencode' ? 'paper-fast' : 'vendor/model-name'}
                             className="admin-mono"
                         />
                         <p className="text-xs text-[hsl(var(--admin-quiet))]">
-                            Exactly as the provider spells it. This is what gets sent upstream.
+                            {provider === 'opencode'
+                                ? 'What users select and what their saved preference stores. Leave “sent upstream” blank to send this id to the provider unchanged.'
+                                : 'Exactly as the provider spells it. This is what gets sent upstream.'}
                         </p>
                     </div>
+
+                    {provider === 'opencode' && (
+                        <div className="space-y-1.5">
+                            <Label htmlFor="upstream-model">Sent upstream</Label>
+                            <Input
+                                id="upstream-model"
+                                value={upstreamModel}
+                                onChange={(e) => setUpstreamModel(e.target.value)}
+                                placeholder="deepseek-v4-flash"
+                                className="admin-mono"
+                            />
+                            <p className="text-xs text-[hsl(var(--admin-quiet))]">
+                                Optional. Set it to publish a branded name, then re-point it later
+                                without touching anyone’s saved preference.
+                            </p>
+                        </div>
+                    )}
 
                     <div className="space-y-1.5">
                         <Label htmlFor="label">Name people see</Label>
@@ -450,6 +596,25 @@ function AddModelDialog({
                             placeholder="Fast, good for everyday questions"
                         />
                     </div>
+
+                    {provider === 'opencode' && (
+                        <div className="space-y-1.5">
+                            <Label htmlFor="credit-multiplier">Credits per request</Label>
+                            <Input
+                                id="credit-multiplier"
+                                type="number"
+                                min="0.01"
+                                step="0.5"
+                                value={creditMultiplier}
+                                onChange={(e) => setCreditMultiplier(e.target.value)}
+                                className="admin-mono w-28"
+                            />
+                            <p className="text-xs text-[hsl(var(--admin-quiet))]">
+                                Multiplier on the tokens a request spends. 1 is the baseline; a
+                                model that costs us triple should read 3.
+                            </p>
+                        </div>
+                    )}
 
                     {provider === 'opencode' && (
                         <div className="flex items-start justify-between gap-4 border border-[hsl(var(--admin-rule))] px-3 py-2.5">
