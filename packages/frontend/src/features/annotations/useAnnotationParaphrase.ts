@@ -19,7 +19,7 @@ interface UseAnnotationParaphraseReturn {
   statusMessage: string;
   paraphrase: (annotation: Annotation, pdfId: string, level?: ParaphraseLevel) => void;
   clearParaphrase: () => void;
-  explainUsesRemaining: number | null;
+  creditsRemaining: number | null;
 }
 
 export function useAnnotationParaphrase(
@@ -30,7 +30,7 @@ export function useAnnotationParaphrase(
 
   const [paraphraseAnnotationId, setParaphraseAnnotationId] = useState<string | null>(null);
   const [paraphraseStatusMessage, setParaphraseStatusMessage] = useState<string>('');
-  const [explainUsesRemaining, setExplainUsesRemaining] = useState<number | null>(null);
+  const [creditsRemaining, setCreditsRemaining] = useState<number | null>(null);
 
   const paraphrase = useCallback((
     annotation: Annotation,
@@ -55,7 +55,7 @@ export function useAnnotationParaphrase(
       },
       {
         onSuccess: (result) => {
-          setExplainUsesRemaining(result.explain_paraphrase_remaining);
+          setCreditsRemaining(result.credits_remaining);
 
           if (result.provider_fallback) {
             toast.info('Free tier was busy — used backup model for this paraphrase.');
@@ -99,6 +99,6 @@ export function useAnnotationParaphrase(
     statusMessage: paraphraseStatusMessage,
     paraphrase,
     clearParaphrase,
-    explainUsesRemaining,
+    creditsRemaining,
   };
 }

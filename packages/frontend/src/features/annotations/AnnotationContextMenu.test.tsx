@@ -52,7 +52,7 @@ describe('AnnotationContextMenu', () => {
     expect(screen.queryByText(/copy/i)).not.toBeInTheDocument()
   })
 
-  it('shows AI uses remaining when aiUsesRemaining is a non-negative number', () => {
+  it('shows credits remaining when aiCreditsRemaining is a non-negative number', () => {
     const annotation = createMockAnnotation({
       type: 'highlight',
       selected_text: 'test text',
@@ -65,14 +65,15 @@ describe('AnnotationContextMenu', () => {
         onClose={vi.fn()}
         onEditNote={vi.fn()}
         onExplainThis={vi.fn()}
-        aiUsesRemaining={3}
+        aiCreditsRemaining={142.6}
       />
     )
 
-    expect(screen.getByText(/3 ai uses remaining/i)).toBeInTheDocument()
+    // Balances arrive fractional; nobody reads a budget to one decimal place.
+    expect(screen.getByText(/143 credits remaining/i)).toBeInTheDocument()
   })
 
-  it('shows singular "1 AI use remaining" for value of 1', () => {
+  it('keeps a decimal on the last credit rather than rounding to zero', () => {
     const annotation = createMockAnnotation({
       type: 'highlight',
       selected_text: 'test text',
@@ -85,14 +86,16 @@ describe('AnnotationContextMenu', () => {
         onClose={vi.fn()}
         onEditNote={vi.fn()}
         onExplainThis={vi.fn()}
-        aiUsesRemaining={1}
+        aiCreditsRemaining={0.4}
       />
     )
 
-    expect(screen.getByText(/1 ai use remaining/i)).toBeInTheDocument()
+    // Rounding 0.4 to "0" would read as exhausted while a call is still
+    // affordable.
+    expect(screen.getByText(/0.4 credits remaining/i)).toBeInTheDocument()
   })
 
-  it('hides quota hint when aiUsesRemaining is null (before first call)', () => {
+  it('hides quota hint when aiCreditsRemaining is null (before first call)', () => {
     const annotation = createMockAnnotation({
       type: 'highlight',
       selected_text: 'test text',
@@ -105,34 +108,34 @@ describe('AnnotationContextMenu', () => {
         onClose={vi.fn()}
         onEditNote={vi.fn()}
         onExplainThis={vi.fn()}
-        aiUsesRemaining={null}
-      />
-    )
-
-    expect(screen.queryByText(/ai use/i)).not.toBeInTheDocument()
-  })
-
-  it('hides quota hint when aiUsesRemaining is -1 (own-key user)', () => {
-    const annotation = createMockAnnotation({
-      type: 'highlight',
-      selected_text: 'test text',
-    })
-
-    render(
-      <AnnotationContextMenu
-        annotation={annotation}
-        position={{ x: 100, y: 200 }}
-        onClose={vi.fn()}
-        onEditNote={vi.fn()}
-        onExplainThis={vi.fn()}
-        aiUsesRemaining={-1}
+        aiCreditsRemaining={null}
       />
     )
 
     expect(screen.queryByText(/ai use/i)).not.toBeInTheDocument()
   })
 
-  it('hides quota hint when aiUsesRemaining prop is omitted', () => {
+  it('hides quota hint when aiCreditsRemaining is -1 (own-key user)', () => {
+    const annotation = createMockAnnotation({
+      type: 'highlight',
+      selected_text: 'test text',
+    })
+
+    render(
+      <AnnotationContextMenu
+        annotation={annotation}
+        position={{ x: 100, y: 200 }}
+        onClose={vi.fn()}
+        onEditNote={vi.fn()}
+        onExplainThis={vi.fn()}
+        aiCreditsRemaining={-1}
+      />
+    )
+
+    expect(screen.queryByText(/ai use/i)).not.toBeInTheDocument()
+  })
+
+  it('hides quota hint when aiCreditsRemaining prop is omitted', () => {
     const annotation = createMockAnnotation({
       type: 'highlight',
       selected_text: 'test text',
@@ -151,7 +154,7 @@ describe('AnnotationContextMenu', () => {
     expect(screen.queryByText(/ai use/i)).not.toBeInTheDocument()
   })
 
-  it('hides quota hint for non-highlight annotations even with aiUsesRemaining', () => {
+  it('hides quota hint for non-highlight annotations even with aiCreditsRemaining', () => {
     const annotation = createMockAnnotation({ type: 'rect' })
 
     render(
@@ -161,7 +164,7 @@ describe('AnnotationContextMenu', () => {
         onClose={vi.fn()}
         onEditNote={vi.fn()}
         onExplainThis={vi.fn()}
-        aiUsesRemaining={5}
+        aiCreditsRemaining={5}
       />
     )
 

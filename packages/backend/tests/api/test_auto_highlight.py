@@ -5,6 +5,7 @@ import uuid
 from httpx import AsyncClient
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.core.config import settings
 from tests.fixtures import create_test_pdf
 from tests.helpers import (
     make_resolve_result as _make_resolve_result,
@@ -28,17 +29,17 @@ def _make_create_task_stub(real_create_task):
 
 
 class TestAutoHighlightQuota:
-    async def test_quota_returns_default_free_uses(
+    async def test_quota_returns_the_default_free_credit_budget(
         self, client: AsyncClient, auth_headers
     ):
         response = await client.get("/v1/auto-highlight/quota", headers=auth_headers)
 
         assert response.status_code == 200
         data = response.json()
-        assert data["auto_highlight_quick_remaining"] == 5
-        assert data["auto_highlight_thorough_remaining"] == 3
-        assert data["chat_remaining"] == 50
-        assert data["explain_paraphrase_remaining"] == 30
+        # One pool, in whole credits — not the five per-feature counters.
+        assert data["credits_total"] == settings.QUOTA_CREDITS_DAILY
+        assert data["credits_remaining"] == settings.QUOTA_CREDITS_DAILY
+        assert "chat_remaining" not in data
         assert data["has_own_key"] is False
         assert data["openrouter_key_mode"] == "app"
 

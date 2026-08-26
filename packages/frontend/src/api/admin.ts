@@ -57,16 +57,16 @@ export async function reorderAdminModels(orderedIds: string[]): Promise<AdminMod
 
 // --- tiers ----------------------------------------------------------------
 
-export type QuotaFeature =
-    | 'chat'
-    | 'explain_paraphrase'
-    | 'auto_highlight_quick'
-    | 'auto_highlight_thorough'
-    | 'summary'
+/**
+ * One pool, so one key. The (tier, feature) shape survives because the table
+ * and its audit trail are still generic over it.
+ */
+export type QuotaFeature = 'daily_credits'
 
 export interface TierQuota {
     tier: UserTier
     feature: QuotaFeature
+    /** Whole credits per day; -1 means unlimited. */
     daily_limit: number
 }
 

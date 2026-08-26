@@ -29,17 +29,13 @@ export interface AutoHighlightCacheEntry {
     error_message: string | null;
 }
 
+/**
+ * One daily credit budget across every AI feature. Both figures are whole
+ * credits and both are -1 when the tier has no ceiling.
+ */
 interface QuotaInfo {
-    chat_remaining: number;
-    chat_total: number;
-    explain_paraphrase_remaining: number;
-    explain_paraphrase_total: number;
-    auto_highlight_quick_remaining: number;
-    auto_highlight_quick_total: number;
-    auto_highlight_thorough_remaining: number;
-    auto_highlight_thorough_total: number;
-    summary_remaining: number;
-    summary_total: number;
+    credits_remaining: number;
+    credits_total: number;
     reset_at: string;
     has_own_key: boolean;
     providers: string[];

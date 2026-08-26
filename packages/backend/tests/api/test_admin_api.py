@@ -406,16 +406,26 @@ class TestTierQuotas:
     async def test_list_fills_gaps_with_defaults(self, admin_api, isolated_config):
         resp = await admin_api.get("/v1/admin/tiers")
         assert resp.status_code == 200
-        pairs = {(q["tier"], q["feature"]) for q in resp.json()["quotas"]}
-        assert len(pairs) == 10  # 2 tiers x 5 features
+        quotas = resp.json()["quotas"]
+        # One budget per tier now, not five per-feature counters.
+        assert {(q["tier"], q["feature"]) for q in quotas} == {
+            ("free", "daily_credits"),
+            ("paid", "daily_credits"),
+        }
+        # Unseeded pairs fall back to the env default rather than showing blank.
+        assert all(q["daily_limit"] > 0 for q in quotas)
 
     async def test_update_takes_effect_in_the_cache(self, admin_api, isolated_config):
         resp = await admin_api.patch(
             "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 7}]},
+            json={
+                "quotas": [
+                    {"tier": "free", "feature": "daily_credits", "daily_limit": 7}
+                ]
+            },
         )
         assert resp.status_code == 200
-        assert isolated_config.tier_quota("free", "chat") == 7
+        assert isolated_config.tier_quota("free", "daily_credits") == 7
 
     async def test_unknown_feature_is_rejected(self, admin_api, isolated_config):
         resp = await admin_api.patch(
@@ -431,7 +441,11 @@ class TestTierQuotas:
     ):
         resp = await admin_api.patch(
             "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": -5}]},
+            json={
+                "quotas": [
+                    {"tier": "free", "feature": "daily_credits", "daily_limit": -5}
+                ]
+            },
         )
         assert resp.status_code == 422
 
@@ -476,7 +490,7 @@ class TestUserManagement:
         )
         assert resp.status_code == 200
 
-    async def test_reset_quota_restores_the_allowance(
+    async def test_reset_quota_restores_the_budget(
         self, admin_api, test_user, db_session
     ):
         from app.db.models import UserUsageQuota
@@ -490,7 +504,7 @@ class TestUserManagement:
             )
         ).scalar_one()
         await db_session.refresh(row)
-        assert row.chat_uses_remaining > 0
+        assert row.credit_balance_millis > 0
 
     async def test_unknown_user_returns_404(self, admin_api):
         resp = await admin_api.patch(
@@ -632,14 +646,19 @@ class TestAuditLog:
         removed — actively misleading in the one artifact whose job is to be an
         accurate record.
         """
-        await admin_api.patch(
-            "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 11}]},
-        )
-        await admin_api.patch(
-            "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 12}]},
-        )
+        for limit in (11, 12):
+            await admin_api.patch(
+                "/v1/admin/tiers",
+                json={
+                    "quotas": [
+                        {
+                            "tier": "free",
+                            "feature": "daily_credits",
+                            "daily_limit": limit,
+                        }
+                    ]
+                },
+            )
 
         entries = (
             (
@@ -653,10 +672,10 @@ class TestAuditLog:
             .all()
         )
         latest = entries[-1]
-        assert set(latest.after) == {"free/chat"}
-        assert set(latest.before) <= {"free/chat"}
-        assert latest.before["free/chat"] == 11
-        assert latest.after["free/chat"] == 12
+        assert set(latest.after) == {"free/daily_credits"}
+        assert set(latest.before) <= {"free/daily_credits"}
+        assert latest.before["free/daily_credits"] == 11
+        assert latest.after["free/daily_credits"] == 12
 
     async def test_settings_diff_is_scoped_to_what_changed(
         self, admin_api, isolated_config, db_session

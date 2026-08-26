@@ -44,16 +44,15 @@ class AutoHighlightCacheResponse(BaseModel):
 
 
 class QuotaResponse(BaseModel):
-    chat_remaining: int
-    chat_total: int
-    explain_paraphrase_remaining: int
-    explain_paraphrase_total: int
-    auto_highlight_quick_remaining: int
-    auto_highlight_quick_total: int
-    auto_highlight_thorough_remaining: int
-    auto_highlight_thorough_total: int
-    summary_remaining: int
-    summary_total: int
+    """One daily credit budget, replacing the five per-feature counters.
+
+    Both figures are whole credits, not the stored millicredits, and both are
+    -1 when the tier has no ceiling — the UI shows "Unlimited" rather than a
+    countdown that never moves.
+    """
+
+    credits_remaining: float
+    credits_total: float
     reset_at: date
     has_own_key: bool
     providers: list[str]

@@ -1759,16 +1759,8 @@ async def get_quota(
     )
 
     return QuotaResponse(
-        chat_remaining=snapshot.chat_remaining,
-        chat_total=snapshot.chat_total,
-        explain_paraphrase_remaining=snapshot.explain_paraphrase_remaining,
-        explain_paraphrase_total=snapshot.explain_paraphrase_total,
-        auto_highlight_quick_remaining=snapshot.auto_highlight_quick_remaining,
-        auto_highlight_quick_total=snapshot.auto_highlight_quick_total,
-        auto_highlight_thorough_remaining=snapshot.auto_highlight_thorough_remaining,
-        auto_highlight_thorough_total=snapshot.auto_highlight_thorough_total,
-        summary_remaining=snapshot.summary_remaining,
-        summary_total=snapshot.summary_total,
+        credits_remaining=snapshot.credits_remaining,
+        credits_total=snapshot.credits_total,
         reset_at=snapshot.reset_at,
         has_own_key=snapshot.has_own_key,
         providers=snapshot.providers,

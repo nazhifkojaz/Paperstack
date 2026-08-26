@@ -383,33 +383,34 @@ class TestTierQuotas:
     ):
         # The test database is built with create_all, so it carries no
         # migration seed — the row has to be inserted here.
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        db_session.add(TierQuota(tier="free", feature="chat", daily_limit=7))
+        monkeypatch.setattr("app.core.config.settings.QUOTA_CREDITS_DAILY", 200)
+        db_session.add(TierQuota(tier="free", feature="daily_credits", daily_limit=7))
         await db_session.commit()
         await config_service.refresh(db_session)
 
-        assert config_service.tier_quota("free", "chat") == 7
+        assert config_service.tier_quota("free", "daily_credits") == 7
 
     async def test_quota_service_honours_the_database_override(
         self, config_service, db_session, test_user, monkeypatch
     ):
-        # End-to-end: an admin-set allowance must reach the decrement path, not
-        # just the cache. This is the join between B2 and A5.
+        # End-to-end: an admin-set budget must reach the gate, not just the
+        # cache. This is the join between B2 and A5.
         from app.services.quota_service import QuotaService
 
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
+        monkeypatch.setattr("app.core.config.settings.QUOTA_CREDITS_DAILY", 200)
         monkeypatch.setattr(
             "app.services.config_service.config_service", config_service
         )
-        db_session.add(TierQuota(tier="free", feature="chat", daily_limit=7))
+        db_session.add(TierQuota(tier="free", feature="daily_credits", daily_limit=7))
         await db_session.commit()
         await config_service.refresh(db_session)
 
-        result = await QuotaService().check_and_decrement(
-            test_user.id, db_session, "chat", tier="free"
+        result = await QuotaService().check_credits(
+            test_user.id, db_session, tier="free"
         )
 
-        assert result.remaining == 6
+        # 7 credits, seeded in millicredits — not the 200 the env would give.
+        assert result.remaining == 7_000
 
     async def test_restore_settings_undoes_an_applied_override(
         self, config_service, db_session

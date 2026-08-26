@@ -39,6 +39,7 @@ from app.services.exceptions import (
 )
 from app.services.explain_service import ExplainService
 from app.services.llm_service import LLMService, default_model_for
+from app.services.quota_service import quota_service
 from app.services.training_log_service import TrainingLogContext
 from app.services.vector_search_service import vector_search_service
 from app.schemas.chat import (
@@ -258,7 +259,7 @@ async def stream_message(
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
-    resolution, quota_result = await resolve_api_key_with_quota(
+    resolution, _quota_result = await resolve_api_key_with_quota(
         current_user, db, "chat"
     )
 
@@ -507,7 +508,7 @@ async def explain_annotation(
         annotation.note_content
     )  # capture before any intermediate commit
 
-    resolution, quota_result = await resolve_api_key_with_quota(
+    resolution, _quota_result = await resolve_api_key_with_quota(
         current_user,
         db,
         "explain_paraphrase",
@@ -564,11 +565,15 @@ async def explain_annotation(
 
     await db.commit()
 
+    # Read the balance back rather than echoing the pre-flight gate: the gate
+    # ran before the call, so its number is short by exactly this call's charge.
     return ExplainResponse(
         explanation=result.explanation,
         note_content=user_note,
         metadata=metadata,
-        explain_paraphrase_remaining=quota_result.remaining,
+        credits_remaining=await quota_service.credits_remaining(
+            current_user.id, db, tier=current_user.tier
+        ),
     )
 
 
@@ -589,7 +594,7 @@ async def paraphrase_annotation(
     )
     existing_note_content = annotation.note_content
 
-    resolution, quota_result = await resolve_api_key_with_quota(
+    resolution, _quota_result = await resolve_api_key_with_quota(
         current_user,
         db,
         "explain_paraphrase",
@@ -635,5 +640,7 @@ async def paraphrase_annotation(
         paraphrase=result.paraphrase,
         note_content=user_note,
         metadata=metadata,
-        explain_paraphrase_remaining=quota_result.remaining,
+        credits_remaining=await quota_service.credits_remaining(
+            current_user.id, db, tier=current_user.tier
+        ),
     )

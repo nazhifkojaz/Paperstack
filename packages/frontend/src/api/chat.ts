@@ -85,7 +85,7 @@ interface ExplainResponse {
     explanation: string;
     note_content: string | null;
     metadata?: Record<string, unknown> | null;
-    explain_paraphrase_remaining: number;
+    credits_remaining: number;
     provider_fallback?: boolean;
 }
 
@@ -93,7 +93,7 @@ interface ParaphraseResponse {
     paraphrase: string;
     note_content: string | null;
     metadata?: Record<string, unknown> | null;
-    explain_paraphrase_remaining: number;
+    credits_remaining: number;
     provider_fallback?: boolean;
 }
 

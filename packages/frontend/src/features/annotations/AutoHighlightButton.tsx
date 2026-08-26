@@ -10,6 +10,7 @@ import {
 import { CategorySelectionDialog } from './CategorySelectionDialog';
 import { ApiKeyDialog } from './ApiKeyDialog';
 import { toast } from 'sonner';
+import { UNLIMITED_CREDITS, formatCredits } from '@/lib/credits';
 
 interface AutoHighlightButtonProps {
     pdfId: string;
@@ -27,10 +28,11 @@ export const AutoHighlightButton = ({ pdfId }: AutoHighlightButtonProps) => {
     const cancelMutation = useCancelAnalysis();
     const queryClient = useQueryClient();
 
-    const quickRemaining = quota?.auto_highlight_quick_remaining ?? 0;
-    const thoroughRemaining = quota?.auto_highlight_thorough_remaining ?? 0;
+    const creditsRemaining = quota?.credits_remaining ?? 0;
     const usingOwnKey = quota?.has_own_key && quota.openrouter_key_mode === 'byok';
-    const canAnalyze = usingOwnKey || quickRemaining > 0 || thoroughRemaining > 0;
+    // -1 is the unlimited sentinel, so "not zero" is the test, not "> 0".
+    const hasCredits = creditsRemaining !== 0;
+    const canAnalyze = usingOwnKey || hasCredits;
 
     // Poll for background analysis status
     const { data: statusData } = useAnalysisStatus(activeCacheId);
@@ -156,9 +158,11 @@ export const AutoHighlightButton = ({ pdfId }: AutoHighlightButtonProps) => {
                 <div className="mt-1.5 text-xs text-muted-foreground text-center">
                     {usingOwnKey ? (
                         <span>Using your OpenRouter key</span>
-                    ) : quickRemaining > 0 || thoroughRemaining > 0 ? (
+                    ) : hasCredits ? (
                         <span>
-                            {quickRemaining} quick / {thoroughRemaining} thorough remaining today
+                            {creditsRemaining === UNLIMITED_CREDITS
+                                ? 'Unlimited credits'
+                                : `${formatCredits(creditsRemaining)} credits left today`}
                             {' · '}
                             <button
                                 className="text-blue-400 hover:underline"

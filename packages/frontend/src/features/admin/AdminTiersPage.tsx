@@ -19,19 +19,23 @@ import {
 } from './components/AdminPrimitives';
 import { cn } from '@/lib/utils';
 
+/**
+ * One budget per tier, not five per-feature counters. The (tier, feature) grid
+ * below is kept because the API and its audit trail still are — there is just
+ * one row in it now.
+ */
 const FEATURES: { key: QuotaFeature; label: string; detail: string }[] = [
-    { key: 'chat', label: 'Chat', detail: 'Messages in a paper or collection conversation' },
-    { key: 'explain_paraphrase', label: 'Explain', detail: 'Explain or paraphrase a selection' },
-    { key: 'auto_highlight_quick', label: 'Highlight — quick', detail: 'Single-pass highlighting' },
     {
-        key: 'auto_highlight_thorough',
-        label: 'Highlight — thorough',
-        detail: 'Multi-batch pass over the whole paper',
+        key: 'daily_credits',
+        label: 'Daily credits',
+        detail: 'Spendable on any AI feature. One credit buys 1,000 tokens on a 1× model.',
     },
-    { key: 'summary', label: 'Summaries', detail: 'Paper summaries and comparison matrices' },
 ];
 
 const UNLIMITED = -1;
+
+/** A sane number to land on when un-toggling unlimited, per tier. */
+const DEFAULT_BUDGET: Record<'free' | 'paid', number> = { free: 200, paid: 2000 };
 
 export function AdminTiersPage() {
     const queryClient = useQueryClient();
@@ -52,7 +56,7 @@ export function AdminTiersPage() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin'] });
             setEdits({});
-            toast.success('Daily limits saved');
+            toast.success('Daily budgets saved');
         },
         onError: (err: Error) => toast.error(err.message),
     });
@@ -80,7 +84,7 @@ export function AdminTiersPage() {
         <div className="space-y-6">
             <PageHead
                 title="Tiers"
-                lede="What each tier gets per day on the in-house key. Users who bring their own OpenRouter key are unlimited on every tier."
+                lede="The daily credit budget each tier gets on the in-house key. A call costs (input + output tokens) × the model's credit multiplier, so heavier models drain a budget faster. Users who bring their own OpenRouter key are never charged, on any tier."
                 actions={
                     <Button size="sm" disabled={changed.length === 0 || save.isPending} onClick={submit}>
                         {save.isPending
@@ -92,18 +96,18 @@ export function AdminTiersPage() {
                 }
             />
 
-            {isError && <ErrorNote message="Couldn't load daily limits." onRetry={refetch} />}
-            {isPending && <LoadingRows rows={5} />}
+            {isError && <ErrorNote message="Couldn't load daily budgets." onRetry={refetch} />}
+            {isPending && <LoadingRows rows={2} />}
 
             {!isPending && !isError && (
                 <>
-                    {/* Capped so the two tier columns sit near their feature
-                        names instead of drifting to the far edge of a wide screen. */}
-                    <Grid className="max-w-4xl">
+                    {/* Capped so the two tier columns sit near their label
+                        instead of drifting to the far edge of a wide screen. */}
+                    <Grid className="max-w-3xl">
                         <table className="w-full border-collapse text-sm">
                             <GridHead>
                                 <tr>
-                                    <Th>Feature</Th>
+                                    <Th>Budget</Th>
                                     <Th className="w-56">Free</Th>
                                     <Th className="w-56">Paid</Th>
                                 </tr>
@@ -121,7 +125,7 @@ export function AdminTiersPage() {
                                         </Td>
                                         {(['free', 'paid'] as const).map((tier) => (
                                             <Td key={tier}>
-                                                <LimitField
+                                                <BudgetField
                                                     id={`${tier}-${key}`}
                                                     feature={label}
                                                     tier={tier}
@@ -138,9 +142,9 @@ export function AdminTiersPage() {
                     </Grid>
 
                     <p className="max-w-2xl text-xs leading-relaxed text-[hsl(var(--admin-quiet))]">
-                        New limits apply at each user’s next daily reset (00:00 UTC). Someone who
-                        has already spent 40 of 50 today isn’t topped up by raising the cap — use
-                        the reset action on{' '}
+                        New budgets apply at each user’s next daily reset (00:00 UTC). Someone who
+                        has already spent 160 of 200 credits today isn’t topped up by raising the
+                        budget — use the reset action on{' '}
                         <span className="text-foreground">Users</span> to hand it to them now.
                     </p>
                 </>
@@ -150,11 +154,11 @@ export function AdminTiersPage() {
 }
 
 /**
- * A limit is either a number or unlimited. Unlimited is a distinct state
- * rather than a magic value typed into the box, because -1 in a field labelled
- * "per day" reads as a bug.
+ * A budget is either a number of credits or unlimited. Unlimited is a distinct
+ * state rather than a magic value typed into the box, because -1 in a field
+ * labelled "credits per day" reads as a bug.
  */
-function LimitField({
+function BudgetField({
     id,
     feature,
     tier,
@@ -175,7 +179,7 @@ function LimitField({
         <div className="flex items-center gap-2">
             <Input
                 id={id}
-                aria-label={`${feature} limit for ${tier} tier`}
+                aria-label={`${feature} for ${tier} tier`}
                 type="number"
                 min={0}
                 inputMode="numeric"
@@ -184,7 +188,7 @@ function LimitField({
                 placeholder={unlimited ? '∞' : undefined}
                 onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
                 className={cn(
-                    'admin-mono h-8 w-20 text-sm',
+                    'admin-mono h-8 w-24 text-sm',
                     dirty && 'border-[hsl(var(--admin-signal))] ring-1 ring-[hsl(var(--admin-signal))]/30',
                 )}
             />
@@ -198,11 +202,11 @@ function LimitField({
                 aria-pressed={unlimited}
                 aria-label={
                     unlimited
-                        ? `Set a daily limit for ${tier} ${feature}`
-                        : `Remove the daily limit for ${tier} ${feature}`
+                        ? `Set a daily budget for ${tier} ${feature}`
+                        : `Remove the daily budget for ${tier} ${feature}`
                 }
-                title="No daily limit"
-                onClick={() => onChange(unlimited ? 50 : UNLIMITED)}
+                title="No daily budget"
+                onClick={() => onChange(unlimited ? DEFAULT_BUDGET[tier] : UNLIMITED)}
                 className="rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
                 {unlimited ? (
