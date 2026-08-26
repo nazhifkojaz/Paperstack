@@ -874,7 +874,11 @@ class TestStreamMessage:
         result = await db_session.execute(
             select(ChatMessage)
             .where(ChatMessage.conversation_id == conv_id)
-            .order_by(ChatMessage.created_at.asc())
+            # Not created_at: the whole test runs in one transaction, so every
+            # row shares a now() and that ordering is an arbitrary tie. These
+            # conversations hold one message of each role, and "assistant"
+            # sorts before "user", so reverse role order is user-then-assistant.
+            .order_by(ChatMessage.role.desc())
         )
         messages = result.scalars().all()
 
@@ -1123,7 +1127,11 @@ class TestStreamMessage:
         result = await db_session.execute(
             select(ChatMessage)
             .where(ChatMessage.conversation_id == conv_id)
-            .order_by(ChatMessage.created_at.asc())
+            # Not created_at: the whole test runs in one transaction, so every
+            # row shares a now() and that ordering is an arbitrary tie. These
+            # conversations hold one message of each role, and "assistant"
+            # sorts before "user", so reverse role order is user-then-assistant.
+            .order_by(ChatMessage.role.desc())
         )
         messages = result.scalars().all()
         assert len(messages) == 2
