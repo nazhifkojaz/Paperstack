@@ -27,7 +27,11 @@ from app.services.embedding_service import EmbeddingService
 from app.services.indexing_service import IndexingService, get_indexing_service
 from app.services.llm_service import LLMService
 from app.services.pdf_download_service import pdf_download_service
-from app.services.usage_service import effective_model, record_usage_event
+from app.services.usage_service import (
+    effective_model,
+    effective_model_alias,
+    record_usage_event,
+)
 from app.services.vector_search_service import vector_search_service
 
 
@@ -145,6 +149,7 @@ class ExplainService:
                 feature="explain_paraphrase",
                 provider=provider,
                 model=effective_model(self._llm_service, provider, model) or "unknown",
+                model_alias=effective_model_alias(self._llm_service),
                 key_mode=key_mode or "app",
                 usage=usage,
                 latency_ms=latency_ms,

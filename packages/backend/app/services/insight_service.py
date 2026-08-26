@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.engine import SessionLocal
 from app.db.models import CollectionInsight, PdfCollection, PdfSummary
 from app.services.llm_service import LLMService
-from app.services.usage_service import effective_model, record_usage_event
+from app.services.usage_service import (
+    effective_model,
+    effective_model_alias,
+    record_usage_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +169,7 @@ async def _record_usage(
                 feature="collection_insight",
                 provider=provider,
                 model=effective_model(llm_svc, provider, model) or "unknown",
+                model_alias=effective_model_alias(llm_svc),
                 key_mode=key_mode,
                 usage=usage,
                 latency_ms=latency_ms,

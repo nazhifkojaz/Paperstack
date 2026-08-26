@@ -978,7 +978,12 @@ class UsageEvent(Base):
     # openrouter | opencode
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     # Resolved model actually used (post-fallback), not the requested one.
+    # For an aliased model this is the *upstream* id the provider was sent.
     model: Mapped[str] = mapped_column(Text, nullable=False)
+    # Catalog id the user actually selected, when it differs from `model`
+    # (the Paper* aliases). Null means the two are the same, or the call ran
+    # on a model with no catalog row (the OpenCode fallback retry).
+    model_alias: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # app | byok — who bears the cost.
     key_mode: Mapped[str] = mapped_column(String(10), nullable=False)
     input_tokens: Mapped[Optional[int]] = mapped_column(Integer)

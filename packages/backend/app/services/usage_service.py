@@ -51,6 +51,21 @@ def effective_model(
     return fallback if isinstance(fallback, str) else None
 
 
+def effective_model_alias(llm_service: object) -> str | None:
+    """Branded catalog id the last call was made under, if it had one.
+
+    ``effective_model`` reports what went on the wire; this reports what the
+    user picked. They differ only for the Paper* aliases, where the upstream
+    is re-pointable from /admin — recording both is what keeps "what did
+    PaperSmart cost us" answerable separately from "what did glm-5.3 cost us".
+
+    Same ``getattr``/``isinstance`` guard as ``effective_model``: the MagicMock
+    LLM services in the test suites would otherwise yield a mock object.
+    """
+    alias = getattr(llm_service, "last_model_alias", None)
+    return alias if isinstance(alias, str) and alias else None
+
+
 async def record_usage_event(
     db: AsyncSession,
     *,
@@ -62,8 +77,12 @@ async def record_usage_event(
     usage: TokenUsage | None,
     latency_ms: Optional[int],
     status: str = "ok",
+    model_alias: str | None = None,
 ) -> None:
     """Queue one usage_events row on the caller's session.
+
+    ``model`` is the id actually sent upstream; ``model_alias`` is the branded
+    catalog id it was selected as, or None when the two are the same.
 
     Fail-open: any failure is logged and swallowed. Inserts only — never
     flushes or commits. The INSERT rides the caller's own flush/commit, so
@@ -78,6 +97,7 @@ async def record_usage_event(
                 feature=feature,
                 provider=provider,
                 model=model,
+                model_alias=model_alias,
                 key_mode=key_mode,
                 input_tokens=usage.input_tokens if usage else None,
                 output_tokens=usage.output_tokens if usage else None,

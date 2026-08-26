@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.db.models import UsageEvent
 from app.services.llm_service import TokenUsage
-from app.services.usage_service import record_usage_event
+from app.services.usage_service import effective_model_alias, record_usage_event
 
 
 @pytest.mark.asyncio
@@ -33,6 +33,33 @@ async def test_record_usage_event_inserts_row(db_session, test_user):
     assert row.cached_tokens == 5
     assert row.latency_ms == 1234
     assert row.status == "ok"
+    # Unaliased model: nothing extra to attribute it to.
+    assert row.model_alias is None
+
+
+@pytest.mark.asyncio
+async def test_record_usage_event_keeps_alias_and_upstream_apart(db_session, test_user):
+    """`model` is what the provider was sent; `model_alias` is what was picked.
+
+    Once PaperSmart is re-pointable from /admin, collapsing the two would make
+    "what did PaperSmart cost us" unanswerable the moment it moves.
+    """
+    await record_usage_event(
+        db_session,
+        user_id=test_user.id,
+        feature="chat",
+        provider="opencode",
+        model="glm-5.3",
+        model_alias="paper-smart",
+        key_mode="app",
+        usage=TokenUsage(input_tokens=1, output_tokens=2),
+        latency_ms=10,
+    )
+    await db_session.flush()
+
+    row = (await db_session.execute(select(UsageEvent))).scalar_one()
+    assert row.model == "glm-5.3"
+    assert row.model_alias == "paper-smart"
 
 
 @pytest.mark.asyncio
@@ -122,3 +149,22 @@ async def test_record_usage_event_never_commits():
     assert len(session.added) == 1
     assert session.commits == 0
     assert session.flushes == 0
+
+
+class _Svc:
+    def __init__(self, alias):
+        self.last_model_alias = alias
+
+
+def test_effective_model_alias_reads_the_service_attribute():
+    assert effective_model_alias(_Svc("paper-smart")) == "paper-smart"
+    assert effective_model_alias(_Svc(None)) is None
+
+
+def test_effective_model_alias_survives_a_mock_llm_service():
+    """The wiring suites pass MagicMock LLM services; a mock attribute is not
+    a model id and must never reach the column."""
+    from unittest.mock import MagicMock
+
+    assert effective_model_alias(MagicMock()) is None
+    assert effective_model_alias(object()) is None

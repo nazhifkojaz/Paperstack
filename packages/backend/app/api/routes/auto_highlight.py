@@ -44,6 +44,7 @@ from app.services.quota_service import quota_service
 from app.services.usage_service import (
     UsageFeature,
     effective_model,
+    effective_model_alias,
     record_usage_event,
 )
 
@@ -660,6 +661,7 @@ async def _record_llm_usage(
                 feature=feature,
                 provider=provider,
                 model=effective_model(llm_svc, provider, model) or "unknown",
+                model_alias=effective_model_alias(llm_svc),
                 key_mode=key_mode,
                 usage=usage,
                 latency_ms=latency_ms,

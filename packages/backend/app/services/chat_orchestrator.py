@@ -58,7 +58,11 @@ from app.services.training_log_service import (
     TrainingLogService,
     training_log_service,
 )
-from app.services.usage_service import effective_model, record_usage_event
+from app.services.usage_service import (
+    effective_model,
+    effective_model_alias,
+    record_usage_event,
+)
 from app.services.vector_search_service import vector_search_service
 
 
@@ -607,6 +611,7 @@ class ChatOrchestrator:
                 feature="chat",
                 provider=provider,
                 model=effective_model(self._llm_service, provider, model),
+                model_alias=effective_model_alias(self._llm_service),
                 key_mode=key_mode or "app",
                 usage=getattr(self._llm_service, "last_stream_usage", None)
                 if status == "ok"
@@ -920,6 +925,7 @@ class ChatOrchestrator:
                 feature="chat",
                 provider=provider,
                 model=effective_model(self._llm_service, provider, model),
+                model_alias=effective_model_alias(self._llm_service),
                 key_mode=key_mode or "app",
                 usage=self._llm_service.last_usage if status == "ok" else None,
                 latency_ms=latency_ms,

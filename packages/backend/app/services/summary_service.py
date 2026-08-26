@@ -19,7 +19,11 @@ from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.llm_service import LLMService, SUMMARY_FIELDS
 from app.services.pdf_download_service import pdf_download_service
 from app.services.pdf_text_utils import extract_summary_source_text
-from app.services.usage_service import effective_model, record_usage_event
+from app.services.usage_service import (
+    effective_model,
+    effective_model_alias,
+    record_usage_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +135,7 @@ async def _record_usage(
                 feature="summary",
                 provider=provider,
                 model=effective_model(llm_svc, provider, model) or "unknown",
+                model_alias=effective_model_alias(llm_svc),
                 key_mode=key_mode,
                 usage=usage,
                 latency_ms=latency_ms,
