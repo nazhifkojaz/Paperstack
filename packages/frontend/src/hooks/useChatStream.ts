@@ -10,17 +10,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { streamChat, type ContextChunk, type ChatMessage } from '@/api/chat';
-import { useChatStore } from '@/stores/chatStore';
-
-interface StreamingMessage {
-    id: string;
-    role: 'assistant';
-    content: string;
-    context_chunks: ContextChunk[] | null;
-    isStreaming: boolean;
-    error: string | null;
-}
+import { streamChat, type ChatMessage } from '@/api/chat';
+import { useChatStore, type StreamingMessage } from '@/stores/chatStore';
 
 interface UseChatStreamOptions {
     /** The active conversation ID to send messages to */
@@ -78,6 +69,7 @@ export function useChatStream({
         streamingMessage,
         startStreaming,
         appendToken,
+        appendStep,
         finalizeStreaming,
         streamingFailed,
         clearStreaming: clearStoreStreaming,
@@ -154,8 +146,9 @@ export function useChatStream({
                 message,
                 signal: abortController.signal,
                 onToken: (token) => { appendToken(token); accumulatedContent += token; },
-                onDone: (messageId, chunks, providerFallback) => {
-                    finalizeStreaming(messageId, chunks);
+                onStep: (step) => { appendStep(step); },
+                onDone: ({ messageId, chunks, providerFallback, agentSteps, mode }) => {
+                    finalizeStreaming(messageId, chunks, agentSteps, mode);
                     if (providerFallback) {
                         queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
                     }
@@ -171,6 +164,7 @@ export function useChatStream({
                                 role: 'assistant' as const,
                                 content: accumulatedContent,
                                 context_chunks: chunks,
+                                agent_steps: agentSteps,
                                 created_at: new Date().toISOString(),
                             },
                         ]

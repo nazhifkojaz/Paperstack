@@ -315,7 +315,7 @@ class TestLLMSettings:
             "/v1/settings/llm-preferences",
             json={
                 "conversation_model": "deepseek-v4-flash",
-                "analysis_model": "kimi-k3",
+                "analysis_model": "glm-5.3",
             },
             headers=auth_headers,
         )
@@ -323,7 +323,7 @@ class TestLLMSettings:
         assert resp.status_code == 200
         data = resp.json()
         assert data["conversation_model"] == "deepseek-v4-flash"
-        assert data["analysis_model"] == "kimi-k3"
+        assert data["analysis_model"] == "glm-5.3"
         assert data["openrouter_key_mode"] == "app"
 
     async def test_can_switch_to_app_mode_when_byok_models_are_cleared(

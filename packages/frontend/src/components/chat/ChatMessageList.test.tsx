@@ -256,4 +256,62 @@ describe('ChatMessageList', () => {
       expect(copyButton).not.toBeInTheDocument()
     })
   })
+
+  describe('agent activity trace', () => {
+    const agentSteps = [
+      { n: 1, kind: 'tool_call', tool: 'search_paper', args: { query: 'ablation' }, status: 'running' },
+      { n: 1, kind: 'tool_result', tool: 'search_paper', status: 'ok', summary: '3 chunks, page 4', duration_ms: 210 },
+    ]
+
+    it('renders the trace for messages with agent steps', () => {
+      render(
+        <ChatMessageList
+          messages={[createMockMessage({ agent_steps: agentSteps })]}
+        />
+      )
+
+      expect(screen.getByTestId('agent-steps-trace')).toBeInTheDocument()
+      expect(screen.getByText('Searched')).toBeInTheDocument()
+    })
+
+    it('renders no trace for legacy messages without agent steps', () => {
+      render(<ChatMessageList messages={[createMockMessage()]} />)
+
+      expect(screen.queryByTestId('agent-steps-trace')).not.toBeInTheDocument()
+    })
+
+    it('renders no trace on user messages even if steps are present', () => {
+      render(
+        <ChatMessageList
+          messages={[createMockMessage({ role: 'user', agent_steps: agentSteps })]}
+        />
+      )
+
+      expect(screen.queryByTestId('agent-steps-trace')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('mode badge', () => {
+    it('badges assistant replies that fell back to one-shot', () => {
+      render(
+        <ChatMessageList messages={[createMockMessage({ mode: 'oneshot' })]} />
+      )
+
+      expect(screen.getByText('one-shot')).toBeInTheDocument()
+    })
+
+    it('shows no badge for agent-mode or legacy replies', () => {
+      render(
+        <ChatMessageList
+          messages={[
+            createMockMessage({ id: 'msg-agent', mode: 'agent' }),
+            createMockMessage({ id: 'msg-legacy' }),
+          ]}
+        />
+      )
+
+      expect(screen.queryByText('one-shot')).not.toBeInTheDocument()
+      expect(screen.queryByText('text mode')).not.toBeInTheDocument()
+    })
+  })
 })

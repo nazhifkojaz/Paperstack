@@ -1,15 +1,7 @@
 import { useMemo } from 'react';
 import type { ChatMessage } from '@/api/chat';
+import type { StreamingMessage } from '@/stores/chatStore';
 import type { ChatMessageProps } from '@/components/chat/ChatMessageList';
-
-interface StreamingMessage {
-  id: string;
-  role: 'assistant';
-  content: string;
-  context_chunks: ChatMessage['context_chunks'];
-  isStreaming: boolean;
-  error: string | null;
-}
 
 export function useChatMessages(
   history: ChatMessage[],
@@ -29,6 +21,11 @@ export function useChatMessages(
               context_chunks: streamingMessage.isStreaming
                 ? null
                 : streamingMessage.context_chunks,
+              agent_steps:
+                streamingMessage.agent_steps.length > 0
+                  ? streamingMessage.agent_steps
+                  : null,
+              mode: streamingMessage.mode,
               isStreaming: streamingMessage.isStreaming,
               error: streamingMessage.error,
             },

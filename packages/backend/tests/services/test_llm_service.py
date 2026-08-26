@@ -449,3 +449,238 @@ class TestStreamLlm:
         with pytest.raises(ValueError, match="Unknown provider"):
             async for _ in svc.stream_llm("gemini", "sys", [], "key"):
                 pass
+
+
+def _http_error(status_code: int) -> MagicMock:
+    """A response whose raise_for_status raises (what _handle_http_error eats)."""
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.text = f"HTTP {status_code}"
+    resp.raise_for_status = MagicMock(
+        side_effect=httpx.HTTPStatusError(
+            str(status_code), request=MagicMock(), response=resp
+        )
+    )
+    return resp
+
+
+def _tool_call_response(
+    tool_calls: list[dict] | None = None,
+    content: str | None = None,
+    usage: dict | None = None,
+) -> MagicMock:
+    """An OpenAI-compatible non-streaming response carrying tool_calls."""
+    message: dict = {"role": "assistant", "content": content}
+    if tool_calls is not None:
+        message["tool_calls"] = tool_calls
+    body: dict = {"choices": [{"message": message}]}
+    if usage is not None:
+        body["usage"] = usage
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.raise_for_status = MagicMock()
+    resp.json.return_value = body
+    return resp
+
+
+def _fn_call(call_id: str, name: str, arguments: str) -> dict:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
+class TestCallLlmWithTools:
+    TOOLS = [
+        {
+            "type": "function",
+            "function": {
+                "name": "search_paper",
+                "description": "search",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+
+    async def test_tool_calls_parsed_with_dict_arguments(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(
+            return_value=_tool_call_response(
+                tool_calls=[
+                    _fn_call("call-1", "search_paper", '{"query": "attention"}')
+                ],
+                usage={"prompt_tokens": 10, "completion_tokens": 5},
+            )
+        )
+        svc = LLMService(http_client=mock_client)
+
+        result = await svc.call_llm_with_tools(
+            "openrouter",
+            system_prompt="sys",
+            messages=[{"role": "user", "content": "q"}],
+            tools=self.TOOLS,
+            api_key="key",
+            model="qwen/qwen3.7-plus",
+        )
+
+        assert result.content is None
+        assert len(result.tool_calls) == 1
+        call = result.tool_calls[0]
+        assert call.id == "call-1"
+        assert call.name == "search_paper"
+        assert call.arguments == {"query": "attention"}
+        # raw_message echoes the provider's own tool_calls block (string args).
+        assert result.raw_message["tool_calls"][0]["function"]["arguments"] == (
+            '{"query": "attention"}'
+        )
+        assert svc.last_usage is not None
+        assert svc.last_usage.input_tokens == 10
+        assert svc.last_model == "qwen/qwen3.7-plus"
+
+    async def test_payload_carries_tools_and_system_message(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(
+            return_value=_tool_call_response(content="plain answer")
+        )
+        svc = LLMService(http_client=mock_client)
+
+        await svc.call_llm_with_tools(
+            "openrouter",
+            system_prompt="agent sys",
+            messages=[{"role": "user", "content": "q"}],
+            tools=self.TOOLS,
+            api_key="key",
+            model="qwen/qwen3.7-plus",
+        )
+
+        body = mock_client.post.call_args[1]["json"]
+        assert body["tools"] == self.TOOLS
+        assert body["tool_choice"] == "auto"
+        assert body["messages"][0] == {"role": "system", "content": "agent sys"}
+        assert mock_client.post.call_args[0][0] == (
+            "https://openrouter.ai/api/v1/chat/completions"
+        )
+
+    async def test_plain_content_without_tool_calls(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(
+            return_value=_tool_call_response(content="final text")
+        )
+        svc = LLMService(http_client=mock_client)
+
+        result = await svc.call_llm_with_tools(
+            "opencode",
+            system_prompt="sys",
+            messages=[],
+            tools=self.TOOLS,
+            api_key="key",
+            model="glm-5.3",
+        )
+
+        assert result.content == "final text"
+        assert result.tool_calls == []
+
+    async def test_malformed_arguments_become_empty_dict(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(
+            return_value=_tool_call_response(
+                tool_calls=[_fn_call("call-1", "search_paper", "{not json")]
+            )
+        )
+        svc = LLMService(http_client=mock_client)
+
+        result = await svc.call_llm_with_tools(
+            "opencode",
+            system_prompt="sys",
+            messages=[],
+            tools=self.TOOLS,
+            api_key="key",
+        )
+
+        assert result.tool_calls[0].arguments == {}
+
+    async def test_error_body_raises_provider_error(self):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status = MagicMock()
+        resp.json.return_value = {"error": {"message": "tools unsupported"}}
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=resp)
+        svc = LLMService(http_client=mock_client)
+
+        with pytest.raises(LLMProviderError, match="tools unsupported"):
+            await svc.call_llm_with_tools(
+                "openrouter",
+                system_prompt="sys",
+                messages=[],
+                tools=self.TOOLS,
+                api_key="key",
+            )
+
+    async def test_opencode_rate_limit_retries_on_fallback_model(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(
+            side_effect=[
+                _http_error(429),
+                _tool_call_response(content="fallback answer"),
+            ]
+        )
+        svc = LLMService(http_client=mock_client)
+
+        result = await svc.call_llm_with_tools(
+            "opencode",
+            system_prompt="sys",
+            messages=[],
+            tools=self.TOOLS,
+            api_key="key",
+            model="deepseek-v4-flash",
+        )
+
+        assert result.content == "fallback answer"
+        assert svc.last_model == "ox-alpha-free"
+        assert mock_client.post.await_count == 2
+        second_body = mock_client.post.call_args[1]["json"]
+        assert second_body["model"] == "ox-alpha-free"
+
+    async def test_opencode_client_error_does_not_fallback(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[_http_error(400)])
+        svc = LLMService(http_client=mock_client)
+
+        with pytest.raises(LLMProviderError):
+            await svc.call_llm_with_tools(
+                "opencode",
+                system_prompt="sys",
+                messages=[],
+                tools=self.TOOLS,
+                api_key="key",
+            )
+        assert mock_client.post.await_count == 1
+
+    async def test_openrouter_rate_limit_propagates_without_fallback(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[_http_error(429)])
+        svc = LLMService(http_client=mock_client)
+
+        with pytest.raises(LLMRateLimitError):
+            await svc.call_llm_with_tools(
+                "openrouter",
+                system_prompt="sys",
+                messages=[],
+                tools=self.TOOLS,
+                api_key="key",
+            )
+        assert mock_client.post.await_count == 1
+
+    async def test_unknown_provider_raises(self):
+        svc = LLMService(http_client=AsyncMock())
+        with pytest.raises(ValueError, match="Unknown provider"):
+            await svc.call_llm_with_tools(
+                "gemini",
+                system_prompt="sys",
+                messages=[],
+                tools=[],
+                api_key="key",
+            )

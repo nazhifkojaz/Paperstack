@@ -121,6 +121,12 @@ class LLMModelConfig(Base):
     is_provider_default: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # Verified native tool-calling support (agent harness). Seeded from the
+    # smoke script's verdicts; editable from /admin. Models without it stay on
+    # the one-shot RAG path.
+    supports_tools: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
@@ -722,6 +728,9 @@ class ChatMessage(Base):
     context_chunks: Mapped[Optional[list[ContextChunkDict]]] = mapped_column(
         JSONB
     )  # [{chunk_id, page_number, snippet}]
+    # Agent-harness activity trace for this reply (tool_call / tool_result /
+    # grounding_nudge / budget_exhausted records). Null = one-shot message.
+    agent_steps: Mapped[Optional[list[dict]]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )

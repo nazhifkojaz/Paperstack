@@ -88,6 +88,7 @@ def _row_to_entry(row: LLMModelConfig) -> ModelEntry:
         "label": row.label,
         "description": row.description,
         "requires_byok": row.requires_byok,
+        "supports_tools": row.supports_tools,
         "provider": row.provider,
         "enabled": row.enabled,
         "min_tier": row.min_tier,
@@ -293,6 +294,20 @@ class ConfigService:
 
     def selectable_model_ids_for_tier(self, tier: str) -> frozenset[str]:
         return frozenset(str(m["id"]) for m in self.models_for_tier(tier))
+
+    def model_supports_tools(self, model_id: str | None) -> bool:
+        """Whether a model id speaks native tool calling.
+
+        Unknown ids (including None) return False: the agent loop must never
+        gate on a model the catalog does not vouch for. Synchronous like every
+        catalog read — the loop has no session to refresh with.
+        """
+        if not model_id:
+            return False
+        for model in self.models():
+            if str(model["id"]) == model_id:
+                return bool(model.get("supports_tools"))
+        return False
 
     def default_model_for(self, provider: str) -> str:
         """Default model id for a provider.

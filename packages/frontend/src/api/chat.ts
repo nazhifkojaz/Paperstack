@@ -25,11 +25,32 @@ export interface ContextChunk {
     section_level?: number;
 }
 
+/**
+ * One record of the agent harness's activity trace.
+ * kind: 'tool_call' | 'tool_result' | 'grounding_nudge' | 'budget_exhausted'
+ *       | 'intent_gate' — open set, unknown kinds must render harmlessly.
+ * status: 'running' | 'ok' | 'error' | 'short_circuit'.
+ */
+export interface AgentStep {
+    n: number;
+    kind: string;
+    status: string;
+    tool?: string;
+    args?: Record<string, unknown>;
+    summary?: string;
+    duration_ms?: number;
+}
+
+/** How the reply was produced; anything but 'agent' is a fallback worth badging. */
+export type ChatMode = 'agent' | 'agent_text' | 'oneshot';
+
 export interface ChatMessage {
     id: string;
     role: 'user' | 'assistant';
     content: string;
     context_chunks: ContextChunk[] | null;
+    /** Agent-harness activity trace; null on one-shot / legacy messages. */
+    agent_steps?: AgentStep[] | null;
     created_at: string;
 }
 
@@ -166,11 +187,22 @@ export const useParaphraseAnnotation = () => {
     });
 };
 
+export interface StreamDone {
+    messageId: string;
+    chunks: ContextChunk[];
+    providerFallback: boolean;
+    /** Full step records from the agent run; null on legacy/one-shot streams. */
+    agentSteps: AgentStep[] | null;
+    /** Reply mode from the typed protocol; null on legacy streams. */
+    mode: ChatMode | null;
+}
+
 export async function streamChat(params: {
     conversationId: string;
     message: string;
     onToken: (token: string) => void;
-    onDone: (messageId: string, chunks: ContextChunk[], providerFallback: boolean) => void;
+    onStep?: (step: AgentStep) => void;
+    onDone: (done: StreamDone) => void;
     onError: (err: Error) => void;
     signal?: AbortSignal;
 }): Promise<void> {
@@ -211,20 +243,33 @@ export async function streamChat(params: {
         buffer = parts.pop()!;
         for (const part of parts) {
             if (!part.startsWith('data: ')) continue;
+            let data: Record<string, unknown>;
             try {
-                const data = JSON.parse(part.slice(6));
-                if (data.error) {
-                    params.onError(new Error(data.error));
-                    return;
-                }
-                if (data.token) params.onToken(data.token);
-                if (data.done) params.onDone(
-                    data.message_id,
-                    data.context_chunks ?? [],
-                    data.provider_fallback ?? false,
-                );
+                data = JSON.parse(part.slice(6));
             } catch {
                 // malformed SSE line — skip
+                continue;
+            }
+            // `type` is authoritative on the agent path; token/done/error also
+            // mirror their legacy keys, so those branches serve both protocols.
+            // Step events exist only typed — legacy streams never emit them.
+            if (data.type === 'step') {
+                if (data.step) params.onStep?.(data.step as AgentStep);
+                continue;
+            }
+            if (data.error) {
+                params.onError(new Error(String(data.error)));
+                return;
+            }
+            if (data.token) params.onToken(data.token as string);
+            if (data.done) {
+                params.onDone({
+                    messageId: data.message_id as string,
+                    chunks: (data.context_chunks as ContextChunk[] | undefined) ?? [],
+                    providerFallback: (data.provider_fallback as boolean | undefined) ?? false,
+                    agentSteps: (data.agent_steps as AgentStep[] | undefined) ?? null,
+                    mode: (data.mode as ChatMode | undefined) ?? null,
+                });
             }
         }
     }

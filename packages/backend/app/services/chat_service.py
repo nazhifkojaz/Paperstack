@@ -35,6 +35,10 @@ SYSTEM_PROMPT = (
     "\n- Use bullet points (-) for lists, never numbered lists."
     "\n- Bold key terms inline only, never use bold for section headings."
     "\n- Keep paragraphs short (2-3 sentences max)."
+    "\n\nIf the message mixes questions this context can answer with questions it "
+    "cannot, answer the supported parts with citations and give a one-line "
+    "redirect for the rest — do not answer the out-of-scope parts from general "
+    "knowledge."
 )
 
 COLLECTION_SYSTEM_PROMPT = (
@@ -58,6 +62,10 @@ COLLECTION_SYSTEM_PROMPT = (
     "\n- Use bullet points (-) for lists, never numbered lists."
     "\n- Bold key terms inline only, never use bold for section headings."
     "\n- Keep paragraphs short (2-3 sentences max)."
+    "\n\nIf the message mixes questions this context can answer with questions it "
+    "cannot, answer the supported parts with citations and give a one-line "
+    "redirect for the rest — do not answer the out-of-scope parts from general "
+    "knowledge."
 )
 
 CONTEXT_WINDOW = 10  # maximum number of past messages sent as conversation history
@@ -180,9 +188,14 @@ class ChatService:
                 page_label = f"Pages {c['page_number']}-{end_page}"
             else:
                 page_label = f"Page {c['page_number']}"
-            header = f"[{page_label}]"
+            # Collection excerpts carry their paper title; single-paper ones
+            # do not, and get the bare page label they always had.
+            label = (
+                f"{c['pdf_title']}, {page_label}" if c.get("pdf_title") else page_label
+            )
+            header = f"[{label}]"
             if c.get("section_title"):
-                header = f"[{page_label} · {c['section_title']}]"
+                header = f"[{label} · {c['section_title']}]"
             chunk_text = f"{header}\n{c['content']}"
             chunk_tokens = _count_tokens(chunk_text)
 

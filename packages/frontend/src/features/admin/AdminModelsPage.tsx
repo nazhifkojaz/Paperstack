@@ -149,6 +149,7 @@ export function AdminModelsPage() {
                                                 <Th className="w-40">Availability</Th>
                                                 <Th className="w-28">Enabled</Th>
                                                 <Th className="w-28">Default</Th>
+                                                <Th className="w-28">Tools</Th>
                                                 <Th className="w-14" />
                                             </tr>
                                         </GridHead>
@@ -249,6 +250,19 @@ export function AdminModelsPage() {
                                                                 Make default
                                                             </button>
                                                         )}
+                                                    </Td>
+                                                    <Td>
+                                                        <Switch
+                                                            checked={model.supports_tools}
+                                                            aria-label={`${
+                                                                model.supports_tools
+                                                                    ? 'Disable tool calling for'
+                                                                    : 'Enable tool calling for'
+                                                            } ${model.label}`}
+                                                            onCheckedChange={(supports_tools) =>
+                                                                update.mutate({ id: model.id, supports_tools })
+                                                            }
+                                                        />
                                                     </Td>
                                                     <Td>
                                                         <button

@@ -87,6 +87,77 @@ def _parse_highlights_json(raw_response: str | None) -> list[HighlightDict]:
     return highlights
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    """One parsed function call from an assistant message."""
+
+    id: str
+    name: str
+    arguments: dict
+
+
+@dataclass(frozen=True)
+class ToolCallResponse:
+    """A non-streaming completion that may carry tool calls."""
+
+    content: str | None
+    tool_calls: list[ToolCall]
+    # The assistant message exactly as the provider emitted it. Callers echo
+    # it verbatim before the role:"tool" responses — providers validate the
+    # tool_calls block against what they themselves produced.
+    raw_message: dict
+
+
+def _parse_tool_arguments(raw: Any) -> dict:
+    """Coerce a provider's tool_call arguments (usually a JSON string) to a dict.
+
+    Malformed arguments become {} rather than an exception: the agent loop
+    feeds the failure back to the model as an error tool result instead of
+    killing the run. Uses the same literal-newline sanitize-and-retry as the
+    other JSON parsers here.
+    """
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        sanitized = re.sub(r'(?<=[^\\])\n(?=[^"]*")', " ", raw)
+        try:
+            parsed = json.loads(sanitized)
+        except json.JSONDecodeError:
+            logger.warning("Unparseable tool_call arguments: %.80s", raw)
+            return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _parse_tool_call_response(message: Any) -> ToolCallResponse:
+    """Parse choices[0].message into ToolCallResponse; never raises."""
+    if not isinstance(message, dict):
+        return ToolCallResponse(content=None, tool_calls=[], raw_message={})
+    calls: list[ToolCall] = []
+    for call in message.get("tool_calls") or []:
+        if not isinstance(call, dict):
+            continue
+        fn = call.get("function") or {}
+        calls.append(
+            ToolCall(
+                id=str(call.get("id") or ""),
+                name=str(fn.get("name") or "") if isinstance(fn, dict) else "",
+                arguments=_parse_tool_arguments(
+                    fn.get("arguments") if isinstance(fn, dict) else None
+                ),
+            )
+        )
+    content = message.get("content")
+    return ToolCallResponse(
+        content=content if isinstance(content, str) else None,
+        tool_calls=calls,
+        raw_message=message,
+    )
+
+
 def _make_error_checker(provider: str) -> Callable[[dict], None]:
     """Build a pre-check that raises on 200-with-error-body responses."""
 
@@ -588,6 +659,108 @@ class LLMService:
                 )
                 return await self.call_opencode(
                     system_prompt, user_prompt, api_key, model=fallback
+                )
+        raise ValueError(f"Unknown provider: {provider}")
+
+    # --- Native tool calling (agent loop rounds) ---
+
+    async def _call_chat_with_tools(
+        self,
+        *,
+        url: str,
+        provider_name: str,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        tools: list[dict],
+        api_key: str,
+        model: str,
+    ) -> ToolCallResponse:
+        """One non-streaming OpenAI-compatible chat/completions call with tools.
+
+        Both providers speak the same protocol, so one request builder covers
+        them; only the endpoint and the error pre-check differ. Usage lands in
+        ``self.last_usage`` via ``_call_provider`` as usual.
+        """
+        self.last_model = model
+        message = await self._call_provider(
+            url=url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json_body={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    *messages,
+                ],
+                "temperature": 0.2,
+                "tools": tools,
+                "tool_choice": "auto",
+            },
+            extract_fn=lambda d: d["choices"][0]["message"],
+            provider_name=provider_name,
+            pre_check_fn=(
+                _check_openrouter_error
+                if provider_name == "openrouter"
+                else _check_opencode_error
+            ),
+        )
+        return _parse_tool_call_response(message)
+
+    async def call_llm_with_tools(
+        self,
+        provider: str,
+        *,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        tools: list[dict],
+        api_key: str,
+        model: str | None = None,
+    ) -> ToolCallResponse:
+        """Provider dispatch for non-streaming tool-calling rounds.
+
+        OpenCode rounds retry once on settings.OPENCODE_FALLBACK_MODEL when
+        rate-limited, timed out, or 5xxed — same ladder as call_llm.
+        """
+        self.last_model = None
+        if provider == "openrouter":
+            return await self._call_chat_with_tools(
+                url=f"{OPENROUTER_BASE_URL}/chat/completions",
+                provider_name="openrouter",
+                system_prompt=system_prompt,
+                messages=messages,
+                tools=tools,
+                api_key=api_key,
+                model=model or default_model_for("openrouter"),
+            )
+        if provider == "opencode":
+            primary = model or default_model_for("opencode")
+            try:
+                return await self._call_chat_with_tools(
+                    url=f"{OPENCODE_BASE_URL}/chat/completions",
+                    provider_name="opencode",
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    tools=tools,
+                    api_key=api_key,
+                    model=primary,
+                )
+            except (LLMRateLimitError, LLMProviderError) as exc:
+                fallback = settings.OPENCODE_FALLBACK_MODEL
+                if not (fallback and fallback != primary and _should_fall_back(exc)):
+                    raise
+                logger.warning(
+                    "OpenCode %s tool round failed (%s); retrying on fallback %s",
+                    primary,
+                    exc,
+                    fallback,
+                )
+                return await self._call_chat_with_tools(
+                    url=f"{OPENCODE_BASE_URL}/chat/completions",
+                    provider_name="opencode",
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    tools=tools,
+                    api_key=api_key,
+                    model=fallback,
                 )
         raise ValueError(f"Unknown provider: {provider}")
 

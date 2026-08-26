@@ -91,6 +91,7 @@ def model_snapshot(row: Any) -> dict[str, Any]:
         "min_tier": row.min_tier,
         "sort_order": row.sort_order,
         "is_provider_default": row.is_provider_default,
+        "supports_tools": row.supports_tools,
     }
 
 

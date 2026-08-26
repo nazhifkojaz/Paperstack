@@ -44,6 +44,8 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     context_chunks: Optional[list[ContextChunkResponse]] = None
+    # Agent-harness activity trace; null on one-shot messages.
+    agent_steps: Optional[list[dict[str, Any]]] = None
     created_at: datetime
 
 

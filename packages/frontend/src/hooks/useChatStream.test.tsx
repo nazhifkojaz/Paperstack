@@ -60,7 +60,13 @@ describe('useChatStream', () => {
     mockedStreamChat.mockImplementation(async (params) => {
       params.onToken('The answer ')
       params.onToken('streams.')
-      params.onDone('assistant-1', chunks, true)
+      params.onDone({
+        messageId: 'assistant-1',
+        chunks,
+        providerFallback: true,
+        agentSteps: null,
+        mode: null,
+      })
     })
 
     const { result } = renderHook(
@@ -112,6 +118,50 @@ describe('useChatStream', () => {
     ])
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['auto-highlight-quota'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['chat-history', 'conversation-1'] })
+  })
+
+  it('accumulates agent steps while streaming and stores the authoritative trace on done', async () => {
+    const { queryClient, wrapper } = createWrapper()
+    const callStep = { n: 1, kind: 'tool_call', tool: 'search_paper', args: { query: 'ablation' }, status: 'running' }
+    const resultStep = { n: 1, kind: 'tool_result', tool: 'search_paper', status: 'ok', summary: '3 chunks, page 4', duration_ms: 210 }
+
+    mockedStreamChat.mockImplementation(async (params) => {
+      params.onStep?.(callStep)
+      expect(useChatStore.getState().streamingMessage?.agent_steps).toEqual([callStep])
+      params.onStep?.(resultStep)
+      params.onToken('Grounded answer.')
+      params.onDone({
+        messageId: 'assistant-2',
+        chunks: [],
+        providerFallback: false,
+        agentSteps: [callStep, resultStep],
+        mode: 'agent',
+      })
+    })
+
+    const { result } = renderHook(
+      () => useChatStream({ conversationId: 'conversation-1' }),
+      { wrapper },
+    )
+
+    await act(async () => {
+      await result.current.handleSend('What does the ablation show?')
+    })
+
+    expect(useChatStore.getState().streamingMessage).toMatchObject({
+      id: 'assistant-2',
+      agent_steps: [callStep, resultStep],
+      mode: 'agent',
+      isStreaming: false,
+    })
+    const history = queryClient.getQueryData<ChatMessage[]>([
+      'chat-history',
+      'conversation-1',
+    ])
+    expect(history?.[history.length - 1]).toMatchObject({
+      id: 'assistant-2',
+      agent_steps: [callStep, resultStep],
+    })
   })
 
   it('surfaces index errors without marking the stream as a generic failure', async () => {
