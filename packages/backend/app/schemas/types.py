@@ -13,6 +13,9 @@ class ChunkDict(TypedDict, total=False):
     end_page_number: int
     section_title: str
     section_level: int
+    # Set for collection-scoped context, where each excerpt must name its
+    # paper for the prompt's [Short Title, p.N] citation contract to work.
+    pdf_title: str
 
 
 class PaperMetadata(TypedDict, total=False):

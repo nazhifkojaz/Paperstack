@@ -28,6 +28,8 @@ from app.db.models import (
     Citation,
     Collection,
     Pdf,
+    PdfChunk,
+    PdfCollection,
     User,
 )
 from app.core.config import settings
@@ -49,6 +51,7 @@ from app.services.exceptions import (
 from app.services.indexing_service import IndexingService, get_indexing_service
 from app.services.llm_service import LLMService, default_model_for
 from app.services.pdf_download_service import pdf_download_service
+from app.services.quota_service import quota_service
 from app.services.training_log_service import (
     ScopeType,
     TrainingLogContext,
@@ -60,6 +63,28 @@ from app.services.vector_search_service import vector_search_service
 
 
 logger = logging.getLogger(__name__)
+
+
+def _generation_config(key_mode: str | None) -> dict:
+    """The route's generation_config, rebuilt from the key mode it derived it from.
+
+    Agent replies log into the same training table as classic ones, so leaving
+    is_in_house off them would silently split any dataset that filters on it.
+    """
+    return {"is_in_house": (key_mode or "app") == "app"}
+
+
+def _format_agent_notes(notes: list[dict]) -> str:
+    """Render non-chunk tool observations as context excerpts.
+
+    Metadata and paper-list lookups answer a question outright but return no
+    passages, so they need their own place in the assembled context — without
+    it, a run that answered by looking something up would compose over nothing
+    and report that the answer is not in the context.
+    """
+    return "\n\n---\n\n".join(
+        f"[Lookup: {n['tool']}]\n{n['content']}" for n in notes if n.get("content")
+    )
 
 
 @dataclass
@@ -448,7 +473,14 @@ class ChatOrchestrator:
                     "section_title": chunk.section_title,
                     "section_level": chunk.section_level,
                     "retrieval_rank": retrieval_rank,
-                    "retrieval_score": float(getattr(chunk, "score", 0.0) or 0.0),
+                    # None, not 0.0: page reads are never scored against the
+                    # query, and recording them as zero-relevance would be as
+                    # wrong for a downstream reranker as recording them as 1.0.
+                    "retrieval_score": (
+                        float(chunk.score)
+                        if getattr(chunk, "score", None) is not None
+                        else None
+                    ),
                     "content": content,
                     "snippet": content[:200],
                     "included_in_prompt": prompt_rank is not None,
@@ -456,6 +488,23 @@ class ChatOrchestrator:
                 }
             )
         return payload
+
+    def _agent_retrieval_config(
+        self, *, scope_type: str, top_k: int, steps: int
+    ) -> dict:
+        """Agent counterpart to _retrieval_config, same keys plus the step count.
+
+        Training rows from both paths land in one table, so anything that
+        filters or joins on the classic keys has to find them here too.
+        """
+        return {
+            "scope_type": scope_type,
+            "top_k": top_k,
+            "mode": "agent",
+            "steps": steps,
+            "hybrid_semantic_weight": settings.HYBRID_SEMANTIC_WEIGHT,
+            "hybrid_keyword_weight": settings.HYBRID_KEYWORD_WEIGHT,
+        }
 
     def _retrieval_config(
         self,
@@ -759,6 +808,23 @@ class ChatOrchestrator:
             col_row = col_result.scalar_one_or_none()
             if not col_row:
                 raise ValueError("Collection not found.")
+
+            # Same guard prepare_context applies on the one-shot path. Without
+            # it the loop searches an empty collection, gets an honest zero
+            # results, and streams a confident "not covered by these papers"
+            # instead of the 422 that tells the user to index.
+            indexed = await db.execute(
+                select(PdfChunk.id)
+                .join(PdfCollection, PdfCollection.pdf_id == PdfChunk.pdf_id)
+                .where(
+                    PdfCollection.collection_id == collection_id,
+                    PdfChunk.user_id == user.id,
+                )
+                .limit(1)
+            )
+            if indexed.scalar_one_or_none() is None:
+                raise ValueError("No indexed PDFs found in this collection.")
+
             return AgentScope(
                 scope_type="collection",
                 scope_label=f'the collection "{col_row.name}"',
@@ -811,6 +877,7 @@ class ChatOrchestrator:
                     db=db,
                     scope=scope,
                     summary=gate_summary,
+                    kind="intent_gate",
                 ):
                     yield event
                 return
@@ -828,7 +895,21 @@ class ChatOrchestrator:
             registry=build_chat_tool_registry(),
         )
 
+        # The route reserved exactly one quota unit before the stream opened;
+        # every provider call after the first has to be settled as it happens,
+        # or one unit buys the whole multi-call run.
+        provider_calls = 0
+
+        async def _charge_extra_call() -> None:
+            if user_id is None or (key_mode or "app") != "app":
+                return  # BYOK spends the user's own key, not the quota
+            await quota_service.settle_extra_usage(user_id, db, "chat", tier=user.tier)
+
         async def _usage_callback(*, status: str, latency_ms: int) -> None:
+            nonlocal provider_calls
+            provider_calls += 1
+            if provider_calls > 1:
+                await _charge_extra_call()
             if user_id is None:
                 return
             # Fail-open by contract (record_usage_event never raises); one row
@@ -879,6 +960,7 @@ class ChatOrchestrator:
                 "Agent loop failed for conversation %s; falling back to one-shot RAG",
                 conversation_id,
             )
+            await _charge_extra_call()  # the rescue reply is its own call
             async for event in self._oneshot_fallback(
                 query=query,
                 history=history,
@@ -900,6 +982,7 @@ class ChatOrchestrator:
         result = runner.result
         if (
             not result.chunks
+            and not result.notes
             and result.grounding_calls == 0
             and settings.AGENT_REQUIRE_GROUNDING
         ):
@@ -912,6 +995,7 @@ class ChatOrchestrator:
                 scope=scope,
                 steps=result.steps or None,
                 summary="no grounded context after agent run",
+                kind="ungrounded_finalize",
             ):
                 yield event
             return
@@ -922,25 +1006,65 @@ class ChatOrchestrator:
         # by this paper" reply instead of a misleading off-topic redirect.
         # With the gate disabled, an ungrounded finalize lands here too,
         # respecting the operator's choice to allow tool-free answers.
-        async for event in self._stream_grounded_reply(
-            query=query,
-            history=history,
-            conversation_id=conversation_id,
-            pdf_id=pdf_id,
-            collection_id=collection_id,
-            user=user,
-            db=db,
-            provider=provider,
-            api_key=api_key,
-            model=model,
-            user_message_id=user_message_id,
-            user_id=user_id,
-            key_mode=key_mode,
-            scope=scope,
-            chunks=result.chunks,
-            steps=result.steps,
-        ):
-            yield event
+        #
+        # Guarded like the loop above: this method does real work before it
+        # streams anything (context assembly, citation lookups, the training
+        # embedding), and an escape from here would end the SSE body with no
+        # done and no error event, leaving the client spinning forever.
+        await _charge_extra_call()  # the final reply is its own provider call
+        streamed = False
+        try:
+            async for event in self._stream_grounded_reply(
+                query=query,
+                history=history,
+                conversation_id=conversation_id,
+                pdf_id=pdf_id,
+                collection_id=collection_id,
+                user=user,
+                db=db,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                user_message_id=user_message_id,
+                user_id=user_id,
+                key_mode=key_mode,
+                scope=scope,
+                chunks=result.chunks,
+                notes=result.notes,
+                steps=result.steps,
+            ):
+                streamed = streamed or event.get("type") == "token"
+                yield event
+        except Exception:
+            logger.exception(
+                "Grounded reply failed for conversation %s", conversation_id
+            )
+            if streamed:
+                # Tokens are already on the wire; the one-shot rescue would
+                # append a second answer to the first.
+                yield agent_events.error_event(
+                    "Stream interrupted. Please try again.", "stream_error"
+                )
+                return
+            # The rescue re-queries; a database failure here would otherwise
+            # leave the session needing a rollback and fail it too.
+            await self._safe_rollback(db)
+            async for event in self._oneshot_fallback(
+                query=query,
+                history=history,
+                conversation_id=conversation_id,
+                pdf_id=pdf_id,
+                collection_id=collection_id,
+                user=user,
+                db=db,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                user_message_id=user_message_id,
+                user_id=user_id,
+                key_mode=key_mode,
+            ):
+                yield event
 
     async def _intent_gate(
         self,
@@ -997,28 +1121,34 @@ class ChatOrchestrator:
         db: AsyncSession,
         scope: AgentScope,
         summary: str,
+        kind: str,
         steps: list[dict] | None = None,
     ) -> AsyncIterator[dict]:
         """Canned scoped redirect with zero further LLM calls.
 
-        Used by the intent pre-gate (before any call) and the zero-grounding
-        finalize (after the loop). Persisted like any assistant message so
-        reload shows it; no training log — there was no generation.
+        Used by the intent pre-gate (``kind="intent_gate"``, before any call)
+        and the zero-grounding finalize (``kind="ungrounded_finalize"``, after
+        the loop). The two are different events and must not be reported as
+        one: the trace labels intent_gate "Off-scope question", which is a
+        false account of a run whose model simply never called a tool.
+        Persisted like any assistant message so reload shows it; no training
+        log — there was no generation.
         """
         text = build_scoped_redirect(scope.scope_label)
         message_id = uuid.uuid4()
-        gate_steps = (
-            steps
-            if steps
-            else [
-                {
-                    "n": 0,
-                    "kind": "intent_gate",
-                    "status": "short_circuit",
-                    "summary": summary,
-                }
-            ]
-        )
+        # Appended, never substituted: when the loop produced steps they are
+        # the run's history, and the short circuit is what happened at the end
+        # of it. Substituting would drop the reason on exactly the runs where
+        # it explains the most.
+        gate_steps = [
+            *(steps or []),
+            {
+                "n": (steps[-1].get("n", 0) if steps else 0),
+                "kind": kind,
+                "status": "short_circuit",
+                "summary": summary,
+            },
+        ]
         db.add(
             ChatMessage(
                 id=message_id,
@@ -1032,10 +1162,18 @@ class ChatOrchestrator:
         try:
             await db.commit()
         except Exception:
+            # Announcing a message_id for a row that was never written makes
+            # the redirect vanish on the next history refetch, with nothing
+            # shown to explain it. Report the failure instead.
             logger.exception(
                 "Failed to persist short-circuit reply for conversation %s",
                 conversation_id,
             )
+            await self._safe_rollback(db)
+            yield agent_events.error_event(
+                "Stream interrupted. Please try again.", "stream_error"
+            )
+            return
         yield agent_events.token_event(text)
         yield agent_events.done_event(
             message_id=str(message_id),
@@ -1043,6 +1181,14 @@ class ChatOrchestrator:
             agent_steps=gate_steps,
             mode="agent",
         )
+
+    @staticmethod
+    async def _safe_rollback(db: AsyncSession) -> None:
+        """Return the session to a usable state after a failed write."""
+        try:
+            await db.rollback()
+        except Exception:
+            logger.warning("Rollback failed", exc_info=True)
 
     async def _stream_grounded_reply(
         self,
@@ -1063,13 +1209,17 @@ class ChatOrchestrator:
         scope: AgentScope,
         chunks: list[dict],
         steps: list[dict],
+        notes: list[dict] | None = None,
     ) -> AsyncIterator[dict]:
-        """Final answer over the union of tool-retrieved chunks.
+        """Final answer over the union of tool-retrieved chunks and lookups.
 
         Deliberately the same assembly as the one-shot path: dedup/rank →
         build_context_with_metadata → build_messages → stream_and_save — so
         the persisted message, citation payload, and training log are
-        indistinguishable in shape from a classic reply.
+        indistinguishable in shape from a classic reply. That includes the
+        per-excerpt paper title in collection scope, which the collection
+        prompt's [Short Title, p.N] citation contract reads from the context
+        header.
         """
         chunk_objs = [SimpleNamespace(**c) for c in chunks]
         context_input = [
@@ -1079,10 +1229,22 @@ class ChatOrchestrator:
                 "end_page_number": c.end_page_number,
                 "content": c.content,
                 "section_title": c.section_title,
+                # Only collection scope needs it: the single-paper prompt cites
+                # page numbers alone, and its one title is already in the
+                # metadata block.
+                **(
+                    {"pdf_title": getattr(c, "pdf_title", None)}
+                    if collection_id is not None and getattr(c, "pdf_title", None)
+                    else {}
+                ),
             }
             for c in chunk_objs
         ]
         built = self._chat_service.build_context_with_metadata(context_input)
+        context = built.context
+        notes_text = _format_agent_notes(notes or [])
+        if notes_text:
+            context = f"{notes_text}\n\n---\n\n{context}" if context else notes_text
 
         if scope.pdf_row is not None:
             paper_metadata = await self._fetch_pdf_citation(
@@ -1093,7 +1255,7 @@ class ChatOrchestrator:
                 chunk_objs, user, db
             )
         prepared_msgs = await self.build_messages(
-            context=built.context,
+            context=context,
             history=history,
             user_message=query,
             collection_id=collection_id,
@@ -1129,13 +1291,17 @@ class ChatOrchestrator:
                 retrieval_top_k=len(chunks),
                 # v1 logs the final assembled context only; per-step retrieval
                 # traces are a later extension (plan § Persistence).
-                retrieval_config={"mode": "agent", "steps": len(steps)},
-                prompt_context=built.context,
+                retrieval_config=self._agent_retrieval_config(
+                    scope_type=scope.scope_type,
+                    top_k=len(chunks),
+                    steps=len(steps),
+                ),
+                prompt_context=context,
                 system_prompt=prepared_msgs.system_prompt,
                 prompt_messages=prepared_msgs.messages,
                 llm_provider=provider,
                 llm_model=model or default_model_for(provider),
-                generation_config={},
+                generation_config=_generation_config(key_mode),
                 training_eligible=settings.TRAINING_DATA_DEFAULT_ELIGIBLE,
                 consent_version=settings.TRAINING_DATA_CONSENT_VERSION,
             )
@@ -1225,7 +1391,7 @@ class ChatOrchestrator:
                 prompt_messages=prepared_msgs.messages,
                 llm_provider=provider,
                 llm_model=model or default_model_for(provider),
-                generation_config={},
+                generation_config=_generation_config(key_mode),
                 training_eligible=settings.TRAINING_DATA_DEFAULT_ELIGIBLE,
                 consent_version=settings.TRAINING_DATA_CONSENT_VERSION,
             )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date
 from typing import ClassVar, Literal
@@ -13,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.db.models import UserApiKey, UserLLMPreferences, UserUsageQuota
 from app.services.exceptions import QuotaExhaustedError
+
+logger = logging.getLogger(__name__)
 
 
 QuotaFeature = Literal[
@@ -214,6 +217,55 @@ class QuotaService:
             reset_at=row["reset_at"],
             was_reset=row["was_reset"],
         )
+
+    async def settle_extra_usage(
+        self,
+        user_id: UUID,
+        db: AsyncSession,
+        feature: QuotaFeature,
+        units: int = 1,
+        *,
+        tier: str = DEFAULT_TIER,
+    ) -> None:
+        """Charge additional units for a request that made more than one LLM call.
+
+        The route reserves exactly one unit per HTTP request, which held while
+        every feature was one provider call. The agent loop is not: it issues
+        one call per step plus the streamed reply, so without settling up, a
+        single quota unit buys the whole run and the daily allowance stops
+        bounding provider spend at all.
+
+        Floors at zero rather than raising: the calls already happened, so the
+        overspend is bounded to the request in flight and the next one is
+        refused normally. Fail-open by contract — quota accounting must never
+        break a reply that is already streaming. Like check_and_decrement, this
+        flushes and leaves the commit to the caller.
+        """
+        if units < 1:
+            return
+        config = _FEATURES[feature]
+        if self._default_for(feature, tier) < 0:  # unlimited tier
+            return
+        try:
+            await db.execute(
+                text(f"""
+                    UPDATE user_usage_quotas
+                    SET {config.column} = GREATEST(0, {config.column} - :units),
+                        updated_at = now()
+                    WHERE user_id = :user_id
+                      AND reset_at >= (now() AT TIME ZONE 'UTC')::date
+                """),
+                {"user_id": user_id, "units": units},
+            )
+            await db.flush()
+        except Exception:
+            logger.warning(
+                "Failed to settle %d extra %s unit(s) for user %s",
+                units,
+                feature,
+                user_id,
+                exc_info=True,
+            )
 
     async def get_all_quotas(
         self,

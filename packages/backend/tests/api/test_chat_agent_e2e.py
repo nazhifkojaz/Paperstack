@@ -24,10 +24,18 @@ Case matrix (plan § Testing strategy):
      any LLM call, intent_gate step persisted
  13. intent gate on + on-topic similarity → gate passes, loop runs
  14. intent gate search failure → gate fails open, loop runs normally
+ 15. collection scope — excerpts carry their paper title for the
+     [Short Title, p.N] citation contract
+ 16. metadata-only run — a tool that returns facts rather than chunks still
+     reaches the answer context
+ 17. unindexed collection → 422 index error, same as the one-shot path
+ 18. ungrounded finalize → labelled as such, never as the intent gate
+ 19. quota charged per provider call, not once per request
 """
 
 import json
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -36,9 +44,15 @@ from httpx import Response
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.db.models import ChatMessage, PdfChunk, UsageEvent
+from app.db.models import (
+    ChatMessage,
+    PdfChunk,
+    PdfCollection,
+    UsageEvent,
+    UserUsageQuota,
+)
 from app.services.config_service import config_service
-from tests.fixtures import create_test_pdf
+from tests.fixtures import create_test_collection, create_test_pdf
 from tests.helpers import TEST_EMBEDDING, make_resolve_result
 
 OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"
@@ -250,6 +264,47 @@ async def _make_pdf_conversation(client, auth_headers, db_session, test_user):
     return pdf, uuid.UUID(conv_resp.json()["id"])
 
 
+async def _make_collection_conversation(
+    client, auth_headers, db_session, test_user, *, indexed: bool = True
+):
+    """A two-paper collection, optionally with nothing indexed."""
+    collection = await create_test_collection(db_session, user_id=test_user.id)
+    titles = ["Attention Is All You Need", "Retrieval Augmented Generation"]
+    contents = [
+        "the transformer relies entirely on self-attention layers",
+        "retrieval augmented generation grounds answers in fetched passages",
+    ]
+    for i, (title, content) in enumerate(zip(titles, contents)):
+        pdf = await create_test_pdf(
+            db_session,
+            user_id=test_user.id,
+            title=title,
+            filename=f"paper-{i}.pdf",
+        )
+        db_session.add(PdfCollection(pdf_id=pdf.id, collection_id=collection.id))
+        if indexed:
+            db_session.add(
+                PdfChunk(
+                    pdf_id=pdf.id,
+                    user_id=test_user.id,
+                    chunk_index=0,
+                    page_number=i + 1,
+                    end_page_number=i + 1,
+                    content=content,
+                    embedding=TEST_EMBEDDING,
+                    chunk_type="paragraph",
+                )
+            )
+    await db_session.commit()
+
+    conv_resp = await client.post(
+        "/v1/chat/conversations",
+        json={"collection_id": str(collection.id)},
+        headers=auth_headers,
+    )
+    return collection, uuid.UUID(conv_resp.json()["id"])
+
+
 async def _stream(client, auth_headers, conv_id: uuid.UUID, content: str) -> list[dict]:
     response = await client.post(
         f"/v1/chat/conversations/{conv_id}/stream",
@@ -263,6 +318,27 @@ async def _stream(client, auth_headers, conv_id: uuid.UUID, content: str) -> lis
         if part.startswith("data: "):
             events.append(json.loads(part[6:]))
     return events
+
+
+async def _reply(db_session, conv_id: uuid.UUID) -> ChatMessage:
+    """The persisted assistant reply for a conversation.
+
+    Deliberately not ``messages[-1]`` over ``ORDER BY created_at``: the
+    db_session fixture runs each test inside one outer transaction, so
+    PostgreSQL's now() — and therefore every row's created_at — is identical,
+    making that ordering a tie the planner may return either way. It happens to
+    hold for a nearly-empty table and stops holding once earlier tests have
+    filled one.
+    """
+    result = await db_session.execute(
+        select(ChatMessage).where(
+            ChatMessage.conversation_id == conv_id,
+            ChatMessage.role == "assistant",
+        )
+    )
+    replies = result.scalars().all()
+    assert len(replies) == 1, replies
+    return replies[0]
 
 
 def _done(events: list[dict]) -> dict:
@@ -318,16 +394,22 @@ class TestAgentChatE2E:
         assert done["context_chunks"][0]["chunk_id"]
         assert done["context_chunks"][0]["snippet"].startswith("the retrieval pipeline")
 
-        result = await db_session.execute(
-            select(ChatMessage)
-            .where(ChatMessage.conversation_id == conv_id)
-            .order_by(ChatMessage.created_at.asc())
+        roles = (
+            (
+                await db_session.execute(
+                    select(ChatMessage.role).where(
+                        ChatMessage.conversation_id == conv_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
-        messages = result.scalars().all()
-        assert [m.role for m in messages] == ["user", "assistant"]
-        assert messages[1].content == "The pipeline uses hybrid search [p.2]."
-        assert messages[1].agent_steps == steps
-        assert messages[1].context_chunks[0]["chunk_id"]
+        assert sorted(roles) == ["assistant", "user"]
+        reply = await _reply(db_session, conv_id)
+        assert reply.content == "The pipeline uses hybrid search [p.2]."
+        assert reply.agent_steps == steps
+        assert reply.context_chunks[0]["chunk_id"]
 
     async def test_02_multi_question_runs_multiple_searches(
         self, client, auth_headers, db_session, test_user, agent_env, provider
@@ -391,14 +473,9 @@ class TestAgentChatE2E:
         assert tokens.startswith('I\'m tuned to the paper "E2E Paper"')
         assert "methods" in tokens
 
-        result = await db_session.execute(
-            select(ChatMessage)
-            .where(ChatMessage.conversation_id == conv_id)
-            .order_by(ChatMessage.created_at.asc())
-        )
-        messages = result.scalars().all()
-        assert messages[-1].content == tokens
-        assert messages[-1].context_chunks == []
+        reply = await _reply(db_session, conv_id)
+        assert reply.content == tokens
+        assert reply.context_chunks == []
 
     async def test_04_mixed_intent_answers_on_topic_redirects_rest(
         self, client, auth_headers, db_session, test_user, agent_env, provider
@@ -516,14 +593,9 @@ class TestAgentChatE2E:
         assert not [e for e in events if e.get("type") == "step"]
         assert any(e.get("token") == "Classic " for e in events)
 
-        result = await db_session.execute(
-            select(ChatMessage)
-            .where(ChatMessage.conversation_id == conv_id)
-            .order_by(ChatMessage.created_at.asc())
-        )
-        messages = result.scalars().all()
-        assert messages[-1].content == "Classic pipeline answer [p.2]."
-        assert messages[-1].agent_steps is None
+        reply = await _reply(db_session, conv_id)
+        assert reply.content == "Classic pipeline answer [p.2]."
+        assert reply.agent_steps is None
 
     async def test_08_no_tool_model_goes_straight_one_shot(
         self, client, auth_headers, db_session, test_user, agent_env, provider
@@ -666,15 +738,10 @@ class TestAgentChatE2E:
         assert tokens == "This paper doesn't cover that topic."
         assert not tokens.startswith("I'm tuned to")
 
-        result = await db_session.execute(
-            select(ChatMessage)
-            .where(ChatMessage.conversation_id == conv_id)
-            .order_by(ChatMessage.created_at.asc())
-        )
-        messages = result.scalars().all()
-        assert messages[-1].content == tokens
-        assert messages[-1].agent_steps == steps
-        assert messages[-1].context_chunks == []
+        reply = await _reply(db_session, conv_id)
+        assert reply.content == tokens
+        assert reply.agent_steps == steps
+        assert reply.context_chunks == []
 
     async def test_12_intent_gate_short_circuits_before_any_llm_call(
         self,
@@ -710,14 +777,9 @@ class TestAgentChatE2E:
         tokens = "".join(e["token"] for e in events if e.get("token"))
         assert tokens.startswith('I\'m tuned to the paper "E2E Paper"')
 
-        result = await db_session.execute(
-            select(ChatMessage)
-            .where(ChatMessage.conversation_id == conv_id)
-            .order_by(ChatMessage.created_at.asc())
-        )
-        messages = result.scalars().all()
-        assert messages[-1].content == tokens
-        assert messages[-1].agent_steps[0]["kind"] == "intent_gate"
+        reply = await _reply(db_session, conv_id)
+        assert reply.content == tokens
+        assert reply.agent_steps[0]["kind"] == "intent_gate"
 
     async def test_13_intent_gate_passes_on_topic_messages_through(
         self,
@@ -807,3 +869,158 @@ class TestAgentChatE2E:
         done = _done(events)
         assert done["mode"] == "agent"
         assert done["context_chunks"]
+
+    async def test_15_collection_excerpts_carry_their_paper_title(
+        self, client, auth_headers, db_session, test_user, agent_env, provider
+    ):
+        """The collection prompt cites [Short Title, p.N] from the context header."""
+        _setup_http_clients()
+        _, conv_id = await _make_collection_conversation(
+            client, auth_headers, db_session, test_user
+        )
+        provider.non_stream_script = [
+            _tool_round("call-1", "search_collection", {"query": "attention"}),
+            _text_round("Found it."),
+        ]
+
+        resolve_patch, _ = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            events = await _stream(client, auth_headers, conv_id, "What do these say?")
+
+        _ = _done(events)
+        # The streamed round is the final answer; its system prompt carries the
+        # assembled context. Assert on the excerpt *headers* specifically: the
+        # titles also appear in the "## Paper Metadata" block, so a bare
+        # substring check would pass with the citation contract still broken.
+        final_request = [c for c in provider.chat_calls if c.get("stream")][-1]
+        system_prompt = final_request["messages"][0]["content"]
+        context = system_prompt.split("## Context from the papers:")[-1]
+        headers = [line for line in context.splitlines() if line.startswith("[")]
+        assert headers, context
+        assert all(", Page" in h for h in headers), headers
+        assert any(h.startswith("[Attention Is All You Need, Page") for h in headers), (
+            headers
+        )
+
+    async def test_16_metadata_only_run_reaches_the_answer_context(
+        self, client, auth_headers, db_session, test_user, agent_env, provider
+    ):
+        """list_collection_papers returns facts, not chunks — and must survive."""
+        _setup_http_clients()
+        _, conv_id = await _make_collection_conversation(
+            client, auth_headers, db_session, test_user
+        )
+        provider.non_stream_script = [
+            _tool_round("call-1", "list_collection_papers", {}),
+            _text_round("Listed them."),
+        ]
+
+        resolve_patch, _ = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            events = await _stream(
+                client, auth_headers, conv_id, "What papers are in here?"
+            )
+
+        done = _done(events)
+        # Zero chunks, but the lookup still answered the question.
+        assert done["context_chunks"] == []
+        final_request = [c for c in provider.chat_calls if c.get("stream")][-1]
+        system_prompt = final_request["messages"][0]["content"]
+        assert "list_collection_papers" in system_prompt
+        assert "Attention Is All You Need" in system_prompt
+
+    async def test_17_unindexed_collection_returns_the_index_error(
+        self, client, auth_headers, db_session, test_user, agent_env, provider
+    ):
+        """Agent mode must not answer confidently over a collection with no index."""
+        _setup_http_clients()
+        _, conv_id = await _make_collection_conversation(
+            client, auth_headers, db_session, test_user, indexed=False
+        )
+
+        resolve_patch, _ = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            response = await client.post(
+                f"/v1/chat/conversations/{conv_id}/stream",
+                json={"content": "What do these papers say?"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 422
+        # The frontend switches to the index banner on "index" in the detail.
+        assert "index" in response.json()["detail"].lower()
+        assert not provider.chat_calls  # nothing was billed
+
+    async def test_18_ungrounded_finalize_is_not_labelled_intent_gate(
+        self, client, auth_headers, db_session, test_user, agent_env, provider
+    ):
+        """The pre-gate and a tool-free finalize are different events."""
+        _setup_http_clients()
+        _, conv_id = await _make_pdf_conversation(
+            client, auth_headers, db_session, test_user
+        )
+        # Never calls a tool, even after the nudge.
+        provider.non_stream_script = [
+            _text_round("Paris is the capital of France."),
+            _text_round("Still not consulting the paper."),
+        ]
+
+        resolve_patch, _ = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            events = await _stream(
+                client, auth_headers, conv_id, "What is the capital of France?"
+            )
+
+        done = _done(events)
+        kinds = [s["kind"] for s in done["agent_steps"]]
+        assert "ungrounded_finalize" in kinds
+        assert "intent_gate" not in kinds
+        # The loop's own steps survive alongside the reason.
+        assert "grounding_nudge" in kinds
+        assert (
+            done["agent_steps"][-1]["summary"] == "no grounded context after agent run"
+        )
+
+    async def test_19_quota_is_charged_per_provider_call(
+        self, client, auth_headers, db_session, test_user, agent_env, provider
+    ):
+        """One reserved unit must not buy a whole multi-call agent run."""
+        _setup_http_clients()
+        _, conv_id = await _make_pdf_conversation(
+            client, auth_headers, db_session, test_user
+        )
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                chat_uses_remaining=20,
+                reset_at=datetime.now(timezone.utc).date(),
+            )
+        )
+        await db_session.commit()
+
+        provider.non_stream_script = [
+            _tool_round("call-1", "search_paper", {"query": "hybrid search retrieval"}),
+            _text_round("Found it."),
+        ]
+
+        resolve_patch, resolver = _resolve_patch()
+        with resolve_patch, _indexing_patch():
+            events = await _stream(
+                client, auth_headers, conv_id, "How does it retrieve?"
+            )
+        _ = _done(events)
+
+        # The route still reserves exactly one unit up front...
+        assert resolver.await_count == 1
+        # ...but the run made three provider calls (two loop rounds + the
+        # streamed reply), and the two beyond the reservation are settled.
+        assert len(provider.chat_calls) == 3
+        await db_session.refresh(test_user)
+        remaining = (
+            await db_session.execute(
+                select(UserUsageQuota.chat_uses_remaining).where(
+                    UserUsageQuota.user_id == test_user.id
+                )
+            )
+        ).scalar_one()
+        assert remaining == 18  # 20 - 2 extra calls (the resolver is patched)

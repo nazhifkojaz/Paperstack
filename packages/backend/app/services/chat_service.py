@@ -188,9 +188,14 @@ class ChatService:
                 page_label = f"Pages {c['page_number']}-{end_page}"
             else:
                 page_label = f"Page {c['page_number']}"
-            header = f"[{page_label}]"
+            # Collection excerpts carry their paper title; single-paper ones
+            # do not, and get the bare page label they always had.
+            label = (
+                f"{c['pdf_title']}, {page_label}" if c.get("pdf_title") else page_label
+            )
+            header = f"[{label}]"
             if c.get("section_title"):
-                header = f"[{page_label} · {c['section_title']}]"
+                header = f"[{label} · {c['section_title']}]"
             chunk_text = f"{header}\n{c['content']}"
             chunk_tokens = _count_tokens(chunk_text)
 
