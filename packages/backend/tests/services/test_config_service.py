@@ -204,9 +204,9 @@ class TestProviderDefaults:
 @pytest.mark.asyncio
 class TestToolSupport:
     async def test_fallback_catalog_carries_the_smoke_verdicts(self, config_service):
-        # ox-alpha-free is the one OpenCode model verified live by the smoke
-        # script; qwen/qwen3.6-plus is the one verified failure.
-        assert config_service.model_supports_tools("ox-alpha-free") is True
+        # Every Paper* model was verified through its upstream; qwen/qwen3.6-plus
+        # is the one verified failure.
+        assert config_service.model_supports_tools("paper-fast") is True
         assert config_service.model_supports_tools("qwen/qwen3.6-plus") is False
 
     async def test_database_row_overrides_the_fallback(
@@ -239,6 +239,11 @@ class TestToolSupport:
 @pytest.mark.asyncio
 class TestUpstreamAliases:
     """The branded ids users pick vs. the ids the provider is actually sent."""
+
+    async def test_fallback_catalog_maps_the_branded_ids(self, config_service):
+        assert config_service.upstream_model_for("paper-fast") == "deepseek-v4-flash"
+        assert config_service.upstream_model_for("paper-balanced") == "deepseek-v4-pro"
+        assert config_service.upstream_model_for("paper-smart") == "glm-5.3"
 
     async def test_unaliased_and_unknown_ids_pass_straight_through(
         self, config_service
@@ -298,6 +303,11 @@ class TestUpstreamAliases:
 
 @pytest.mark.asyncio
 class TestCreditMultipliers:
+    async def test_fallback_catalog_carries_the_seed_prices(self, config_service):
+        assert config_service.credit_multiplier_for("paper-fast") == 1.0
+        assert config_service.credit_multiplier_for("paper-balanced") == 2.0
+        assert config_service.credit_multiplier_for("paper-smart") == 3.0
+
     async def test_unknown_ids_are_priced_at_the_neutral_weight(self, config_service):
         # The fallback-retry target and anything not in the catalog: charging
         # them at 1.0 is neither a discount nor a penalty.

@@ -206,8 +206,8 @@ class TestLLMSettings:
         assert resp.status_code == 200
         models = {m["id"]: m for m in resp.json()["models"]}
         assert models["anthropic/claude-fable-5"]["requires_byok"] is True
-        assert models["deepseek-v4-pro"]["requires_byok"] is False
-        assert models["ox-alpha-free"]["requires_byok"] is False
+        assert models["paper-fast"]["requires_byok"] is False
+        assert models["paper-smart"]["requires_byok"] is False
 
     async def test_llm_models_requires_authentication(
         self, client: AsyncClient
@@ -314,16 +314,16 @@ class TestLLMSettings:
         resp = await client.patch(
             "/v1/settings/llm-preferences",
             json={
-                "conversation_model": "deepseek-v4-flash",
-                "analysis_model": "glm-5.3",
+                "conversation_model": "paper-fast",
+                "analysis_model": "paper-smart",
             },
             headers=auth_headers,
         )
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["conversation_model"] == "deepseek-v4-flash"
-        assert data["analysis_model"] == "glm-5.3"
+        assert data["conversation_model"] == "paper-fast"
+        assert data["analysis_model"] == "paper-smart"
         assert data["openrouter_key_mode"] == "app"
 
     async def test_can_switch_to_app_mode_when_byok_models_are_cleared(

@@ -70,54 +70,60 @@ def _openrouter_model(
     return _model_entry(model_id, label, description, True, supports_tools)
 
 
-# Free-tier models served through the in-house OpenCode Go subscription.
-# Only Go models that speak the OpenAI chat/completions protocol are listed;
-# Go's /responses- and /messages-style models are out of scope.
+# Free-tier models served through the in-house OpenCode Go subscription,
+# published under branded ids rather than the provider's own.
+#
+# The alias is the contract: `upstream_model` is what actually goes on the
+# wire, so re-pointing PaperSmart at a different Go model is an /admin edit,
+# not a migration of every user preference that named the old id. Users pick
+# a tier of capability; we pick what serves it.
+#
+# `credit_multiplier` weights each model against the shared daily credit
+# budget, which is what makes all three safe to leave on min_tier='free':
+# the heavy ones drain the pool faster instead of being locked away.
 #
 # supports_tools values come from scripts/smoke_tool_calling.py, re-run
-# 2026-08-26 once the subscription's 5-hour usage cap had reset. Every model
-# listed here passed the two-round probe; see the note below on the one Go
-# model deliberately left out.
+# 2026-08-26 against the upstream ids below. Every one passed the two-round
+# probe; see the note after the list on the one Go model deliberately left out.
 FALLBACK_OPENCODE_MODELS: list[ModelEntry] = [
     _opencode_model(
-        "deepseek-v4-flash",
-        "DeepSeek V4 Flash",
-        "DeepSeek's fast V4 Flash model (default)",
+        "paper-fast",
+        "PaperFast",
+        "Fastest responses, lightest on your credits",
         supports_tools=True,
+        upstream_model="deepseek-v4-flash",
+        credit_multiplier=1.0,
     ),
     _opencode_model(
-        "deepseek-v4-pro",
-        "DeepSeek V4 Pro",
-        "DeepSeek's V4 Pro model",
+        "paper-balanced",
+        "PaperBalanced",
+        "Balanced quality and cost, 2x credits",
         supports_tools=True,
-    ),
-    # kimi-k3 is deliberately absent. The provider lists it in /models, but
-    # this subscription's key gets HTTP 403 {"model":"kimi-k3"} on every
-    # request — plain chat included, not just tool calls. That is an
-    # entitlement gate, not a bad id: an unknown id returns 401 "Model X is
-    # not supported" instead. 403 is not in _should_fall_back's retry set
-    # (llm_service.py), so offering it would hand users a hard failure with
-    # no fallback. Re-add it (and re-probe supports_tools) if the plan
-    # starts granting it.
-    _opencode_model(
-        "glm-5.3",
-        "GLM-5.3",
-        "Zhipu AI's GLM-5.3 model",
-        supports_tools=True,
+        upstream_model="deepseek-v4-pro",
+        credit_multiplier=2.0,
     ),
     _opencode_model(
-        "mimo-v2.5-pro",
-        "MiMo-V2.5-Pro",
-        "Xiaomi's MiMo V2.5 Pro model",
+        "paper-smart",
+        "PaperSmart",
+        "Deepest reasoning, 3x credit cost",
         supports_tools=True,
-    ),
-    _opencode_model(
-        "ox-alpha-free",
-        "Ox Alpha",
-        "Ox Alpha preview model (also the automatic fallback)",
-        supports_tools=True,
+        upstream_model="glm-5.3",
+        credit_multiplier=3.0,
     ),
 ]
+
+# kimi-k3 backs no Paper* alias. The provider lists it in /models, but this
+# subscription's key gets HTTP 403 {"model":"kimi-k3"} on every request —
+# plain chat included, not just tool calls. That is an entitlement gate, not
+# a bad id: an unknown id returns 401 "Model X is not supported" instead. 403
+# is not in _should_fall_back's retry set (llm_service.py), so pointing an
+# alias at it would hand users a hard failure with no fallback. Reconsider it
+# (and re-probe supports_tools) if the plan starts granting it.
+#
+# ox-alpha-free is likewise absent from the catalog but still very much in
+# use: it is settings.OPENCODE_FALLBACK_MODEL, the retry target when a
+# primary is capped or down. The retry sends it as a raw upstream id, which
+# needs no catalog row and charges at the default 1.0x multiplier.
 
 # BYOK-only models served through the user's own OpenRouter key.
 # supports_tools values verified live via scripts/smoke_tool_calling.py
@@ -179,7 +185,7 @@ FALLBACK_OPENROUTER_MODELS: list[ModelEntry] = [
 ]
 
 # Provider defaults used when the catalog has no row flagged is_provider_default.
-FALLBACK_DEFAULT_OPENCODE_MODEL = str(FALLBACK_OPENCODE_MODELS[0]["id"])
+FALLBACK_DEFAULT_OPENCODE_MODEL = "paper-fast"
 # BYOK users without a model preference keep the pre-migration default; the
 # :free slug is valid on OpenRouter but intentionally not user-selectable, so it
 # is not part of FALLBACK_OPENROUTER_MODELS.

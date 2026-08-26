@@ -87,13 +87,13 @@ class TestResolveApiKeyOpenRouter:
             result = await svc.resolve_for_chat(
                 mock_user,
                 mock_db,
-                preferred_model="deepseek-v4-flash",
+                preferred_model="paper-fast",
             )
 
         assert result.provider == "opencode"
         assert result.api_key == "opencode-key"
         assert result.is_in_house is True
-        assert result.model == "deepseek-v4-flash"
+        assert result.model == "paper-fast"
 
     @pytest.mark.asyncio
     async def test_legacy_free_model_pref_coerced_to_default(
