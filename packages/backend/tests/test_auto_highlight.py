@@ -1693,7 +1693,7 @@ class TestUsageEventWiring:
         with (
             patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
             patch(
-                "app.api.routes.auto_highlight.record_usage_event",
+                "app.api.routes.auto_highlight.charge_and_record",
                 new_callable=AsyncMock,
             ) as mock_record,
         ):

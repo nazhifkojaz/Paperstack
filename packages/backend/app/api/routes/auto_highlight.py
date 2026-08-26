@@ -40,13 +40,8 @@ from app.services.highlight_shortlist_service import highlight_shortlist_service
 from app.services.pdf_download_service import pdf_download_service
 from app.services.indexing_service import IndexingService
 from app.services.pdf_text_utils import extract_abstract_text
-from app.services.quota_service import quota_service
-from app.services.usage_service import (
-    UsageFeature,
-    effective_model,
-    effective_model_alias,
-    record_usage_event,
-)
+from app.services.quota_service import DEFAULT_TIER, quota_service
+from app.services.usage_service import UsageFeature, charge_and_record
 
 logger = logging.getLogger(__name__)
 
@@ -529,6 +524,7 @@ async def _generate_custom_queries(
     *,
     user_id: Optional[uuid.UUID] = None,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> dict[str, str] | None:
     """Ask the LLM for paper-specific retrieval queries when enough context exists.
 
@@ -560,6 +556,7 @@ async def _generate_custom_queries(
             llm_svc,
             user_id=user_id,
             key_mode=key_mode,
+            user_tier=user_tier,
             feature="paper_queries",
             provider=provider,
             model=model,
@@ -638,6 +635,7 @@ async def _record_llm_usage(
     *,
     user_id: Optional[uuid.UUID],
     key_mode: Optional[str],
+    user_tier: str,
     feature: UsageFeature,
     provider: str,
     model: Optional[str],
@@ -645,23 +643,25 @@ async def _record_llm_usage(
     latency_ms: int,
     status: str = "ok",
 ) -> None:
-    """Record one usage event on a short-lived session the caller commits.
+    """Record one usage event and charge it, on a session this function commits.
 
     Background analysis has no request session, so each event gets its own
-    SessionLocal() + commit (record_usage_event itself never commits).
-    Fail-open: telemetry must never break the analysis pipeline.
+    SessionLocal() + commit (charge_and_record itself never commits).
+    Fail-open: neither telemetry nor credit accounting may break the analysis
+    pipeline.
     """
     if user_id is None or key_mode is None:
         return
     try:
         async with SessionLocal() as db:
-            await record_usage_event(
+            await charge_and_record(
                 db,
+                llm_svc,
                 user_id=user_id,
+                tier=user_tier,
                 feature=feature,
                 provider=provider,
-                model=effective_model(llm_svc, provider, model) or "unknown",
-                model_alias=effective_model_alias(llm_svc),
+                model=model,
                 key_mode=key_mode,
                 usage=usage,
                 latency_ms=latency_ms,
@@ -687,6 +687,7 @@ async def _run_llm_analysis(
     *,
     user_id: Optional[uuid.UUID] = None,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
     feature: UsageFeature = "auto_highlight_quick",
 ) -> list[dict] | None:
     """Run extraction for a passage batch and validate quotes against the source.
@@ -742,6 +743,7 @@ async def _run_llm_analysis(
                 llm_svc,
                 user_id=user_id,
                 key_mode=key_mode,
+                user_tier=user_tier,
                 feature=feature,
                 provider=provider,
                 model=model,
@@ -780,6 +782,7 @@ async def _run_llm_analysis(
                 llm_svc,
                 user_id=user_id,
                 key_mode=key_mode,
+                user_tier=user_tier,
                 feature=feature,
                 provider=provider,
                 model=model,
@@ -1069,6 +1072,7 @@ async def _run_quick_analysis(
     llm_svc: LLMService,
     shortlist: list,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> bool:
     if await _stop_if_cancelled(cache_id, "quick_before_llm"):
         return False
@@ -1084,6 +1088,7 @@ async def _run_quick_analysis(
         "quick",
         user_id=user_id,
         key_mode=key_mode,
+        user_tier=user_tier,
         feature="auto_highlight_quick",
     )
     if highlights is None:
@@ -1112,6 +1117,7 @@ async def _run_thorough_analysis(
     llm_client,
     shortlist: list,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> bool:
     batches = [
         shortlist[i : i + _BATCH_SIZE_THOROUGH]
@@ -1212,6 +1218,7 @@ async def _run_thorough_analysis(
                         on_rate_limit=_on_rate_limit,
                         user_id=user_id,
                         key_mode=key_mode,
+                        user_tier=user_tier,
                         feature="auto_highlight_thorough",
                     )
 
@@ -1301,6 +1308,7 @@ async def _run_analysis_background(
     tier: str,
     llm_client,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> None:
     """Background task: ensure indexed -> shortlist -> LLM extract -> annotations.
 
@@ -1410,6 +1418,7 @@ async def _run_analysis_background(
                 model,
                 user_id=user_id,
                 key_mode=key_mode,
+                user_tier=user_tier,
             ),
         )
         if await _stop_if_cancelled(cache_id, "after_generate_custom_queries"):
@@ -1468,6 +1477,7 @@ async def _run_analysis_background(
                     llm_svc,
                     shortlist,
                     key_mode=key_mode,
+                    user_tier=user_tier,
                 ),
             )
         else:
@@ -1488,6 +1498,7 @@ async def _run_analysis_background(
                     llm_client,
                     shortlist,
                     key_mode=key_mode,
+                    user_tier=user_tier,
                 ),
             )
     except Exception:
@@ -1640,6 +1651,7 @@ async def analyze_paper(
             tier=data.tier,
             llm_client=llm_client,
             key_mode="app" if resolution.is_in_house else "byok",
+            user_tier=current_user.tier,
         )
     )
 

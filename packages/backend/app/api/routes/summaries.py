@@ -92,6 +92,7 @@ async def generate_summary(
             model=resolution.model,
             llm_client=llm_client,
             key_mode="app" if resolution.is_in_house else "byok",
+            user_tier=current_user.tier,
         )
     )
     return row

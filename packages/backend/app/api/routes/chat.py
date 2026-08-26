@@ -415,6 +415,7 @@ async def stream_message(
                 training_log_context=training_log_context,
                 user_id=current_user.id,
                 key_mode="app" if resolution.is_in_house else "byok",
+                user_tier=current_user.tier,
             )
         async for event in generator:
             yield f"data: {json.dumps(event)}\n\n"
@@ -610,6 +611,7 @@ async def paraphrase_annotation(
             db=db,
             user_id=current_user.id,
             key_mode="app" if resolution.is_in_house else "byok",
+            user_tier=current_user.tier,
         )
     except LLMRateLimitError:
         raise HTTPException(

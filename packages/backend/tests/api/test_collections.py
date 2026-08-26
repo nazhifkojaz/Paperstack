@@ -33,6 +33,11 @@ from tests.helpers import (
 )
 
 
+def _utc_today() -> date:
+    """The quota row's reset_at is a UTC date, which is not the local one."""
+    return datetime.now(timezone.utc).date()
+
+
 def _make_resolve(unlimited: bool = False):
     async def _resolve(user, db, feature, *, commit=True):
         resolution = MagicMock(
@@ -45,9 +50,7 @@ def _make_resolve(unlimited: bool = False):
             quota_result = MagicMock(unlimited=True, remaining=-1)
             return resolution, quota_result
         try:
-            quota_result = await quota_service.check_and_decrement(
-                user.id, db, "summary"
-            )
+            quota_result = await quota_service.check_credits(user.id, db)
         except QuotaExhaustedError as exc:
             from fastapi import HTTPException
 
@@ -807,7 +810,7 @@ class TestBulkSummarizeCollection:
         assert [str(missing_pdf.id)] == [q for q in data["queued"]]
         assert len(create_task_stub.background_tasks) == 1
 
-    async def test_bulk_quota_caps_queued(
+    async def test_bulk_queues_every_candidate_and_charges_none_up_front(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ) -> None:
         setup_http_client_mocks()
@@ -831,8 +834,8 @@ class TestBulkSummarizeCollection:
         db_session.add(
             UserUsageQuota(
                 user_id=test_user.id,
-                summary_uses_remaining=1,
-                reset_at=date.today(),
+                credit_balance_millis=50_000,
+                reset_at=_utc_today(),
             )
         )
         await db_session.commit()
@@ -857,15 +860,18 @@ class TestBulkSummarizeCollection:
 
         assert response.status_code == 202
         data = response.json()
-        assert len(data["queued"]) == 1
-        assert data["skipped_quota"] == 2
+        # The route cannot know what three papers will cost, so it queues them
+        # all; run_bulk_generation re-checks the budget before each one and
+        # fails the remainder if the pool goes dry mid-run.
+        assert len(data["queued"]) == 3
         assert data["total_papers"] == 3
+        assert "skipped_quota" not in data
         quota = (
             await db_session.execute(
                 select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
             )
         ).scalar_one()
-        assert quota.summary_uses_remaining == 0
+        assert quota.credit_balance_millis == 50_000
 
     async def test_concurrent_bulk_reserves_disjoint_rows(
         self,
@@ -917,8 +923,8 @@ class TestBulkSummarizeCollection:
                     ),
                     UserUsageQuota(
                         user_id=concurrent_user.id,
-                        summary_uses_remaining=2,
-                        reset_at=date.today(),
+                        credit_balance_millis=50_000,
+                        reset_at=_utc_today(),
                     ),
                 ]
             )
@@ -991,7 +997,9 @@ class TestBulkSummarizeCollection:
         by_id = {row.pdf_id: row for row in rows}
         assert by_id[complete_id].status == "complete"
         assert all(by_id[pdf_id].status == "generating" for pdf_id in candidate_ids)
-        assert quota.summary_uses_remaining == 0
+        # The contended resource is the summary rows, not the budget: the gate
+        # spends nothing, so both requests leave the balance where they found it.
+        assert quota.credit_balance_millis == 50_000
 
 
 class TestCollectionSummariesList:
@@ -1236,8 +1244,8 @@ class TestCollectionInsights:
             session.add(
                 UserUsageQuota(
                     user_id=concurrent_user.id,
-                    summary_uses_remaining=5,
-                    reset_at=date.today(),
+                    credit_balance_millis=50_000,
+                    reset_at=_utc_today(),
                 )
             )
             await session.commit()
@@ -1298,7 +1306,8 @@ class TestCollectionInsights:
             ).scalar_one()
         assert len(insights) == 1
         assert insights[0].status == "generating"
-        assert quota.summary_uses_remaining == 4
+        # The insight row is what gets reserved once; the gate spends nothing.
+        assert quota.credit_balance_millis == 50_000
 
     async def test_synthesize_400_when_fewer_than_2_summaries(
         self, client: AsyncClient, auth_headers, db_session, test_user
@@ -1339,8 +1348,8 @@ class TestCollectionInsights:
         db_session.add(
             UserUsageQuota(
                 user_id=test_user.id,
-                summary_uses_remaining=0,
-                reset_at=date.today(),
+                credit_balance_millis=0,
+                reset_at=_utc_today(),
             )
         )
         await db_session.commit()

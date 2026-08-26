@@ -34,7 +34,6 @@ export interface ComparisonResponse {
 export interface BulkSummarizeResponse {
     queued: string[];
     skipped_complete: number;
-    skipped_quota: number;
     total_papers: number;
 }
 

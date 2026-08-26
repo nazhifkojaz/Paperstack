@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.core.config import settings
 from app.core.security import create_access_token
 from app.db.models import PdfSummary, UserUsageQuota
 from app.services.exceptions import QuotaExhaustedError
@@ -21,14 +22,17 @@ from tests.helpers import (
 )
 
 
-def _make_quota_decrementing_resolve():
-    """Fake resolve that actually decrements the summary quota (observable)."""
+def _make_credit_gating_resolve():
+    """Fake resolve that runs the real credit gate (observable, charges nothing).
+
+    Gate-then-settle: the route only checks that the budget is above zero. The
+    charge lands later, in the background task, from real token counts — so
+    these route tests assert the balance is *untouched*, not decremented.
+    """
 
     async def _resolve(user, db, feature, *, commit=True):
         try:
-            quota_result = await quota_service.check_and_decrement(
-                user.id, db, "summary"
-            )
+            quota_result = await quota_service.check_credits(user.id, db)
         except QuotaExhaustedError as exc:
             raise HTTPException(status_code=402, detail=str(exc))
         resolution = MagicMock(
@@ -43,7 +47,7 @@ def _make_quota_decrementing_resolve():
 
 
 class TestGenerateSummary:
-    async def test_post_creates_generating_row_and_decrements_quota(
+    async def test_post_creates_generating_row_and_passes_the_credit_gate(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ):
         setup_http_client_mocks()
@@ -60,7 +64,7 @@ class TestGenerateSummary:
             ) as mock_resolve,
             patch("app.api.routes.summaries.asyncio.create_task") as mock_create_task,
         ):
-            mock_resolve.side_effect = _make_quota_decrementing_resolve()
+            mock_resolve.side_effect = _make_credit_gating_resolve()
             mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
@@ -78,7 +82,8 @@ class TestGenerateSummary:
             select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
         )
         quota_row = quota_result.scalar_one()
-        assert quota_row.summary_uses_remaining == 9
+        # The gate reserves nothing: the summary is charged when it completes.
+        assert quota_row.credit_balance_millis == settings.QUOTA_CREDITS_DAILY * 1000
 
     async def test_post_while_generating_returns_409(
         self, client: AsyncClient, auth_headers, db_session, test_user
@@ -130,7 +135,7 @@ class TestGenerateSummary:
             ) as mock_resolve,
             patch("app.api.routes.summaries.asyncio.create_task") as mock_create_task,
         ):
-            mock_resolve.side_effect = _make_quota_decrementing_resolve()
+            mock_resolve.side_effect = _make_credit_gating_resolve()
             mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
@@ -191,8 +196,8 @@ class TestGenerateSummary:
         db_session.add(
             UserUsageQuota(
                 user_id=test_user.id,
-                summary_uses_remaining=0,
-                reset_at=date.today(),
+                credit_balance_millis=0,
+                reset_at=datetime.now(timezone.utc).date(),
             )
         )
         await db_session.commit()
@@ -201,7 +206,7 @@ class TestGenerateSummary:
             "app.api.routes.summaries.resolve_api_key_with_quota",
             new_callable=AsyncMock,
         ) as mock_resolve:
-            mock_resolve.side_effect = _make_quota_decrementing_resolve()
+            mock_resolve.side_effect = _make_credit_gating_resolve()
 
             response = await client.post(
                 f"/v1/pdfs/{pdf.id}/summary",
@@ -315,7 +320,9 @@ class TestGenerateSummary:
             ).scalar_one()
         assert len(summaries) == 1
         assert summaries[0].status == "generating"
-        assert quota.summary_uses_remaining == 4
+        # The contended resource is the summary row, not the budget — the gate
+        # spends nothing either way.
+        assert quota.credit_balance_millis == settings.QUOTA_CREDITS_DAILY * 1000
 
 
 class TestGetSummary:
