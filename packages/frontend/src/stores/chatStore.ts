@@ -7,7 +7,10 @@ export interface StreamingMessage {
     content: string;
     isStreaming: boolean;
     context_chunks: ContextChunk[] | null;
-    /** Live agent activity; replaced by the done event's authoritative list. */
+    /**
+     * Live agent activity, replaced by the done event's list — which is
+     * authoritative even when it is empty.
+     */
     agent_steps: AgentStep[];
     mode: ChatMode | null;
     error: string | null;
@@ -82,7 +85,11 @@ export const useChatStore = create<ChatStore>((set) => ({
                     id: messageId,
                     isStreaming: false,
                     context_chunks: chunks,
-                    agent_steps: agentSteps ?? s.streamingMessage.agent_steps,
+                    // The done event is authoritative, including when it says
+                    // there were no steps: a one-shot fallback throws its agent
+                    // run away, and keeping the live steps would caption the
+                    // replacement answer with the discarded run's activity.
+                    agent_steps: agentSteps ?? [],
                     mode: mode ?? null,
                 }
                 : null,

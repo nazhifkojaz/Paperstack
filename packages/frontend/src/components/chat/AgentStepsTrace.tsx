@@ -38,17 +38,48 @@ const KNOWN_TOOLS = new Set([
     'list_collection_papers',
 ]);
 
+/**
+ * A 1-based page number, or null. Args come straight from the model, so a
+ * rejected call still reaches the trace: `Number(null)` is 0 and passes
+ * `Number.isFinite`, which is how a null page_start would render as "page 0"
+ * and drag any merged span down with it.
+ */
+function toPage(raw: unknown): number | null {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 1 ? n : null;
+}
+
 function pageRange(step: AgentStep): [number, number] | null {
-    const start = Number(step.args?.page_start);
-    if (!Number.isFinite(start)) return null;
-    const rawEnd = Number(step.args?.page_end ?? start);
-    const end = Number.isFinite(rawEnd) ? rawEnd : start;
+    const start = toPage(step.args?.page_start);
+    if (start === null) return null;
+    const end = toPage(step.args?.page_end) ?? start;
     return [start, Math.max(start, end)];
 }
 
+/** Merge overlapping and adjacent ranges; leave disjoint ones apart. */
+function mergeRanges(ranges: [number, number][]): [number, number][] {
+    const merged: [number, number][] = [];
+    for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+        const last = merged[merged.length - 1];
+        if (last && start <= last[1] + 1) {
+            last[1] = Math.max(last[1], end);
+        } else {
+            merged.push([start, end]);
+        }
+    }
+    return merged;
+}
+
+function rangesLabel(ranges: [number, number][]): string {
+    if (ranges.length === 0) return 'pages';
+    const body = ranges.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(', ');
+    const singular = ranges.length === 1 && ranges[0][0] === ranges[0][1];
+    return `${singular ? 'page' : 'pages'} ${body}`;
+}
+
 function pagesLabel(range: [number, number] | null): string {
-    if (!range) return 'pages';
-    return range[0] === range[1] ? `page ${range[0]}` : `pages ${range[0]}–${range[1]}`;
+    return range ? rangesLabel([range]) : 'pages';
 }
 
 function toolVerbs(step: AgentStep): { past: string; present: string } {
@@ -78,6 +109,8 @@ function noteVerb(step: AgentStep): string {
             return 'Reached step limit';
         case 'intent_gate':
             return 'Off-scope question';
+        case 'ungrounded_finalize':
+            return 'Answered without consulting sources';
         default:
             return step.kind;
     }
@@ -160,10 +193,9 @@ function summarize(rows: TraceRow[]): string {
     const reads = rows.filter((r) => r.tool === 'read_pages');
     if (reads.length > 0) {
         const ranges = reads.map((r) => r.pages).filter((p): p is [number, number] => p !== null);
-        const merged: [number, number] | null = ranges.length
-            ? [Math.min(...ranges.map((p) => p[0])), Math.max(...ranges.map((p) => p[1]))]
-            : null;
-        frags.push(`read ${pagesLabel(merged)}`);
+        // Reading 1–2 and 20–21 is not reading 1–21: a min/max span would
+        // claim twenty pages were read on the one line most users ever see.
+        frags.push(`read ${rangesLabel(mergeRanges(ranges))}`);
     }
     if (rows.some((r) => r.tool === 'get_paper_metadata')) frags.push('looked up details');
     if (rows.some((r) => r.tool === 'list_collection_papers')) frags.push('listed papers');
@@ -173,6 +205,7 @@ function summarize(rows: TraceRow[]): string {
         frags.push(tool);
     }
     if (rows.some((r) => r.kind === 'intent_gate')) frags.push('off-scope');
+    if (rows.some((r) => r.kind === 'ungrounded_finalize')) frags.push('ungrounded');
     if (rows.some((r) => r.kind === 'budget_exhausted')) frags.push('step limit reached');
     const errors = rows.filter((r) => r.status === 'error').length;
     if (errors > 0) frags.push(errors > 1 ? `${errors} calls failed` : '1 call failed');
@@ -214,8 +247,10 @@ export function AgentStepsTrace({ steps, isStreaming = false }: AgentStepsTraceP
                 <ol className="mt-1 mb-0.5 ml-0.5 flex flex-col gap-1 border-l border-border pl-2.5">
                     {rows.map((row) => {
                         // A call is only "running" while the stream is live; an
-                        // unresolved call on a finished message was cut short.
+                        // unresolved call on a finished message was cut short,
+                        // and must not read as one that completed.
                         const running = row.status === 'running' && isStreaming;
+                        const interrupted = row.status === 'running' && !isStreaming;
                         return (
                             <li
                                 key={row.key}
@@ -225,17 +260,23 @@ export function AgentStepsTrace({ steps, isStreaming = false }: AgentStepsTraceP
                                     className={`shrink-0 ${
                                         row.status === 'error'
                                             ? 'text-destructive'
-                                            : row.status === 'note'
+                                            : row.status === 'note' || interrupted
                                               ? 'text-muted-foreground italic'
                                               : 'text-foreground/80'
                                     }`}
                                 >
                                     {running ? `${row.presentVerb}…` : row.verb}
                                 </span>
-                                {row.detail && (
+                                {interrupted ? (
                                     <span className="truncate text-muted-foreground/80">
-                                        {row.detail}
+                                        interrupted
                                     </span>
+                                ) : (
+                                    row.detail && (
+                                        <span className="truncate text-muted-foreground/80">
+                                            {row.detail}
+                                        </span>
+                                    )
                                 )}
                                 {running ? (
                                     <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin text-muted-foreground/60" />
