@@ -1,6 +1,7 @@
-"""Tests for daily per-user quota management."""
+"""Tests for the daily per-user credit budget."""
 
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
 
 import pytest
 from sqlalchemy import select
@@ -11,103 +12,425 @@ from app.services.exceptions import QuotaExhaustedError
 from app.services.quota_service import QuotaService
 
 
+@dataclass
+class FakeUsage:
+    """Stand-in for LLMService.TokenUsage — all fields nullable, as there."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cached_tokens: int | None = None
+
+
+def _utc_today() -> date:
+    """The service resets on the UTC date, which is not the local one.
+
+    A machine east of Greenwich is already on tomorrow's local date for part of
+    every day; asserting against ``date.today()`` would fail there and nowhere
+    else.
+    """
+    return datetime.now(timezone.utc).date()
+
+
 @pytest.fixture
 def quota_service():
     return QuotaService()
 
 
+@pytest.fixture(autouse=True)
+def credit_settings(monkeypatch):
+    """Pin the env fallbacks so a seeded tier_quotas row can't skew a case."""
+    monkeypatch.setattr("app.core.config.settings.QUOTA_CREDITS_DAILY", 200)
+    monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CREDITS_DAILY", 2000)
+    monkeypatch.setattr("app.core.config.settings.DEFAULT_UNREPORTED_CALL_TOKENS", 1000)
+
+
+async def _balance(db, user_id) -> int:
+    row = await db.execute(
+        select(UserUsageQuota).where(UserUsageQuota.user_id == user_id)
+    )
+    return row.scalar_one().credit_balance_millis
+
+
 @pytest.mark.asyncio
-class TestQuotaService:
-    async def test_creates_row_and_decrements_chat_quota(
-        self, db_session, test_user, quota_service, monkeypatch
-    ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-
-        result = await quota_service.check_and_decrement(
-            test_user.id,
-            db_session,
-            "chat",
-        )
-
-        assert result.remaining == 49
-        assert result.unlimited is False
-
-        row_result = await db_session.execute(
-            select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
-        )
-        quota_row = row_result.scalar_one()
-        assert quota_row.chat_uses_remaining == 49
-
-    async def test_exhaustion_does_not_persist_negative_counter(
+class TestCheckCredits:
+    async def test_seeds_the_row_and_passes_without_deducting(
         self, db_session, test_user, quota_service
     ):
-        today = date.today()
-        quota_row = UserUsageQuota(
-            user_id=test_user.id,
-            chat_uses_remaining=0,
-            explain_uses_remaining=30,
-            auto_highlight_quick_remaining=5,
-            auto_highlight_thorough_remaining=3,
-            reset_at=today,
-        )
-        db_session.add(quota_row)
-        await db_session.commit()
+        result = await quota_service.check_credits(test_user.id, db_session)
 
-        with pytest.raises(QuotaExhaustedError):
-            await quota_service.check_and_decrement(test_user.id, db_session, "chat")
+        # The gate is pre-flight: it asks whether there is room, and charges
+        # nothing. The cost is not known until the call comes back.
+        assert result.remaining == 200_000
+        assert result.unlimited is False
+        assert await _balance(db_session, test_user.id) == 200_000
 
-        await db_session.refresh(quota_row)
-        assert quota_row.chat_uses_remaining == 0
-
-    async def test_stale_quota_resets_before_decrement(
-        self, db_session, test_user, quota_service, monkeypatch
+    async def test_paid_tier_seeds_the_paid_budget(
+        self, db_session, test_user, quota_service
     ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        quota_row = UserUsageQuota(
-            user_id=test_user.id,
-            chat_uses_remaining=0,
-            explain_uses_remaining=0,
-            auto_highlight_quick_remaining=0,
-            auto_highlight_thorough_remaining=0,
-            reset_at=date(2020, 1, 1),
-        )
-        db_session.add(quota_row)
-        await db_session.commit()
-
-        result = await quota_service.check_and_decrement(
-            test_user.id,
-            db_session,
-            "chat",
+        result = await quota_service.check_credits(
+            test_user.id, db_session, tier="paid"
         )
 
-        assert result.remaining == 49
-        assert result.was_reset is True
-        await db_session.refresh(quota_row)
-        assert quota_row.chat_uses_remaining == 49
-        assert quota_row.reset_at != date(2020, 1, 1)
+        # Seeded from the paid budget, not the column server_default (the
+        # free-tier seed), which knows nothing about tiers.
+        assert result.remaining == 2_000_000
 
-    async def test_get_all_quotas_resets_stale_row_and_includes_key_status(
-        self, db_session, test_user, quota_service, monkeypatch
+    async def test_free_tier_is_the_default_when_tier_is_omitted(
+        self, db_session, test_user, quota_service
     ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        monkeypatch.setattr(
-            "app.core.config.settings.QUOTA_EXPLAIN_PARAPHRASE_DAILY", 30
-        )
-        monkeypatch.setattr(
-            "app.core.config.settings.QUOTA_AUTO_HIGHLIGHT_QUICK_DAILY", 5
-        )
-        monkeypatch.setattr(
-            "app.core.config.settings.QUOTA_AUTO_HIGHLIGHT_THOROUGH_DAILY", 3
-        )
+        # Under-granting a paid user is a support ticket; over-granting a free
+        # one is an unbounded cost leak, so an omitted tier must mean free.
+        result = await quota_service.check_credits(test_user.id, db_session)
+        assert result.remaining == 200_000
 
+    async def test_exhausted_balance_raises_and_stays_at_zero(
+        self, db_session, test_user, quota_service
+    ):
         db_session.add(
             UserUsageQuota(
                 user_id=test_user.id,
-                chat_uses_remaining=0,
-                explain_uses_remaining=0,
-                auto_highlight_quick_remaining=0,
-                auto_highlight_thorough_remaining=0,
+                credit_balance_millis=0,
+                reset_at=_utc_today(),
+            )
+        )
+        await db_session.commit()
+
+        with pytest.raises(QuotaExhaustedError):
+            await quota_service.check_credits(test_user.id, db_session)
+
+        assert await _balance(db_session, test_user.id) == 0
+
+    async def test_stale_row_resets_before_the_gate(
+        self, db_session, test_user, quota_service
+    ):
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=0,
                 reset_at=date(2020, 1, 1),
+            )
+        )
+        await db_session.commit()
+
+        result = await quota_service.check_credits(test_user.id, db_session)
+
+        assert result.was_reset is True
+        assert result.remaining == 200_000
+        assert result.reset_at == _utc_today()
+        assert await _balance(db_session, test_user.id) == 200_000
+
+    async def test_stale_paid_row_resets_to_the_paid_budget(
+        self, db_session, test_user, quota_service
+    ):
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=0,
+                reset_at=date(2020, 1, 1),
+            )
+        )
+        await db_session.commit()
+
+        result = await quota_service.check_credits(
+            test_user.id, db_session, tier="paid"
+        )
+
+        assert result.was_reset is True
+        assert result.remaining == 2_000_000
+
+    async def test_fresh_row_is_not_reported_as_reset(
+        self, db_session, test_user, quota_service
+    ):
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=1_234,
+                reset_at=_utc_today(),
+            )
+        )
+        await db_session.commit()
+
+        result = await quota_service.check_credits(test_user.id, db_session)
+
+        # Today's balance is read as-is, not topped back up to the budget.
+        assert result.was_reset is False
+        assert result.remaining == 1_234
+
+    async def test_unlimited_tier_never_touches_the_row(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CREDITS_DAILY", -1)
+
+        result = await quota_service.check_credits(
+            test_user.id, db_session, tier="paid"
+        )
+
+        assert result.unlimited is True
+        row = await db_session.execute(
+            select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
+        )
+        assert row.scalar_one_or_none() is None
+
+    async def test_unlimited_is_never_persisted_to_the_row(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        """A stored -1 would lock the user out after a downgrade.
+
+        The gate guards on ``balance > 0``. If an unlimited tier wrote -1 into
+        the row and the user was later moved back to free, that guard fails and
+        every request 402s despite a full daily budget.
+        """
+        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CREDITS_DAILY", -1)
+
+        # Materialise the row while the user is unlimited...
+        await quota_service.get_all_quotas(test_user.id, db_session, tier="paid")
+        assert await _balance(db_session, test_user.id) > 0
+
+        # ...then downgrade. The user must still be able to spend.
+        result = await quota_service.check_credits(
+            test_user.id, db_session, tier="free"
+        )
+        assert result.unlimited is False
+        assert result.remaining > 0
+
+
+@pytest.mark.asyncio
+class TestDeductCredits:
+    async def test_charges_input_plus_output_at_the_multiplier(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 3.0,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-smart",
+            usage=FakeUsage(input_tokens=1_000, output_tokens=500),
+        )
+
+        assert charge == 4_500
+        assert await _balance(db_session, test_user.id) == 200_000 - 4_500
+
+    async def test_cached_tokens_are_not_charged_twice(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+
+        # cached_tokens already arrive inside input_tokens; adding them would
+        # bill the cache-hit discount as a surcharge.
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-fast",
+            usage=FakeUsage(input_tokens=800, output_tokens=200, cached_tokens=600),
+        )
+
+        assert charge == 1_000
+
+    async def test_fractional_multiplier_rounds_up(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.5,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+
+        # Rounding down would make a long tail of tiny calls free.
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-x",
+            usage=FakeUsage(input_tokens=1, output_tokens=0),
+        )
+
+        assert charge == 2
+
+    async def test_no_usage_falls_back_to_the_unreported_default(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 2.0,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+
+        # A provider that reports nothing must not be free to spin on.
+        charge = await quota_service.deduct_credits(
+            test_user.id, db_session, model_id="paper-balanced", usage=None
+        )
+
+        assert charge == 2_000
+
+    async def test_all_null_token_fields_count_as_unreported(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+
+        # Null means "the provider said nothing", not zero.
+        charge = await quota_service.deduct_credits(
+            test_user.id, db_session, model_id="paper-fast", usage=FakeUsage()
+        )
+
+        assert charge == 1_000
+
+    async def test_estimated_tokens_beat_the_flat_default(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-fast",
+            usage=None,
+            estimated_tokens=7_500,
+        )
+
+        assert charge == 7_500
+
+    async def test_overspend_floors_at_zero(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=500,
+                reset_at=_utc_today(),
+            )
+        )
+        await db_session.commit()
+
+        # The call already happened; the overshoot is bounded to this one
+        # request and the next gate refuses normally.
+        await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-fast",
+            usage=FakeUsage(input_tokens=50_000, output_tokens=50_000),
+        )
+
+        assert await _balance(db_session, test_user.id) == 0
+        with pytest.raises(QuotaExhaustedError):
+            await quota_service.check_credits(test_user.id, db_session)
+
+    async def test_unlimited_tier_is_never_charged(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CREDITS_DAILY", -1)
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=200_000,
+                reset_at=_utc_today(),
+            )
+        )
+        await db_session.commit()
+
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-fast",
+            usage=FakeUsage(input_tokens=5_000, output_tokens=5_000),
+            tier="paid",
+        )
+
+        assert charge == 0
+        assert await _balance(db_session, test_user.id) == 200_000
+
+    async def test_stale_row_is_not_charged(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=100_000,
+                reset_at=date(2020, 1, 1),
+            )
+        )
+        await db_session.commit()
+
+        # A stale row belongs to a spent day. Charging it would burn credits
+        # the next reset is about to hand back anyway.
+        await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-fast",
+            usage=FakeUsage(input_tokens=1_000, output_tokens=0),
+        )
+
+        assert await _balance(db_session, test_user.id) == 100_000
+
+    async def test_repeated_deductions_accumulate(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        """The agent loop's whole point: every call in a turn is charged."""
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+
+        for _ in range(4):
+            await quota_service.deduct_credits(
+                test_user.id,
+                db_session,
+                model_id="paper-fast",
+                usage=FakeUsage(input_tokens=2_000, output_tokens=500),
+            )
+
+        assert await _balance(db_session, test_user.id) == 200_000 - 4 * 2_500
+
+    async def test_unknown_model_prices_at_the_neutral_multiplier(
+        self, db_session, test_user, quota_service
+    ):
+        """The OpenCode fallback target has no catalog row, by design."""
+        await quota_service.check_credits(test_user.id, db_session)
+
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="ox-alpha-free",
+            usage=FakeUsage(input_tokens=1_000, output_tokens=1_000),
+        )
+
+        assert charge == 2_000
+
+
+@pytest.mark.asyncio
+class TestSnapshotAndReset:
+    async def test_snapshot_reports_whole_credits_and_key_status(
+        self, db_session, test_user, quota_service
+    ):
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=142_600,
+                reset_at=_utc_today(),
             )
         )
         db_session.add(
@@ -121,156 +444,54 @@ class TestQuotaService:
 
         snapshot = await quota_service.get_all_quotas(test_user.id, db_session)
 
-        assert snapshot.chat_remaining == 50
-        assert snapshot.explain_paraphrase_remaining == 30
-        assert snapshot.auto_highlight_quick_remaining == 5
-        assert snapshot.auto_highlight_thorough_remaining == 3
+        assert snapshot.credits_remaining == pytest.approx(142.6)
+        assert snapshot.credits_total == 200.0
         assert snapshot.has_own_key is True
         assert snapshot.providers == ["openrouter"]
         assert snapshot.openrouter_key_mode == "app"
 
-    async def test_paid_tier_seeds_and_decrements_paid_allowance(
-        self, db_session, test_user, quota_service, monkeypatch
+    async def test_snapshot_resets_a_stale_row_without_consuming_it(
+        self, db_session, test_user, quota_service
     ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CHAT_DAILY", 500)
-
-        result = await quota_service.check_and_decrement(
-            test_user.id, db_session, "chat", tier="paid"
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=0,
+                reset_at=date(2020, 1, 1),
+            )
         )
-
-        # Seeded from the paid allowance, not the users_usage_quotas column
-        # server_default (50) — that default knows nothing about tiers.
-        assert result.remaining == 499
-
-    async def test_free_tier_is_the_default_when_tier_is_omitted(
-        self, db_session, test_user, quota_service, monkeypatch
-    ):
-        # Under-granting a paid user is a support ticket; over-granting a free
-        # one is an unbounded cost leak, so an omitted tier must mean free.
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CHAT_DAILY", 500)
-
-        result = await quota_service.check_and_decrement(
-            test_user.id, db_session, "chat"
-        )
-
-        assert result.remaining == 49
-
-    async def test_stale_paid_row_resets_to_paid_allowance(
-        self, db_session, test_user, quota_service, monkeypatch
-    ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CHAT_DAILY", 500)
-        quota_row = UserUsageQuota(
-            user_id=test_user.id,
-            chat_uses_remaining=0,
-            explain_uses_remaining=0,
-            auto_highlight_quick_remaining=0,
-            auto_highlight_thorough_remaining=0,
-            reset_at=date(2020, 1, 1),
-        )
-        db_session.add(quota_row)
         await db_session.commit()
 
-        result = await quota_service.check_and_decrement(
-            test_user.id, db_session, "chat", tier="paid"
-        )
+        snapshot = await quota_service.get_all_quotas(test_user.id, db_session)
 
-        assert result.was_reset is True
-        assert result.remaining == 499
+        assert snapshot.credits_remaining == 200.0
+        assert snapshot.reset_at == _utc_today()
 
     async def test_snapshot_totals_follow_the_tier(
-        self, db_session, test_user, quota_service, monkeypatch
+        self, db_session, test_user, quota_service
     ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CHAT_DAILY", 500)
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_SUMMARY_DAILY", 100)
-
         snapshot = await quota_service.get_all_quotas(
             test_user.id, db_session, tier="paid"
         )
 
-        assert snapshot.chat_total == 500
-        assert snapshot.summary_total == 100
+        assert snapshot.credits_total == 2000.0
         assert snapshot.tier == "paid"
 
-    async def test_unlimited_tier_never_consumes_a_counter(
+    async def test_snapshot_masks_the_meter_when_unlimited(
         self, db_session, test_user, quota_service, monkeypatch
     ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CHAT_DAILY", -1)
-
-        first = await quota_service.check_and_decrement(
-            test_user.id, db_session, "chat", tier="paid"
-        )
-        second = await quota_service.check_and_decrement(
-            test_user.id, db_session, "chat", tier="paid"
-        )
-
-        assert first.unlimited is True
-        assert second.unlimited is True
-
-    async def test_unlimited_is_never_persisted_to_the_row(
-        self, db_session, test_user, quota_service, monkeypatch
-    ):
-        """A stored -1 would lock the user out after a downgrade.
-
-        The decrement CTE guards on ``counter > 0``. If an unlimited tier wrote
-        -1 into the row and the user was later moved back to free, that guard
-        fails and every request 402s despite a full daily allowance.
-        """
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CHAT_DAILY", -1)
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-
-        # Materialise the row while the user is unlimited...
-        await quota_service.get_all_quotas(test_user.id, db_session, tier="paid")
-
-        row_result = await db_session.execute(
-            select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
-        )
-        assert row_result.scalar_one().chat_uses_remaining > 0
-
-        # ...then downgrade. The user must still be able to spend quota.
-        result = await quota_service.check_and_decrement(
-            test_user.id, db_session, "chat", tier="free"
-        )
-        assert result.unlimited is False
-        assert result.remaining >= 0
-
-    async def test_snapshot_masks_the_counter_when_unlimited(
-        self, db_session, test_user, quota_service, monkeypatch
-    ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CHAT_DAILY", -1)
+        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CREDITS_DAILY", -1)
 
         snapshot = await quota_service.get_all_quotas(
             test_user.id, db_session, tier="paid"
         )
 
-        # Showing a countdown for something that never runs out would be worse
-        # than showing nothing.
-        assert snapshot.chat_total == -1
-        assert snapshot.chat_remaining == -1
+        # A countdown for something that never runs out would be worse than
+        # showing nothing.
+        assert snapshot.credits_total == -1
+        assert snapshot.credits_remaining == -1
 
-    async def test_reset_user_quota_restores_the_allowance_now(
-        self, db_session, test_user, quota_service, monkeypatch
-    ):
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        quota_row = UserUsageQuota(
-            user_id=test_user.id,
-            chat_uses_remaining=0,
-            explain_uses_remaining=0,
-            auto_highlight_quick_remaining=0,
-            auto_highlight_thorough_remaining=0,
-            reset_at=date.today(),
-        )
-        db_session.add(quota_row)
-        await db_session.commit()
-
-        await quota_service.reset_user_quota(test_user.id, db_session, tier="free")
-
-        await db_session.refresh(quota_row)
-        assert quota_row.chat_uses_remaining == 50
-
-    async def test_get_all_quotas_ignores_legacy_non_openrouter_keys(
+    async def test_snapshot_ignores_legacy_non_openrouter_keys(
         self, db_session, test_user, quota_service
     ):
         db_session.add(
@@ -286,4 +507,68 @@ class TestQuotaService:
 
         assert snapshot.has_own_key is False
         assert snapshot.providers == []
-        assert snapshot.openrouter_key_mode == "app"
+
+    async def test_reset_user_quota_restores_the_budget_now(
+        self, db_session, test_user, quota_service
+    ):
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=0,
+                reset_at=_utc_today(),
+            )
+        )
+        await db_session.commit()
+
+        await quota_service.reset_user_quota(test_user.id, db_session, tier="free")
+
+        assert await _balance(db_session, test_user.id) == 200_000
+
+    async def test_credits_remaining_reads_todays_balance(
+        self, db_session, test_user, quota_service
+    ):
+        db_session.add(
+            UserUsageQuota(
+                user_id=test_user.id,
+                credit_balance_millis=95_500,
+                reset_at=_utc_today(),
+            )
+        )
+        await db_session.commit()
+
+        assert await quota_service.credits_remaining(
+            test_user.id, db_session
+        ) == pytest.approx(95.5)
+
+    async def test_credits_remaining_reports_the_budget_for_a_missing_row(
+        self, db_session, test_user, quota_service
+    ):
+        # A user who has never spent anything has their whole budget, and this
+        # accessor must not seed a row just to say so.
+        assert await quota_service.credits_remaining(test_user.id, db_session) == 200.0
+
+    async def test_credits_remaining_is_minus_one_when_unlimited(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr("app.core.config.settings.QUOTA_PAID_CREDITS_DAILY", -1)
+
+        assert (
+            await quota_service.credits_remaining(test_user.id, db_session, tier="paid")
+            == -1.0
+        )
+
+
+@pytest.mark.asyncio
+class TestBudgetResolution:
+    async def test_tier_quotas_row_wins_over_the_env_setting(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.tier_quota",
+            lambda tier, feature: (
+                42 if (tier, feature) == ("free", "daily_credits") else None
+            ),
+        )
+
+        assert quota_service.daily_credits_for("free") == 42
+        assert quota_service.daily_credits_for("paid") == 2000
