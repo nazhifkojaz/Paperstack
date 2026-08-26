@@ -25,6 +25,8 @@ def _model_entry(
     description: str,
     requires_byok: bool,
     supports_tools: bool = False,
+    upstream_model: str | None = None,
+    credit_multiplier: float = 1.0,
 ) -> ModelEntry:
     return {
         "id": model_id,
@@ -32,6 +34,11 @@ def _model_entry(
         "description": description,
         "requires_byok": requires_byok,
         "supports_tools": supports_tools,
+        # Provider-side id to actually send. None means ``id`` is already the
+        # provider's own spelling.
+        "upstream_model": upstream_model,
+        # Weight on (input + output) tokens when charging the credit budget.
+        "credit_multiplier": credit_multiplier,
     }
 
 
@@ -40,8 +47,18 @@ def _opencode_model(
     label: str,
     description: str,
     supports_tools: bool = False,
+    upstream_model: str | None = None,
+    credit_multiplier: float = 1.0,
 ) -> ModelEntry:
-    return _model_entry(model_id, label, description, False, supports_tools)
+    return _model_entry(
+        model_id,
+        label,
+        description,
+        False,
+        supports_tools,
+        upstream_model=upstream_model,
+        credit_multiplier=credit_multiplier,
+    )
 
 
 def _openrouter_model(

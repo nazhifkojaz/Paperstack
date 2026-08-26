@@ -89,6 +89,9 @@ def _row_to_entry(row: LLMModelConfig) -> ModelEntry:
         "description": row.description,
         "requires_byok": row.requires_byok,
         "supports_tools": row.supports_tools,
+        "upstream_model": row.upstream_model,
+        # Numeric(6,2) arrives as Decimal; the charge path wants a plain float.
+        "credit_multiplier": float(row.credit_multiplier),
         "provider": row.provider,
         "enabled": row.enabled,
         "min_tier": row.min_tier,
@@ -302,12 +305,54 @@ class ConfigService:
         gate on a model the catalog does not vouch for. Synchronous like every
         catalog read — the loop has no session to refresh with.
         """
+        return bool(self._entry(model_id, "supports_tools", include_disabled=False))
+
+    def _entry(
+        self, model_id: str | None, field: str, *, include_disabled: bool = True
+    ) -> Any:
+        """One field of a catalog entry, or None when the id is unknown.
+
+        Disabled rows are included by default because translation and pricing
+        must still be right for a call already in flight when an admin turns a
+        model off — sending the alias raw, or charging it at the wrong weight,
+        would be worse than serving the request. Capability gating passes
+        ``include_disabled=False``: a disabled model vouches for nothing.
+        """
         if not model_id:
-            return False
-        for model in self.models():
+            return None
+        for model in self.models(include_disabled=include_disabled):
             if str(model["id"]) == model_id:
-                return bool(model.get("supports_tools"))
-        return False
+                return model.get(field)
+        return None
+
+    def upstream_model_for(self, model_id: str) -> str:
+        """Provider-side id to put on the wire for a catalog id.
+
+        Branded ids (``paper-fast`` and friends) carry an ``upstream_model``;
+        everything else — BYOK models, the OpenCode fallback target, a model
+        an admin added under its own provider spelling — is already what the
+        provider expects and passes straight through. This is the single point
+        where branding stops and the provider protocol begins.
+        """
+        upstream = self._entry(model_id, "upstream_model")
+        return str(upstream) if upstream else model_id
+
+    def credit_multiplier_for(self, model_id: str | None) -> float:
+        """Credit weight for a model id; 1.0 when the catalog has no opinion.
+
+        Unknown ids land here on the fallback-retry path (the fallback model
+        has no catalog row by design) and on BYOK models, which are never
+        charged at all. Neither should be priced as free *or* as premium, so
+        both get the neutral weight.
+        """
+        multiplier = self._entry(model_id, "credit_multiplier")
+        if multiplier is None:
+            return 1.0
+        try:
+            value = float(multiplier)
+        except (TypeError, ValueError):
+            return 1.0
+        return value if value > 0 else 1.0
 
     def default_model_for(self, provider: str) -> str:
         """Default model id for a provider.
