@@ -266,6 +266,91 @@ class TestModelCatalog:
             )
             assert resp.status_code == 422, bad
 
+    async def test_credit_multiplier_must_fit_the_column(
+        self, admin_api, isolated_config
+    ):
+        """Numeric(6, 2) plus a `> 0` check is 0.01 to 9999.99, not "any > 0".
+
+        0.001 rounds to 0.00 and trips the check, which the route could only
+        report as "model already exists"; 10000 overflows into a DataError,
+        which is not an IntegrityError and escaped as a 500.
+        """
+        for bad in (0.001, 10000, 99999.99):
+            resp = await admin_api.post(
+                "/v1/admin/models",
+                json={
+                    "model_id": f"paper-oob-{bad}",
+                    "provider": "opencode",
+                    "label": "Out of bounds",
+                    "credit_multiplier": bad,
+                },
+            )
+            assert resp.status_code == 422, bad
+
+    async def test_patch_rejects_null_for_a_not_null_column(
+        self, admin_api, isolated_config
+    ):
+        """Only upstream_model treats null as "clear me".
+
+        An explicit null on any other field got as far as the commit: after
+        the audit entry, before config_service.refresh — so the 500 also lost
+        whatever else the same request was changing.
+        """
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-nullable",
+                "provider": "opencode",
+                "label": "Nullable",
+                "upstream_model": "vendor/first",
+            },
+        )
+        model_uuid = created.json()["id"]
+
+        resp = await admin_api.patch(
+            f"/v1/admin/models/{model_uuid}",
+            json={"upstream_model": "vendor/second", "credit_multiplier": None},
+        )
+
+        assert resp.status_code == 422
+        # The rejected request changed nothing, alias included.
+        assert isolated_config.upstream_model_for("paper-nullable") == "vendor/first"
+
+    async def test_upstream_model_is_refused_on_a_non_opencode_provider(
+        self, admin_api, isolated_config
+    ):
+        """Only the OpenCode call paths resolve it.
+
+        Stored anywhere else it is audited and shown as configured while the
+        branded id goes to the provider raw, and every BYOK user who picks the
+        model gets a hard "not supported" error with no fallback.
+        """
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-frontier",
+                "provider": "openrouter",
+                "label": "Frontier",
+                "upstream_model": "anthropic/claude-fable-5",
+            },
+        )
+        assert resp.status_code == 422
+
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/byok",
+                "provider": "openrouter",
+                "label": "BYOK",
+            },
+        )
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{created.json()['id']}",
+            json={"upstream_model": "anthropic/claude-fable-5"},
+        )
+        assert patched.status_code == 422
+        assert isolated_config.upstream_model_for("vendor/byok") == "vendor/byok"
+
     async def test_new_model_defaults_to_no_alias_at_neutral_price(
         self, admin_api, isolated_config
     ):
