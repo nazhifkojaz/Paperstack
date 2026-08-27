@@ -848,6 +848,45 @@ class TestStreamAndSave:
         # No DB save should have happened
         mock_db.add.assert_not_called()
 
+    async def test_stream_and_save_charges_once_when_the_tail_fails(
+        self, orchestrator, mock_chat, mock_db
+    ):
+        """The rescue re-recorded a call the success path had already charged.
+
+        Everything after the success-path charge — the commit, the training
+        log, the done event — runs inside the same try, so anything raising
+        there took the mid-stream rescue with `full_reply` non-empty. One
+        provider call, two UsageEvents, two deductions.
+        """
+
+        async def mock_stream(*args, **kwargs):
+            yield "Hello"
+
+        mock_chat.stream_reply = mock_stream
+        mock_db.commit = AsyncMock(side_effect=RuntimeError("commit blew up"))
+
+        with patch(
+            "app.services.chat_orchestrator.charge_and_record",
+            new_callable=AsyncMock,
+        ) as charge:
+            events = []
+            async for event in orchestrator.stream_and_save(
+                system_prompt="system",
+                messages=[{"role": "user", "content": "hi"}],
+                provider="openrouter",
+                api_key="test-key",
+                model=None,
+                conversation_id=uuid.uuid4(),
+                context_chunks_payload=[],
+                db=mock_db,
+                user_id=uuid.uuid4(),
+                key_mode="app",
+            ):
+                events.append(event)
+
+        assert events[-1]["code"] == "stream_error"
+        assert charge.await_count == 1
+
     async def test_stream_and_save_unexpected_error(
         self, orchestrator, mock_chat, mock_db
     ):

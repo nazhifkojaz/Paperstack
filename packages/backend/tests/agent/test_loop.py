@@ -147,8 +147,11 @@ def _chunk(chunk_id: str, content: str = "passage", score: float | None = 0.9) -
 
 
 def _ctx():
-    # db is awaited on the tool-failure path (rollback), so it has to be async.
-    return MagicMock(pdf_id="pdf-1", collection_id=None, db=AsyncMock())
+    # The registry opens a savepoint per tool run and awaits commit/rollback
+    # on it, so the savepoint has to be async too — not just the session.
+    db = AsyncMock()
+    db.begin_nested = AsyncMock(return_value=AsyncMock())
+    return MagicMock(pdf_id="pdf-1", collection_id=None, db=db)
 
 
 async def _run(runner, **kwargs):
@@ -654,9 +657,35 @@ class TestRegistryAndEvents:
 
         assert [r[0] for r in recorded] == ["ok", "ok"]
 
-    async def test_tool_failure_rolls_back_the_shared_session(self):
-        """Swallowing a DB error without a rollback poisons the whole request."""
+    async def test_tool_failure_undoes_only_that_tool(self):
+        """Swallowing a DB error without a rollback poisons the whole request.
+
+        Rolling the *session* back instead of the tool's savepoint would take
+        the turn's credit charges and usage rows with it, and a tool failure
+        in round 1 would make the whole multi-call turn free.
+        """
         ctx = _ctx()
+        registry = ToolRegistry([FakeTool(fail=True)])
+
+        result = await registry.execute("fake_search", {"query": "a"}, ctx)
+
+        assert not result.ok
+        ctx.db.begin_nested.return_value.rollback.assert_awaited_once()
+        ctx.db.rollback.assert_not_awaited()
+
+    async def test_successful_tool_releases_its_savepoint(self):
+        ctx = _ctx()
+        registry = ToolRegistry([FakeTool()])
+
+        result = await registry.execute("fake_search", {"query": "a"}, ctx)
+
+        assert result.ok
+        ctx.db.begin_nested.return_value.commit.assert_awaited_once()
+
+    async def test_full_rollback_is_the_last_resort(self):
+        """With no savepoint to undo, the session still has to end usable."""
+        ctx = _ctx()
+        ctx.db.begin_nested = AsyncMock(side_effect=RuntimeError("no savepoint"))
         registry = ToolRegistry([FakeTool(fail=True)])
 
         result = await registry.execute("fake_search", {"query": "a"}, ctx)
@@ -671,6 +700,7 @@ class TestRegistryAndEvents:
 
         assert not result.ok
         ctx.db.rollback.assert_not_awaited()
+        ctx.db.begin_nested.assert_not_awaited()
 
     async def test_null_registry_unknown_tool_returns_error_result(self):
         llm = ScriptedLLM(

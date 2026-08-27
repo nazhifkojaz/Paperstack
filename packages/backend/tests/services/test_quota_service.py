@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy import text as sa_text
 
 from app.core.security import encrypt_token
 from app.db.models import UserApiKey, UserUsageQuota
@@ -358,9 +359,16 @@ class TestDeductCredits:
         assert charge == 0
         assert await _balance(db_session, test_user.id) == 200_000
 
-    async def test_stale_row_is_not_charged(
+    async def test_stale_row_rolls_over_and_is_charged(
         self, db_session, test_user, quota_service, monkeypatch
     ):
+        """A call that outlives the UTC rollover still costs something.
+
+        Skipping a stale row instead made the charge match no row at all: the
+        UPDATE succeeded with rowcount 0, no exception, and the caller was
+        told it had been charged. Every batch of a long run that crossed
+        midnight was silently free.
+        """
         monkeypatch.setattr(
             "app.services.config_service.config_service.credit_multiplier_for",
             lambda model_id: 1.0,
@@ -374,16 +382,78 @@ class TestDeductCredits:
         )
         await db_session.commit()
 
-        # A stale row belongs to a spent day. Charging it would burn credits
-        # the next reset is about to hand back anyway.
-        await quota_service.deduct_credits(
+        charge = await quota_service.deduct_credits(
             test_user.id,
             db_session,
             model_id="paper-fast",
             usage=FakeUsage(input_tokens=1_000, output_tokens=0),
         )
 
-        assert await _balance(db_session, test_user.id) == 100_000
+        # Charged against the *new* day's budget, not yesterday's leftovers.
+        assert charge == 1_000
+        assert await _balance(db_session, test_user.id) == 200_000 - 1_000
+        row = (
+            await db_session.execute(
+                select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
+            )
+        ).scalar_one()
+        assert row.reset_at == _utc_today()
+
+    async def test_missing_row_reports_no_charge(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        """Never report a charge the database did not take.
+
+        Every charged path gates first and the gate seeds the row, so this is
+        a call site that skipped the gate — worth a zero and a warning rather
+        than a number that only exists in the logs.
+        """
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-fast",
+            usage=FakeUsage(input_tokens=1_000, output_tokens=0),
+        )
+
+        assert charge == 0
+
+    async def test_a_failed_charge_leaves_the_transaction_usable(
+        self, db_session, test_user, quota_service, monkeypatch
+    ):
+        """Fail-open cannot mean "abort the caller's transaction".
+
+        Swallowing a failed statement on the caller's own session left it
+        needing a rollback, so their next commit — the one saving the reply
+        this deduction must never break — raised PendingRollbackError instead.
+        """
+        monkeypatch.setattr(
+            "app.services.config_service.config_service.credit_multiplier_for",
+            lambda model_id: 1.0,
+        )
+        await quota_service.check_credits(test_user.id, db_session)
+        before = await _balance(db_session, test_user.id)
+
+        monkeypatch.setattr(
+            "app.services.quota_service.text",
+            lambda _sql: sa_text("UPDATE user_usage_quotas SET no_such_column = 1"),
+        )
+        charge = await quota_service.deduct_credits(
+            test_user.id,
+            db_session,
+            model_id="paper-fast",
+            usage=FakeUsage(input_tokens=1_000, output_tokens=0),
+        )
+        monkeypatch.undo()
+
+        assert charge == 0
+        # The session still works, and still holds what the caller had done.
+        assert await _balance(db_session, test_user.id) == before
+        await db_session.commit()
 
     async def test_repeated_deductions_accumulate(
         self, db_session, test_user, quota_service, monkeypatch

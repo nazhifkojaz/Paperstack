@@ -602,8 +602,14 @@ class ChatOrchestrator:
         full_reply: list[str] = []
         assistant_message_id = uuid.uuid4()
         started_at = perf_counter()
+        # Set once the call has been recorded *and charged*. The mid-stream
+        # rescue below runs for any failure after the success path, including
+        # one raised by its own commit, and re-recording there would bill the
+        # same provider call a second time.
+        usage_settled = False
 
         async def _record_usage(status: str, latency_ms: int) -> None:
+            nonlocal usage_settled
             await charge_and_record(
                 db,
                 self._llm_service,
@@ -619,6 +625,7 @@ class ChatOrchestrator:
                 latency_ms=latency_ms,
                 status=status,
             )
+            usage_settled = True
 
         try:
             try:
@@ -724,11 +731,12 @@ class ChatOrchestrator:
 
         except Exception:
             logger.exception("Streaming error for conversation %s", conversation_id)
-            if user_id is not None and full_reply:
+            if user_id is not None and full_reply and not usage_settled:
                 # Mid-stream failure after tokens reached the client: the
                 # call happened and likely billed, so it records as ok with
-                # null tokens (v1 limitation). Best-effort own commit —
-                # nothing else is pending on the session at this point.
+                # null tokens (v1 limitation). Best-effort own commit; the
+                # assistant message may still be pending, and losing it to a
+                # rollback is better than losing the charge with it.
                 try:
                     await _record_usage("ok", int((perf_counter() - started_at) * 1000))
                     await db.commit()

@@ -240,8 +240,12 @@ class QuotaService:
         Floors at zero rather than raising: the call already happened, so the
         overspend is bounded to the request in flight and the next gate refuses
         normally. Fail-open by contract — credit accounting must never break a
-        reply that is already streaming. Flushes but never commits, riding the
-        caller's transaction exactly like telemetry does.
+        reply that is already streaming. Never commits, riding the caller's
+        transaction exactly like telemetry does.
+
+        Returns what actually landed, which is zero when the deduction failed
+        or matched no row. Reporting a charge the database never saw would make
+        the logs and the balance disagree with nothing to say so.
         """
         if self.daily_credits_for(tier) < 0:  # unlimited tier
             return 0
@@ -252,21 +256,41 @@ class QuotaService:
             return 0
 
         try:
-            # Scoped to a row that is already on today's budget. A stale row
-            # belongs to a spent day; charging it would burn credits the next
-            # reset is about to hand back anyway.
-            await db.execute(
-                text("""
-                    UPDATE user_usage_quotas
-                    SET credit_balance_millis =
-                            GREATEST(0, credit_balance_millis - :charge),
-                        updated_at = now()
-                    WHERE user_id = :user_id
-                      AND reset_at >= (now() AT TIME ZONE 'UTC')::date
-                """),
-                {"user_id": user_id, "charge": charge},
-            )
-            await db.flush()
+            # Inside a SAVEPOINT, because this is fail-open: swallowing a
+            # failed statement on the caller's own transaction would leave it
+            # aborted, and their next commit — the one saving the reply this
+            # function must never break — would raise PendingRollbackError
+            # instead. Rolling back to the savepoint undoes the failed charge
+            # and nothing else.
+            async with db.begin_nested():
+                # Rolls a stale row over rather than skipping it. Scoping the
+                # UPDATE to today's row instead leaves a call that started
+                # before the UTC rollover and finished after it matching no row
+                # at all: silently free, and still reported as charged.
+                result = await db.execute(
+                    text("""
+                        UPDATE user_usage_quotas
+                        SET credit_balance_millis = GREATEST(
+                                0,
+                                CASE
+                                    WHEN reset_at
+                                         < (now() AT TIME ZONE 'UTC')::date
+                                    THEN :balance
+                                    ELSE credit_balance_millis
+                                END - :charge
+                            ),
+                            reset_at = GREATEST(
+                                reset_at, (now() AT TIME ZONE 'UTC')::date
+                            ),
+                            updated_at = now()
+                        WHERE user_id = :user_id
+                    """),
+                    {
+                        "user_id": user_id,
+                        "charge": charge,
+                        "balance": self._storage_balance_for(tier),
+                    },
+                )
         except Exception:
             logger.warning(
                 "Failed to deduct %d millicredits (model=%s) for user %s",
@@ -275,6 +299,19 @@ class QuotaService:
                 user_id,
                 exc_info=True,
             )
+            return 0
+
+        if not result.rowcount:
+            # Every charged path gates first, and the gate seeds the row, so a
+            # miss here means a call site charged without gating. Returning the
+            # charge anyway would hide that.
+            logger.warning(
+                "No quota row to charge %d millicredits (model=%s) for user %s",
+                charge,
+                model_id,
+                user_id,
+            )
+            return 0
         return charge
 
     async def credits_remaining(

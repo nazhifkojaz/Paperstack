@@ -9,12 +9,14 @@ import json
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import select
 
 from app.agent.tools_chat import build_chat_tool_registry
-from app.agent.tools import ToolContext
+from app.agent.tools import ToolContext, ToolRegistry
 from app.core.config import settings
-from app.db.models import Citation, PdfChunk, PdfCollection
+from app.db.models import Citation, PdfChunk, PdfCollection, UserUsageQuota
 from app.services.exceptions import EmbeddingError
+from app.services.quota_service import quota_service
 from tests.fixtures import create_test_collection, create_test_pdf
 from tests.helpers import TEST_EMBEDDING
 
@@ -432,6 +434,52 @@ class TestMetadataTools:
         result = await tool.run({}, _pdf_ctx(test_user, db_session, pdf.id))
 
         assert not result.ok
+
+
+class ExplodingTool:
+    """A tool whose database work blows up mid-run."""
+
+    grounding = True
+    name = "boom"
+    description = "Always fails."
+    parameters = {"type": "object", "properties": {}}
+
+    async def run(self, args, ctx):
+        raise RuntimeError("connection went away")
+
+
+@pytest.mark.asyncio
+class TestFailedToolIsolation:
+    async def test_failing_tool_keeps_the_turns_earlier_charges(
+        self, db_session, test_user
+    ):
+        """Tools share the session with the turn's credit charges.
+
+        Undoing a failed tool by rolling the whole session back discarded
+        every deduction and usage row the turn had already settled, so a tool
+        failure in round 1 made the entire multi-call turn free.
+        """
+        await quota_service.check_credits(test_user.id, db_session)
+        seeded = await _balance(db_session, test_user.id)
+        await quota_service.deduct_credits(
+            test_user.id, db_session, model_id="paper-fast", usage=None
+        )
+        charged = await _balance(db_session, test_user.id)
+        assert charged < seeded  # the setup actually spent something
+
+        result = await ToolRegistry([ExplodingTool()]).execute(
+            "boom", {}, _pdf_ctx(test_user, db_session, None)
+        )
+
+        assert not result.ok
+        assert await _balance(db_session, test_user.id) == charged
+
+
+async def _balance(db, user_id) -> int:
+    row = await db.execute(
+        select(UserUsageQuota).where(UserUsageQuota.user_id == user_id)
+    )
+    return row.scalar_one().credit_balance_millis
 
 
 def test_registry_exposes_all_five_tools():
