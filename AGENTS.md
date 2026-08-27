@@ -118,20 +118,36 @@ one weighted token). Charging is **gate-then-settle**:
 balance is above zero; `usage_service.charge_and_record` deducts afterwards
 from the tokens the provider actually reported. Nothing else works for a
 streaming reply or an agent loop, where the cost is unknown until the call is
-over — the overshoot is bounded to the one request in flight. Two rules that
-are easy to break:
+over. Three rules that are easy to break:
 
 - **Pair the charge with the telemetry.** Every new LLM call site should use
   `charge_and_record`, not `record_usage_event` alone. A site that records
   usage it never charges is silent — the request succeeds either way.
 - **BYOK is fully exempt.** A user on their own OpenRouter key is neither
-  gated nor charged, on any tier. `key_mode == "app"` is the test.
+  gated nor charged, on any tier. `key_mode == "app"` is the test — literally
+  that, not `(key_mode or "app")`.
+- **One gate does not cover N calls.** The overshoot is bounded to one request
+  in flight only where a request is one provider call. Anything that loops —
+  the agent harness, thorough auto-highlight, bulk summarize — must re-gate
+  between calls, or the whole loop runs on a balance of one millicredit.
 
-`deduct_credits` flushes but never commits, riding the caller's transaction
-exactly like telemetry, and is fail-open: a credit-accounting bug must never
-break a reply that is already streaming. Failed calls (`status != "ok"`) are
-recorded but not charged — otherwise a provider outage drains every user's
-budget.
+`deduct_credits` never commits: it rides the caller's transaction, but inside a
+savepoint of its own, so a failed charge cannot leave that transaction aborted
+and take the caller's next commit down with it. It is fail-open — a
+credit-accounting bug must never break a reply that is already streaming — and
+its UPDATE rolls a stale row over rather than skipping it, so a call that
+outlives the UTC rollover is still charged. Failed calls (`status != "ok"`) are
+recorded but not charged, otherwise a provider outage drains every user's
+budget; the backstop against a client looping on failures is
+`RATE_LIMIT_AI_GENERATION`, not the budget.
+
+The agent loop commits each round's charge as it lands. The deduction takes a
+row lock on `user_usage_quotas` that is only released at commit, so leaving it
+pending for a multi-round turn blocks every other charge for that user until
+`statement_timeout` cancels them — and a cancelled deduction is swallowed, so
+those calls go unbilled. Tools run inside a savepoint for the same family of
+reasons: a failing tool used to roll the whole session back, discarding the
+turn's charges along with it.
 
 Agent-chat specifics: `AGENT_CHAT_ENABLED` is the rollout kill switch
 (defaults false — chat stays one-shot RAG until enabled). A conversation only

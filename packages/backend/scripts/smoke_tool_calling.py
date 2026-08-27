@@ -53,6 +53,30 @@ TOOLS = [
 TOOL_RESULT = '{"temperature_c": 18, "condition": "clear", "wind_kph": 12}'
 
 
+async def load_live_catalog() -> None:
+    """Point the probe at the catalog the app is actually serving.
+
+    The model list and every ``upstream_model`` mapping are editable from
+    /admin at runtime. ``config_service`` is a process singleton that starts
+    empty, so without this refresh it answers from ``app.constants.models`` —
+    and re-pointing paper-smart in the console, then re-running this script
+    exactly as AGENTS.md instructs, would probe the model the app just stopped
+    sending and seed supports_tools from the wrong verdict.
+    """
+    try:
+        from app.db.engine import SessionLocal
+
+        async with SessionLocal() as db:
+            await config_service.refresh(db)
+    except Exception as exc:
+        print(f"WARN  could not reach the database: {exc.__class__.__name__}: {exc}")
+    if config_service.catalog_source != "database":
+        print(
+            "WARN  probing the built-in fallback catalog — an upstream_model "
+            "re-pointed\n      in /admin is NOT reflected in these results."
+        )
+
+
 def report(name: str, ok: bool, detail: str = "") -> bool:
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" — {detail}" if detail else ""))
     return ok
@@ -168,6 +192,8 @@ async def main() -> int:
         "--model", action="append", default=[], help="limit to these model ids"
     )
     args = parser.parse_args()
+
+    await load_live_catalog()
 
     keys = {
         "opencode": settings.OPENCODE_API_KEY,

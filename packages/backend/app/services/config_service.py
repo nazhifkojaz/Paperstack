@@ -156,6 +156,16 @@ class ConfigService:
         self._apply_setting_overrides()
         self._warn_on_costly_default()
 
+    @property
+    def catalog_source(self) -> str:
+        """Where ``models()`` is answering from: "database" or "builtin".
+
+        Both are legitimate — an unseeded install serves the built-in catalog
+        on purpose — but a caller that resolves branded ids needs to be able to
+        say which one it read, because only one of them is admin-editable.
+        """
+        return "database" if self._models is not None else "builtin"
+
     def _apply_setting_overrides(self) -> None:
         """Push allowlisted overrides onto the live ``settings`` object.
 
