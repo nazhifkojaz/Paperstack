@@ -39,6 +39,7 @@ from app.services.exceptions import (
 )
 from app.services.explain_service import ExplainService
 from app.services.llm_service import LLMService, default_model_for
+from app.services.quota_service import quota_service
 from app.services.training_log_service import TrainingLogContext
 from app.services.vector_search_service import vector_search_service
 from app.schemas.chat import (
@@ -105,6 +106,20 @@ async def _get_owned_annotation_for_pdf(
     if not annotation:
         raise HTTPException(status_code=404, detail="Annotation not found.")
     return annotation
+
+
+async def _credits_after_call(user: User, db: AsyncSession, resolution) -> float:
+    """Balance to report once an explain/paraphrase call has been charged.
+
+    -1 is the unlimited sentinel the frontend keys its quota hint off
+    (``AnnotationContextMenu`` shows the hint only when the number is >= 0).
+    A user on their own key is neither gated nor charged, so they have no
+    quota row at all: reading the balance back would hand them the tier
+    default as a real-looking number that never moves.
+    """
+    if not resolution.is_in_house:
+        return -1.0
+    return await quota_service.credits_remaining(user.id, db, tier=user.tier)
 
 
 @router.post("/conversations", response_model=ConversationResponse, status_code=201)
@@ -238,6 +253,7 @@ async def delete_conversation(
 
 
 @router.post("/conversations/{conversation_id}/stream")
+@limiter.limit(settings.RATE_LIMIT_AI_GENERATION)
 async def stream_message(
     request: Request,
     conversation_id: uuid.UUID,
@@ -258,7 +274,7 @@ async def stream_message(
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
-    resolution, quota_result = await resolve_api_key_with_quota(
+    resolution, _quota_result = await resolve_api_key_with_quota(
         current_user, db, "chat"
     )
 
@@ -415,6 +431,7 @@ async def stream_message(
                 training_log_context=training_log_context,
                 user_id=current_user.id,
                 key_mode="app" if resolution.is_in_house else "byok",
+                user_tier=current_user.tier,
             )
         async for event in generator:
             yield f"data: {json.dumps(event)}\n\n"
@@ -486,6 +503,7 @@ async def semantic_search(
 
 
 @router.post("/explain", response_model=ExplainResponse)
+@limiter.limit(settings.RATE_LIMIT_AI_GENERATION)
 async def explain_annotation(
     request: Request,
     data: ExplainRequest,
@@ -506,7 +524,7 @@ async def explain_annotation(
         annotation.note_content
     )  # capture before any intermediate commit
 
-    resolution, quota_result = await resolve_api_key_with_quota(
+    resolution, _quota_result = await resolve_api_key_with_quota(
         current_user,
         db,
         "explain_paraphrase",
@@ -563,15 +581,18 @@ async def explain_annotation(
 
     await db.commit()
 
+    # Read the balance back rather than echoing the pre-flight gate: the gate
+    # ran before the call, so its number is short by exactly this call's charge.
     return ExplainResponse(
         explanation=result.explanation,
         note_content=user_note,
         metadata=metadata,
-        explain_paraphrase_remaining=quota_result.remaining,
+        credits_remaining=await _credits_after_call(current_user, db, resolution),
     )
 
 
 @router.post("/paraphrase", response_model=ParaphraseResponse)
+@limiter.limit(settings.RATE_LIMIT_AI_GENERATION)
 async def paraphrase_annotation(
     request: Request,
     data: ParaphraseRequest,
@@ -588,7 +609,7 @@ async def paraphrase_annotation(
     )
     existing_note_content = annotation.note_content
 
-    resolution, quota_result = await resolve_api_key_with_quota(
+    resolution, _quota_result = await resolve_api_key_with_quota(
         current_user,
         db,
         "explain_paraphrase",
@@ -610,6 +631,7 @@ async def paraphrase_annotation(
             db=db,
             user_id=current_user.id,
             key_mode="app" if resolution.is_in_house else "byok",
+            user_tier=current_user.tier,
         )
     except LLMRateLimitError:
         raise HTTPException(
@@ -633,5 +655,5 @@ async def paraphrase_annotation(
         paraphrase=result.paraphrase,
         note_content=user_note,
         metadata=metadata,
-        explain_paraphrase_remaining=quota_result.remaining,
+        credits_remaining=await _credits_after_call(current_user, db, resolution),
     )

@@ -27,7 +27,8 @@ from app.services.embedding_service import EmbeddingService
 from app.services.indexing_service import IndexingService, get_indexing_service
 from app.services.llm_service import LLMService
 from app.services.pdf_download_service import pdf_download_service
-from app.services.usage_service import effective_model, record_usage_event
+from app.services.quota_service import DEFAULT_TIER
+from app.services.usage_service import charge_and_record
 from app.services.vector_search_service import vector_search_service
 
 
@@ -128,24 +129,33 @@ class ExplainService:
         usage,
         latency_ms: int,
         status: str = "ok",
+        *,
+        tier: str = DEFAULT_TIER,
     ) -> None:
-        """Record one explain_paraphrase usage event (fail-open, adds only).
+        """Record one explain_paraphrase usage event and charge its credits.
 
-        On success the row rides the caller's commit; on the error path the
-        caller commits it explicitly (nothing else is pending by then).
-        Fail-open end to end: even a telemetry bug must never break the
-        explain/paraphrase call.
+        A missing ``key_mode`` records nothing, matching the other three charge
+        sites: the column is not nullable, so recording one anyway would have
+        to invent a value, and "app" is the one that bills.
+
+        On success the row and the deduction ride the caller's commit; on the
+        error path the caller commits explicitly (nothing else is pending by
+        then, and an error is not charged anyway). Fail-open end to end: even a
+        telemetry or accounting bug must never break the explain/paraphrase
+        call.
         """
-        if db is None or user_id is None:
+        if db is None or user_id is None or key_mode is None:
             return
         try:
-            await record_usage_event(
+            await charge_and_record(
                 db,
+                self._llm_service,
                 user_id=user_id,
+                tier=tier,
                 feature="explain_paraphrase",
                 provider=provider,
-                model=effective_model(self._llm_service, provider, model) or "unknown",
-                key_mode=key_mode or "app",
+                model=model,
+                key_mode=key_mode,
                 usage=usage,
                 latency_ms=latency_ms,
                 status=status,
@@ -230,6 +240,7 @@ class ExplainService:
                     None,
                     int((perf_counter() - llm_started) * 1000),
                     status="error",
+                    tier=user.tier,
                 )
                 await db.commit()
             except Exception:
@@ -246,6 +257,7 @@ class ExplainService:
             model,
             getattr(self._llm_service, "last_usage", None),
             int((perf_counter() - llm_started) * 1000),
+            tier=user.tier,
         )
 
         context_chunks_payload = [
@@ -275,11 +287,13 @@ class ExplainService:
         db: Optional[AsyncSession] = None,
         user_id: Optional[uuid.UUID] = None,
         key_mode: Optional[str] = None,
+        user_tier: str = DEFAULT_TIER,
     ) -> ParaphraseResult:
         """Generate a paraphrase with explicit provider and API key.
 
-        ``db``/``user_id``/``key_mode`` are optional telemetry context; when
-        omitted (legacy callers) no usage event is recorded.
+        ``db``/``user_id``/``key_mode``/``user_tier`` are optional telemetry
+        and billing context; when ``db``/``user_id`` are omitted (legacy
+        callers) no usage event is recorded and nothing is charged.
         """
         normalized_level = level if level in PARAPHRASE_LEVEL_INSTRUCTIONS else "same"
         system_prompt = (
@@ -312,6 +326,7 @@ class ExplainService:
                         None,
                         int((perf_counter() - llm_started) * 1000),
                         status="error",
+                        tier=user_tier,
                     )
                     await db.commit()
             except Exception:
@@ -328,6 +343,7 @@ class ExplainService:
             model,
             getattr(self._llm_service, "last_usage", None),
             int((perf_counter() - llm_started) * 1000),
+            tier=user_tier,
         )
 
         timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

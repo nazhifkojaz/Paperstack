@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.services.usage_service import UsageFeature
 
@@ -17,6 +17,8 @@ from app.services.usage_service import UsageFeature
 class AdminModelResponse(BaseModel):
     id: uuid.UUID
     model_id: str
+    # Provider-side id actually sent; None means model_id is used as-is.
+    upstream_model: Optional[str] = None
     provider: str
     label: str
     description: str
@@ -26,6 +28,8 @@ class AdminModelResponse(BaseModel):
     sort_order: int
     is_provider_default: bool
     supports_tools: bool
+    # Weight on (input + output) tokens when charging the credit budget.
+    credit_multiplier: float = 1.0
     model_config = ConfigDict(from_attributes=True, protected_namespaces=())
 
 
@@ -33,8 +37,16 @@ class AdminModelListResponse(BaseModel):
     models: list[AdminModelResponse]
 
 
+# The credit_multiplier column is Numeric(6, 2) with a `> 0` check, so the
+# usable range is 0.01 to 9999.99. A bare `gt=0` lets 0.001 through, where
+# Postgres rounds it to 0.00 and trips the check, and lets 10000 through into
+# a numeric overflow — neither of which the routes can report usefully.
+_MULTIPLIER_BOUNDS = {"ge": 0.01, "le": 9999.99}
+
+
 class AdminModelCreate(BaseModel):
     model_id: str = Field(min_length=1, max_length=128)
+    upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
     provider: Literal["opencode", "openrouter"]
     label: str = Field(min_length=1, max_length=128)
     description: str = ""
@@ -44,10 +56,25 @@ class AdminModelCreate(BaseModel):
     sort_order: int = 0
     is_provider_default: bool = False
     supports_tools: bool = False
+    credit_multiplier: float = Field(default=1.0, **_MULTIPLIER_BOUNDS)
     model_config = ConfigDict(protected_namespaces=())
+
+    @model_validator(mode="after")
+    def _upstream_only_for_opencode(self) -> "AdminModelCreate":
+        if self.upstream_model is not None and self.provider != "opencode":
+            raise ValueError(
+                "upstream_model is only resolved for OpenCode models; on "
+                f"'{self.provider}' the model_id is sent to the provider as-is"
+            )
+        return self
 
 
 class AdminModelUpdate(BaseModel):
+    # upstream_model is the one field where null is a value rather than an
+    # omission: absent leaves it alone, an explicit null clears the alias so
+    # model_id goes upstream as-is. Every other column here is NOT NULL — see
+    # _reject_null_clears.
+    upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
     label: Optional[str] = Field(default=None, min_length=1, max_length=128)
     description: Optional[str] = None
     requires_byok: Optional[bool] = None
@@ -56,7 +83,29 @@ class AdminModelUpdate(BaseModel):
     sort_order: Optional[int] = None
     is_provider_default: Optional[bool] = None
     supports_tools: Optional[bool] = None
+    credit_multiplier: Optional[float] = Field(default=None, **_MULTIPLIER_BOUNDS)
     model_config = ConfigDict(protected_namespaces=())
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_null_clears(cls, data: Any) -> Any:
+        """Only ``upstream_model`` can be cleared by sending null.
+
+        Every other field maps to a NOT NULL column, so an explicit null gets
+        as far as the commit before failing — after the audit entry is written
+        and before ``config_service.refresh`` runs, which also costs the
+        request any other edit it was carrying.
+        """
+        if not isinstance(data, dict):
+            return data
+        nulled = sorted(
+            key
+            for key, value in data.items()
+            if value is None and key != "upstream_model" and key in cls.model_fields
+        )
+        if nulled:
+            raise ValueError(f"null is not a valid value for: {', '.join(nulled)}")
+        return data
 
 
 class AdminModelReorder(BaseModel):
@@ -67,9 +116,16 @@ class AdminModelReorder(BaseModel):
 
 
 class TierQuotaEntry(BaseModel):
+    """A tier's daily budget.
+
+    ``feature`` stays a free string (the column is), but there is exactly one
+    valid value now — ``daily_credits`` — and the route rejects anything else.
+    ``daily_limit`` is therefore whole credits per day, not a request count.
+    """
+
     tier: Literal["free", "paid"]
     feature: str
-    daily_limit: int = Field(ge=-1, description="-1 means unlimited")
+    daily_limit: int = Field(ge=-1, description="Credits per day; -1 is unlimited")
 
 
 class TierQuotaListResponse(BaseModel):

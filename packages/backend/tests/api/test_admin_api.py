@@ -195,6 +195,176 @@ class TestModelCatalog:
         # config service), so the running app sees the downgrade immediately.
         assert isolated_config.model_supports_tools("vendor/toolful") is False
 
+    async def test_upstream_alias_round_trip(self, admin_api, isolated_config):
+        """Re-pointing a branded model must not need a deploy.
+
+        This is the whole benefit of the alias: the id users have stored in
+        their preferences stays put while what goes on the wire moves.
+        """
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-test",
+                "provider": "opencode",
+                "label": "PaperTest",
+                "upstream_model": "vendor/original",
+            },
+        )
+        assert created.status_code == 201
+        assert created.json()["upstream_model"] == "vendor/original"
+        assert isolated_config.upstream_model_for("paper-test") == "vendor/original"
+
+        model_uuid = created.json()["id"]
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{model_uuid}",
+            json={"upstream_model": "vendor/successor"},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["model_id"] == "paper-test"
+        assert isolated_config.upstream_model_for("paper-test") == "vendor/successor"
+
+        # Explicit null clears the alias: the id goes upstream as-is again.
+        cleared = await admin_api.patch(
+            f"/v1/admin/models/{model_uuid}", json={"upstream_model": None}
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["upstream_model"] is None
+        assert isolated_config.upstream_model_for("paper-test") == "paper-test"
+
+    async def test_credit_multiplier_round_trip(self, admin_api, isolated_config):
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-priced",
+                "provider": "opencode",
+                "label": "Priced",
+                "credit_multiplier": 3.0,
+            },
+        )
+        assert created.status_code == 201
+        assert created.json()["credit_multiplier"] == 3.0
+        assert isolated_config.credit_multiplier_for("paper-priced") == 3.0
+
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{created.json()['id']}",
+            json={"credit_multiplier": 1.5},
+        )
+        assert patched.status_code == 200
+        assert isolated_config.credit_multiplier_for("paper-priced") == 1.5
+
+    async def test_credit_multiplier_must_be_positive(self, admin_api, isolated_config):
+        """A zero or negative price would make a model free or refund credits."""
+        for bad in (0, -1):
+            resp = await admin_api.post(
+                "/v1/admin/models",
+                json={
+                    "model_id": f"paper-bad-{bad}",
+                    "provider": "opencode",
+                    "label": "Bad",
+                    "credit_multiplier": bad,
+                },
+            )
+            assert resp.status_code == 422, bad
+
+    async def test_credit_multiplier_must_fit_the_column(
+        self, admin_api, isolated_config
+    ):
+        """Numeric(6, 2) plus a `> 0` check is 0.01 to 9999.99, not "any > 0".
+
+        0.001 rounds to 0.00 and trips the check, which the route could only
+        report as "model already exists"; 10000 overflows into a DataError,
+        which is not an IntegrityError and escaped as a 500.
+        """
+        for bad in (0.001, 10000, 99999.99):
+            resp = await admin_api.post(
+                "/v1/admin/models",
+                json={
+                    "model_id": f"paper-oob-{bad}",
+                    "provider": "opencode",
+                    "label": "Out of bounds",
+                    "credit_multiplier": bad,
+                },
+            )
+            assert resp.status_code == 422, bad
+
+    async def test_patch_rejects_null_for_a_not_null_column(
+        self, admin_api, isolated_config
+    ):
+        """Only upstream_model treats null as "clear me".
+
+        An explicit null on any other field got as far as the commit: after
+        the audit entry, before config_service.refresh — so the 500 also lost
+        whatever else the same request was changing.
+        """
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-nullable",
+                "provider": "opencode",
+                "label": "Nullable",
+                "upstream_model": "vendor/first",
+            },
+        )
+        model_uuid = created.json()["id"]
+
+        resp = await admin_api.patch(
+            f"/v1/admin/models/{model_uuid}",
+            json={"upstream_model": "vendor/second", "credit_multiplier": None},
+        )
+
+        assert resp.status_code == 422
+        # The rejected request changed nothing, alias included.
+        assert isolated_config.upstream_model_for("paper-nullable") == "vendor/first"
+
+    async def test_upstream_model_is_refused_on_a_non_opencode_provider(
+        self, admin_api, isolated_config
+    ):
+        """Only the OpenCode call paths resolve it.
+
+        Stored anywhere else it is audited and shown as configured while the
+        branded id goes to the provider raw, and every BYOK user who picks the
+        model gets a hard "not supported" error with no fallback.
+        """
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-frontier",
+                "provider": "openrouter",
+                "label": "Frontier",
+                "upstream_model": "anthropic/claude-fable-5",
+            },
+        )
+        assert resp.status_code == 422
+
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/byok",
+                "provider": "openrouter",
+                "label": "BYOK",
+            },
+        )
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{created.json()['id']}",
+            json={"upstream_model": "anthropic/claude-fable-5"},
+        )
+        assert patched.status_code == 422
+        assert isolated_config.upstream_model_for("vendor/byok") == "vendor/byok"
+
+    async def test_new_model_defaults_to_no_alias_at_neutral_price(
+        self, admin_api, isolated_config
+    ):
+        created = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/plain",
+                "provider": "opencode",
+                "label": "Plain",
+            },
+        )
+        assert created.json()["upstream_model"] is None
+        assert created.json()["credit_multiplier"] == 1.0
+
     async def test_only_one_provider_default_survives(
         self, admin_api, isolated_config, db_session
     ):
@@ -321,16 +491,26 @@ class TestTierQuotas:
     async def test_list_fills_gaps_with_defaults(self, admin_api, isolated_config):
         resp = await admin_api.get("/v1/admin/tiers")
         assert resp.status_code == 200
-        pairs = {(q["tier"], q["feature"]) for q in resp.json()["quotas"]}
-        assert len(pairs) == 10  # 2 tiers x 5 features
+        quotas = resp.json()["quotas"]
+        # One budget per tier now, not five per-feature counters.
+        assert {(q["tier"], q["feature"]) for q in quotas} == {
+            ("free", "daily_credits"),
+            ("paid", "daily_credits"),
+        }
+        # Unseeded pairs fall back to the env default rather than showing blank.
+        assert all(q["daily_limit"] > 0 for q in quotas)
 
     async def test_update_takes_effect_in_the_cache(self, admin_api, isolated_config):
         resp = await admin_api.patch(
             "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 7}]},
+            json={
+                "quotas": [
+                    {"tier": "free", "feature": "daily_credits", "daily_limit": 7}
+                ]
+            },
         )
         assert resp.status_code == 200
-        assert isolated_config.tier_quota("free", "chat") == 7
+        assert isolated_config.tier_quota("free", "daily_credits") == 7
 
     async def test_unknown_feature_is_rejected(self, admin_api, isolated_config):
         resp = await admin_api.patch(
@@ -346,7 +526,11 @@ class TestTierQuotas:
     ):
         resp = await admin_api.patch(
             "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": -5}]},
+            json={
+                "quotas": [
+                    {"tier": "free", "feature": "daily_credits", "daily_limit": -5}
+                ]
+            },
         )
         assert resp.status_code == 422
 
@@ -391,7 +575,7 @@ class TestUserManagement:
         )
         assert resp.status_code == 200
 
-    async def test_reset_quota_restores_the_allowance(
+    async def test_reset_quota_restores_the_budget(
         self, admin_api, test_user, db_session
     ):
         from app.db.models import UserUsageQuota
@@ -405,7 +589,7 @@ class TestUserManagement:
             )
         ).scalar_one()
         await db_session.refresh(row)
-        assert row.chat_uses_remaining > 0
+        assert row.credit_balance_millis > 0
 
     async def test_unknown_user_returns_404(self, admin_api):
         resp = await admin_api.patch(
@@ -547,14 +731,19 @@ class TestAuditLog:
         removed — actively misleading in the one artifact whose job is to be an
         accurate record.
         """
-        await admin_api.patch(
-            "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 11}]},
-        )
-        await admin_api.patch(
-            "/v1/admin/tiers",
-            json={"quotas": [{"tier": "free", "feature": "chat", "daily_limit": 12}]},
-        )
+        for limit in (11, 12):
+            await admin_api.patch(
+                "/v1/admin/tiers",
+                json={
+                    "quotas": [
+                        {
+                            "tier": "free",
+                            "feature": "daily_credits",
+                            "daily_limit": limit,
+                        }
+                    ]
+                },
+            )
 
         entries = (
             (
@@ -568,10 +757,10 @@ class TestAuditLog:
             .all()
         )
         latest = entries[-1]
-        assert set(latest.after) == {"free/chat"}
-        assert set(latest.before) <= {"free/chat"}
-        assert latest.before["free/chat"] == 11
-        assert latest.after["free/chat"] == 12
+        assert set(latest.after) == {"free/daily_credits"}
+        assert set(latest.before) <= {"free/daily_credits"}
+        assert latest.before["free/daily_credits"] == 11
+        assert latest.after["free/daily_credits"] == 12
 
     async def test_settings_diff_is_scoped_to_what_changed(
         self, admin_api, isolated_config, db_session

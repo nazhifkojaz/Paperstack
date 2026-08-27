@@ -38,8 +38,6 @@ from app.schemas.summary import (
     PdfSummaryResponse,
 )
 from app.services import graph_service, insight_service, summary_service
-from app.services.exceptions import QuotaExhaustedError
-from app.services.quota_service import quota_service
 from app.utils.db_utils import handle_unique_violation
 from app.api.routes.citations import build_bibtex_export
 
@@ -551,7 +549,6 @@ async def bulk_summarize_collection(
         return BulkSummarizeResponse(
             queued=[],
             skipped_complete=0,
-            skipped_quota=0,
             total_papers=0,
         )
 
@@ -598,32 +595,18 @@ async def bulk_summarize_collection(
         return BulkSummarizeResponse(
             queued=[],
             skipped_complete=skipped_complete,
-            skipped_quota=0,
             total_papers=total_papers,
         )
 
-    # Resolve the key once (covers the first candidate). When the result is
-    # unlimited (BYOK), no quota is consumed for any candidate.
-    resolution, quota_result = await resolve_api_key_with_quota(
+    # One gate for the run: credits are charged per call from real token
+    # counts, so there is nothing to reserve up front and no way to know what
+    # a collection of papers will cost. Every candidate is queued, and
+    # run_bulk_generation re-checks the budget before each paper — a run that
+    # goes dry stops there and marks the rest failed.
+    resolution, _quota_result = await resolve_api_key_with_quota(
         current_user, db, "summary", commit=False
     )
-    queued: list[uuid.UUID] = []
-    skipped_quota = 0
-
-    if quota_result.unlimited:
-        queued.extend(candidates)
-    else:
-        # First candidate already paid via resolve_api_key_with_quota.
-        queued.append(candidates[0])
-        for pid in candidates[1:]:
-            try:
-                await quota_service.check_and_decrement(
-                    current_user.id, db, "summary", tier=current_user.tier
-                )
-            except QuotaExhaustedError:
-                skipped_quota = len(candidates) - len(queued)
-                break
-            queued.append(pid)
+    queued: list[uuid.UUID] = list(candidates)
 
     # Upsert queued rows to 'generating' in the request session, commit, then
     # spawn ONE background task for the whole collection.
@@ -645,13 +628,13 @@ async def bulk_summarize_collection(
                 model=resolution.model,
                 llm_client=llm_client,
                 key_mode="app" if resolution.is_in_house else "byok",
+                user_tier=current_user.tier,
             )
         )
 
     return BulkSummarizeResponse(
         queued=queued,
         skipped_complete=skipped_complete,
-        skipped_quota=skipped_quota,
         total_papers=total_papers,
     )
 
@@ -859,6 +842,7 @@ async def _trigger_insight(
             model=resolution.model,
             llm_client=llm_client,
             key_mode="app" if resolution.is_in_house else "byok",
+            user_tier=current_user.tier,
         )
     )
     return row

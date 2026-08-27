@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, ApiError } from './client';
+import { useRefreshCreditsWhenIdle } from './autoHighlight';
 
 export interface PdfSummary {
     pdf_id: string;
@@ -34,7 +35,6 @@ export interface ComparisonResponse {
 export interface BulkSummarizeResponse {
     queued: string[];
     skipped_complete: number;
-    skipped_quota: number;
     total_papers: number;
 }
 
@@ -51,13 +51,15 @@ const fetchSummaryOrNull = async (pdfId: string): Promise<PdfSummary | null> => 
 };
 
 export const usePdfSummary = (pdfId: string | null, enabled = true) => {
-    return useQuery({
+    const query = useQuery({
         queryKey: ['pdf-summary', pdfId],
         queryFn: () => fetchSummaryOrNull(pdfId!),
         enabled: !!pdfId && enabled,
         refetchInterval: (query) =>
             isActive(query.state.data as PdfSummary | null) ? 2000 : false,
     });
+    useRefreshCreditsWhenIdle(isActive(query.data));
+    return query;
 };
 
 export const useGeneratePdfSummary = () => {
@@ -67,6 +69,7 @@ export const useGeneratePdfSummary = () => {
             apiFetch<PdfSummary>(`/pdfs/${pdfId}/summary`, { method: 'POST' }),
         onSuccess: (data) => {
             queryClient.setQueryData(['pdf-summary', data.pdf_id], data);
+            queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
         },
     });
 };
@@ -104,13 +107,14 @@ export const useBulkSummarizeCollection = () => {
             queryClient.invalidateQueries({
                 queryKey: ['collection-summaries', collectionId],
             });
+            queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
         },
     });
 };
 
 // Poll while any member summary is still generating.
 export const useCollectionSummaries = (collectionId: string | null) => {
-    return useQuery({
+    const query = useQuery({
         queryKey: ['collection-summaries', collectionId],
         queryFn: (): Promise<PdfSummary[]> =>
             apiFetch<PdfSummary[]>(`/collections/${collectionId}/summaries`),
@@ -120,10 +124,12 @@ export const useCollectionSummaries = (collectionId: string | null) => {
             return data?.some(isActive) ? 2500 : false;
         },
     });
+    useRefreshCreditsWhenIdle(!!query.data?.some(isActive));
+    return query;
 };
 
 export const useCollectionComparison = (collectionId: string | null) => {
-    return useQuery({
+    const query = useQuery({
         queryKey: ['collection-comparison', collectionId],
         queryFn: (): Promise<ComparisonResponse> =>
             apiFetch<ComparisonResponse>(`/collections/${collectionId}/comparison`),
@@ -133,4 +139,6 @@ export const useCollectionComparison = (collectionId: string | null) => {
             return data?.rows.some((r) => isActive(r.summary)) ? 2500 : false;
         },
     });
+    useRefreshCreditsWhenIdle(!!query.data?.rows.some((r) => isActive(r.summary)));
+    return query;
 };

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from './client';
 
@@ -29,17 +30,13 @@ export interface AutoHighlightCacheEntry {
     error_message: string | null;
 }
 
+/**
+ * One daily credit budget across every AI feature. Both figures are whole
+ * credits and both are -1 when the tier has no ceiling.
+ */
 interface QuotaInfo {
-    chat_remaining: number;
-    chat_total: number;
-    explain_paraphrase_remaining: number;
-    explain_paraphrase_total: number;
-    auto_highlight_quick_remaining: number;
-    auto_highlight_quick_total: number;
-    auto_highlight_thorough_remaining: number;
-    auto_highlight_thorough_total: number;
-    summary_remaining: number;
-    summary_total: number;
+    credits_remaining: number;
+    credits_total: number;
     reset_at: string;
     has_own_key: boolean;
     providers: string[];
@@ -56,6 +53,27 @@ interface ApiKeyResponse {
     key_preview: string;
     created_at: string;
 }
+
+/**
+ * Refresh the credit meter once a queued generation settles.
+ *
+ * Summaries and collection insights are background jobs: the POST returns
+ * `generating` and the credits are spent afterwards, so invalidating in the
+ * mutation refetches a balance that has not moved yet. The polling hooks call
+ * this instead and it fires on the transition back to idle — the moment the
+ * charge has actually landed. Without it the meter, and `canAnalyze` computed
+ * from it, keep showing a budget that is already spent.
+ */
+export const useRefreshCreditsWhenIdle = (isActive: boolean) => {
+    const queryClient = useQueryClient();
+    const wasActive = useRef(false);
+    useEffect(() => {
+        if (wasActive.current && !isActive) {
+            queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
+        }
+        wasActive.current = isActive;
+    }, [isActive, queryClient]);
+};
 
 export const useAutoHighlightQuota = (enabled = true) => {
     return useQuery({

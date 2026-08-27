@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.engine import SessionLocal
 from app.db.models import CollectionInsight, PdfCollection, PdfSummary
 from app.services.llm_service import LLMService
-from app.services.usage_service import effective_model, record_usage_event
+from app.services.quota_service import DEFAULT_TIER
+from app.services.usage_service import charge_and_record
 
 logger = logging.getLogger(__name__)
 
@@ -148,23 +149,26 @@ async def _record_usage(
     *,
     user_id: uuid.UUID,
     key_mode: str | None,
+    user_tier: str,
     provider: str,
     model: str | None,
     usage,
     latency_ms: int,
     status: str = "ok",
 ) -> None:
-    """Record one collection_insight usage event on a short-lived session."""
+    """Record one collection_insight event and charge it, on its own session."""
     if key_mode is None:
         return
     try:
         async with SessionLocal() as db:
-            await record_usage_event(
+            await charge_and_record(
                 db,
+                llm_svc,
                 user_id=user_id,
+                tier=user_tier,
                 feature="collection_insight",
                 provider=provider,
-                model=effective_model(llm_svc, provider, model) or "unknown",
+                model=model,
                 key_mode=key_mode,
                 usage=usage,
                 latency_ms=latency_ms,
@@ -187,6 +191,7 @@ async def run_insight(
     model: str | None,
     llm_client: httpx.AsyncClient,
     key_mode: str | None = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> None:
     """Background task for one collection insight. The route has already set
     status='generating' and committed."""
@@ -266,6 +271,7 @@ async def run_insight(
                 llm_svc,
                 user_id=user_id,
                 key_mode=key_mode,
+                user_tier=user_tier,
                 provider=provider,
                 model=model,
                 usage=None,
@@ -277,6 +283,7 @@ async def run_insight(
             llm_svc,
             user_id=user_id,
             key_mode=key_mode,
+            user_tier=user_tier,
             provider=provider,
             model=model,
             usage=getattr(llm_svc, "last_usage", None),

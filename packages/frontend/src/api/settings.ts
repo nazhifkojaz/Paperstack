@@ -25,6 +25,8 @@ export interface LLMModel {
     label: string
     description: string
     requires_byok: boolean
+    /** Credits charged per weighted token — what makes one model cost more than another. */
+    credit_multiplier: number
 }
 
 export interface LLMPreferences {

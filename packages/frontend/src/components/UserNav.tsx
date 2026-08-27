@@ -12,6 +12,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { LogOut, SlidersHorizontal } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAutoHighlightQuota } from '@/api/autoHighlight';
+import { CreditMeter } from './CreditMeter';
 import { useState, useEffect } from 'react';
 
 function useTimeUntilMidnightUTC() {
@@ -45,20 +46,6 @@ function ResetCountdown() {
         <p className="text-[10px] text-muted-foreground mt-0.5">
             Refreshes in {formatDuration(ms)}
         </p>
-    );
-}
-
-function QuotaRow({ label, remaining, total }: { label: string; remaining: number; total: number }) {
-    // The API reports -1/-1 for an allowance with no ceiling. Showing a
-    // countdown for something that never runs out would be worse than nothing.
-    const unlimited = total < 0;
-    return (
-        <div className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">{label}</span>
-            <span className={!unlimited && remaining === 0 ? 'text-destructive font-medium' : ''}>
-                {unlimited ? 'Unlimited' : `${remaining}/${total}`}
-            </span>
-        </div>
     );
 }
 
@@ -107,10 +94,10 @@ export function UserNav() {
                         <DropdownMenuSeparator />
                         <DropdownMenuLabel className="font-normal">
                             <div className="flex flex-col gap-1">
-                                <QuotaRow label="Chat" remaining={quota.chat_remaining} total={quota.chat_total} />
-                                <QuotaRow label="Explain / Paraphrase" remaining={quota.explain_paraphrase_remaining} total={quota.explain_paraphrase_total} />
-                                <QuotaRow label="Quick highlight" remaining={quota.auto_highlight_quick_remaining} total={quota.auto_highlight_quick_total} />
-                                <QuotaRow label="Thorough highlight" remaining={quota.auto_highlight_thorough_remaining} total={quota.auto_highlight_thorough_total} />
+                                <CreditMeter
+                                    remaining={quota.credits_remaining}
+                                    total={quota.credits_total}
+                                />
                                 <ResetCountdown />
                             </div>
                         </DropdownMenuLabel>

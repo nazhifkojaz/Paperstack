@@ -1,8 +1,9 @@
 """Direct unit tests for ``app.api.deps.resolve_api_key_with_quota``.
 
-This function is the spine of the per-feature quota system: it resolves the API
-key, then either decrements daily quota (in-house key) or returns an unlimited
-result (user's own BYOK key).
+This function is the spine of the credit system's pre-flight half: it resolves
+the API key, then either gates on the daily credit budget (in-house key) or
+returns an unlimited result (user's own BYOK key). It charges nothing — the
+deduction happens later, where the token counts are known.
 """
 
 import uuid
@@ -55,8 +56,8 @@ def _patch_services(monkeypatch, resolver_return=None, resolver_raises=None):
     quota_service.unlimited.return_value = SimpleNamespace(
         remaining=-1, unlimited=True, name="unlimited"
     )
-    check_result = SimpleNamespace(name="decremented", remaining=4, unlimited=False)
-    quota_service.check_and_decrement = AsyncMock(return_value=check_result)
+    check_result = SimpleNamespace(name="gated", remaining=4_000, unlimited=False)
+    quota_service.check_credits = AsyncMock(return_value=check_result)
 
     monkeypatch.setattr("app.services.api_key_service.api_key_service", api_key_service)
     monkeypatch.setattr("app.services.quota_service.quota_service", quota_service)
@@ -81,8 +82,8 @@ class TestResolveApiKeyWithQuota:
             await resolve_api_key_with_quota(_make_user(), _make_db(), "chat")
         assert exc.value.status_code == 402
 
-    async def test_byok_key_skips_quota_decrement(self, monkeypatch):
-        # A user's own key (is_in_house=False) must not consume daily quota.
+    async def test_byok_key_skips_the_credit_gate(self, monkeypatch):
+        # A user's own key (is_in_house=False) is neither gated nor charged.
         resolution = ApiKeyResolution(
             provider="openrouter", api_key="sk-or-user", is_in_house=False
         )
@@ -94,9 +95,9 @@ class TestResolveApiKeyWithQuota:
 
         assert returned_resolution is resolution
         assert quota_result is quota_service.unlimited.return_value
-        quota_service.check_and_decrement.assert_not_called()
+        quota_service.check_credits.assert_not_called()
 
-    async def test_in_house_opencode_decrements_and_commits(self, monkeypatch):
+    async def test_in_house_opencode_gates_and_commits(self, monkeypatch):
         resolution = ApiKeyResolution(
             provider="opencode", api_key="sk-oc-app", is_in_house=True
         )
@@ -107,12 +108,12 @@ class TestResolveApiKeyWithQuota:
 
         _, quota_result = await resolve_api_key_with_quota(_make_user(), db, "chat")
 
-        quota_service.check_and_decrement.assert_awaited_once()
+        quota_service.check_credits.assert_awaited_once()
         db.commit.assert_awaited_once()
         assert quota_result is check_result
 
     async def test_forwards_user_tier_to_quota_service(self, monkeypatch):
-        # Without this the paid tier is inert: quotas would resolve against the
+        # Without this the paid tier is inert: budgets would resolve against the
         # free allowance for every user, and nothing else would fail loudly.
         resolution = ApiKeyResolution(
             provider="opencode", api_key="sk-oc-app", is_in_house=True
@@ -122,7 +123,7 @@ class TestResolveApiKeyWithQuota:
 
         await resolve_api_key_with_quota(_make_user(tier="paid"), db, "chat")
 
-        assert quota_service.check_and_decrement.await_args.kwargs["tier"] == "paid"
+        assert quota_service.check_credits.await_args.kwargs["tier"] == "paid"
 
     async def test_caller_owned_transaction_does_not_commit(self, monkeypatch):
         resolution = ApiKeyResolution(
@@ -137,7 +138,7 @@ class TestResolveApiKeyWithQuota:
             _make_user(), db, "summary", commit=False
         )
 
-        quota_service.check_and_decrement.assert_awaited_once()
+        quota_service.check_credits.assert_awaited_once()
         db.commit.assert_not_awaited()
         assert quota_result is check_result
 
@@ -146,7 +147,7 @@ class TestResolveApiKeyWithQuota:
             provider="opencode", api_key="sk-oc-app", is_in_house=True
         )
         _, quota_service, _ = _patch_services(monkeypatch, resolver_return=resolution)
-        quota_service.check_and_decrement = AsyncMock(
+        quota_service.check_credits = AsyncMock(
             side_effect=QuotaExhaustedError("chat", remaining=0)
         )
         db = _make_db(prefs=_make_prefs())
@@ -157,9 +158,9 @@ class TestResolveApiKeyWithQuota:
         assert exc.value.status_code == 402
         db.commit.assert_not_awaited()
 
-    async def test_any_in_house_provider_decrements_quota(self, monkeypatch):
-        # The quota branch keys off is_in_house alone: every provider served
-        # with a server-side key consumes the per-user daily quota.
+    async def test_any_in_house_provider_is_gated(self, monkeypatch):
+        # The gate keys off is_in_house alone: every provider served with a
+        # server-side key spends the per-user daily budget.
         resolution = ApiKeyResolution(
             provider="openrouter", api_key="sk-or-app", is_in_house=True
         )
@@ -172,7 +173,7 @@ class TestResolveApiKeyWithQuota:
         )
 
         assert quota_result is check_result
-        quota_service.check_and_decrement.assert_awaited_once()
+        quota_service.check_credits.assert_awaited_once()
 
     async def test_uses_preferred_model_and_mode_from_prefs(self, monkeypatch):
         # feature="chat" reads conversation_model + openrouter_key_mode from prefs

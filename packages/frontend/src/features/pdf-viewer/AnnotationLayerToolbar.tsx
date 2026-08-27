@@ -16,7 +16,7 @@ import type {
 
 interface AnnotationExplainControls {
   clearExplain: () => void;
-  explainUsesRemaining: number | null;
+  creditsRemaining: number | null;
   explainingId: string | null;
   isExplaining: boolean;
   statusMessage: string;
@@ -24,7 +24,7 @@ interface AnnotationExplainControls {
 
 interface AnnotationParaphraseControls {
   clearParaphrase: () => void;
-  explainUsesRemaining: number | null;
+  creditsRemaining: number | null;
   isParaphrasing: boolean;
   paraphrasingId: string | null;
   statusMessage: string;
@@ -169,9 +169,9 @@ export function AnnotationLayerToolbar({
           onExplainThis={onExplainThis}
           onParaphraseThis={onParaphraseThis}
           onAskInChat={onAskInChat}
-          aiUsesRemaining={
-            annotationParaphrase.explainUsesRemaining ??
-            annotationExplain.explainUsesRemaining
+          aiCreditsRemaining={
+            annotationParaphrase.creditsRemaining ??
+            annotationExplain.creditsRemaining
           }
         />
       )}

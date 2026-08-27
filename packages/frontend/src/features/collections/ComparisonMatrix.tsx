@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { toast } from 'sonner';
 import { Loader2, Sparkles, Pencil } from 'lucide-react';
 import {
     useCollectionComparison,
@@ -187,17 +186,12 @@ export function ComparisonMatrix({ collectionId }: ComparisonMatrixProps) {
     const missingCount = comparison?.missing_count ?? 0;
     const rowCount = comparison?.rows.length ?? 0;
 
+    // No skipped-quota toast any more: the run is queued whole and the budget
+    // is re-checked before each paper, so a paper the credits can't cover
+    // fails with a quota message on its own row, where the user is looking.
     const handleGenerateMissing = () => {
         if (!collectionId) return;
-        bulkSummarize.mutate(collectionId, {
-            onSuccess: (data) => {
-                if (data.skipped_quota > 0) {
-                    toast.info(
-                        `${data.skipped_quota} paper(s) skipped — daily summary quota reached.`,
-                    );
-                }
-            },
-        });
+        bulkSummarize.mutate(collectionId);
     };
 
     if (isLoading) {

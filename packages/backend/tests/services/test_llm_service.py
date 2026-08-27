@@ -12,6 +12,7 @@ from app.services.llm_service import (
     _parse_synthesis_json,
     _parse_gaps_json,
     default_model_for,
+    resolve_opencode_model,
 )
 from app.services.exceptions import LLMProviderError, LLMRateLimitError
 
@@ -276,7 +277,12 @@ class TestCallOpencode:
         call_args = mock_client.post.call_args
         assert call_args[0][0] == f"{OPENCODE_BASE_URL}/chat/completions"
         assert call_args[1]["headers"]["Authorization"] == "Bearer oc-key"
-        assert call_args[1]["json"]["model"] == default_model_for("opencode")
+        # The default is a branded id; what reaches the provider is its upstream.
+        default_alias = default_model_for("opencode")
+        _, default_upstream, _ = resolve_opencode_model(None)
+        assert call_args[1]["json"]["model"] == default_upstream
+        assert svc.last_model == default_upstream
+        assert svc.last_model_alias == default_alias
         assert "reasoning" not in call_args[1]["json"]
 
     async def test_error_body_raises_provider_error(self):
@@ -290,6 +296,92 @@ class TestCallOpencode:
         svc = LLMService(http_client=mock_client)
         with pytest.raises(LLMProviderError, match="cap exhausted"):
             await svc.call_opencode("sys", "user", "oc-key")
+
+
+class TestOpencodeAliasResolution:
+    """Branded catalog ids in, provider ids on the wire.
+
+    The provider has never heard of ``paper-fast``; sending it would 401. This
+    is the boundary where the branding stops, so it is checked at every
+    OpenCode entry point rather than trusted to one of them.
+    """
+
+    def test_resolver_splits_alias_from_upstream(self):
+        alias, upstream, alias_used = resolve_opencode_model("paper-smart")
+        assert (alias, upstream, alias_used) == (
+            "paper-smart",
+            "glm-5.3",
+            "paper-smart",
+        )
+
+    def test_resolver_reports_no_alias_for_an_unmapped_id(self):
+        # The fallback target has no catalog row, so there is nothing to
+        # attribute the call to and nothing to price it by.
+        alias, upstream, alias_used = resolve_opencode_model("ox-alpha-free")
+        assert (alias, upstream, alias_used) == (
+            "ox-alpha-free",
+            "ox-alpha-free",
+            None,
+        )
+
+    def test_resolver_fills_in_the_provider_default(self):
+        alias, _, _ = resolve_opencode_model(None)
+        assert alias == default_model_for("opencode")
+
+    async def test_call_opencode_sends_the_upstream_id(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_ok_response("hi"))
+        svc = LLMService(http_client=mock_client)
+
+        await svc.call_opencode("sys", "user", "oc-key", model="paper-smart")
+
+        assert mock_client.post.call_args[1]["json"]["model"] == "glm-5.3"
+        assert svc.last_model == "glm-5.3"
+        assert svc.last_model_alias == "paper-smart"
+
+    async def test_tool_round_sends_the_upstream_id(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_tool_call_response(content="answer"))
+        svc = LLMService(http_client=mock_client)
+
+        await svc.call_llm_with_tools(
+            "opencode",
+            system_prompt="sys",
+            messages=[],
+            tools=[],
+            api_key="key",
+            model="paper-balanced",
+        )
+
+        assert mock_client.post.call_args[1]["json"]["model"] == "deepseek-v4-pro"
+        assert svc.last_model == "deepseek-v4-pro"
+        assert svc.last_model_alias == "paper-balanced"
+
+    async def test_stream_sends_the_upstream_id(self):
+        async def empty_stream():
+            return
+            yield  # pragma: no cover
+
+        svc = LLMService(http_client=AsyncMock())
+        svc._stream_openai_compatible = MagicMock(return_value=empty_stream())
+
+        stream = svc.stream_opencode("sys", [], "key", model="paper-fast")
+        [t async for t in stream]
+
+        payload = svc._stream_openai_compatible.call_args[1]["payload"]
+        assert payload["model"] == "deepseek-v4-flash"
+        assert svc.last_model == "deepseek-v4-flash"
+        assert svc.last_model_alias == "paper-fast"
+
+    async def test_openrouter_never_carries_an_alias(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_ok_response("hi"))
+        svc = LLMService(http_client=mock_client)
+
+        await svc.call_openrouter("sys", "user", "or-key", model="openai/gpt-5.5")
+
+        assert svc.last_model == "openai/gpt-5.5"
+        assert svc.last_model_alias is None
 
 
 class TestCallLlmDispatch:
@@ -330,7 +422,7 @@ class TestCallLlmDispatch:
         )
 
         result = await svc.call_llm(
-            "opencode", "sys", "user", "key", model="deepseek-v4-pro"
+            "opencode", "sys", "user", "key", model="paper-balanced"
         )
 
         assert result == "fallback reply"
@@ -376,6 +468,24 @@ class TestCallLlmDispatch:
 
         with pytest.raises(LLMRateLimitError):
             await svc.call_llm("opencode", "sys", "user", "key", model="ox-alpha-free")
+        assert svc.call_opencode.await_count == 1
+
+    async def test_alias_resolving_to_the_fallback_is_not_retried(self, monkeypatch):
+        """The guard compares upstreams, not the ids the caller passed.
+
+        An admin who points a Paper* model at the fallback target makes the
+        retry an identical request — one that would fail exactly the same way.
+        """
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+        monkeypatch.setattr(
+            "app.services.llm_service.config_service.upstream_model_for",
+            lambda model_id: "ox-alpha-free",
+        )
+        svc = LLMService(http_client=AsyncMock())
+        svc.call_opencode = AsyncMock(side_effect=LLMRateLimitError("opencode"))
+
+        with pytest.raises(LLMRateLimitError):
+            await svc.call_llm("opencode", "sys", "user", "key", model="paper-fast")
         assert svc.call_opencode.await_count == 1
 
 
@@ -575,7 +685,7 @@ class TestCallLlmWithTools:
             messages=[],
             tools=self.TOOLS,
             api_key="key",
-            model="glm-5.3",
+            model="paper-smart",
         )
 
         assert result.content == "final text"
@@ -635,12 +745,16 @@ class TestCallLlmWithTools:
             messages=[],
             tools=self.TOOLS,
             api_key="key",
-            model="deepseek-v4-flash",
+            model="paper-fast",
         )
 
         assert result.content == "fallback answer"
         assert svc.last_model == "ox-alpha-free"
+        # The retry target has no catalog row, so nothing to attribute it to.
+        assert svc.last_model_alias is None
         assert mock_client.post.await_count == 2
+        first_body = mock_client.post.await_args_list[0][1]["json"]
+        assert first_body["model"] == "deepseek-v4-flash"
         second_body = mock_client.post.call_args[1]["json"]
         assert second_body["model"] == "ox-alpha-free"
 

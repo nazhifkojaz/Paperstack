@@ -8,6 +8,8 @@ a catalog edit would land in the database, show up in the admin console, and be
 silently rejected by a validator still holding the boot-time set.
 """
 
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import delete, update
 
@@ -42,6 +44,8 @@ async def _add_model(db, **overrides):
         sort_order=overrides.get("sort_order", 0),
         is_provider_default=overrides.get("is_provider_default", False),
         supports_tools=overrides.get("supports_tools", False),
+        upstream_model=overrides.get("upstream_model"),
+        credit_multiplier=overrides.get("credit_multiplier", 1.0),
     )
     db.add(row)
     await db.commit()
@@ -200,9 +204,9 @@ class TestProviderDefaults:
 @pytest.mark.asyncio
 class TestToolSupport:
     async def test_fallback_catalog_carries_the_smoke_verdicts(self, config_service):
-        # ox-alpha-free is the one OpenCode model verified live by the smoke
-        # script; qwen/qwen3.6-plus is the one verified failure.
-        assert config_service.model_supports_tools("ox-alpha-free") is True
+        # Every Paper* model was verified through its upstream; qwen/qwen3.6-plus
+        # is the one verified failure.
+        assert config_service.model_supports_tools("paper-fast") is True
         assert config_service.model_supports_tools("qwen/qwen3.6-plus") is False
 
     async def test_database_row_overrides_the_fallback(
@@ -230,6 +234,116 @@ class TestToolSupport:
 
         assert config_service.model_supports_tools("vendor/never-heard-of") is False
         assert config_service.model_supports_tools(None) is False
+
+
+@pytest.mark.asyncio
+class TestUpstreamAliases:
+    """The branded ids users pick vs. the ids the provider is actually sent."""
+
+    async def test_fallback_catalog_maps_the_branded_ids(self, config_service):
+        assert config_service.upstream_model_for("paper-fast") == "deepseek-v4-flash"
+        assert config_service.upstream_model_for("paper-balanced") == "deepseek-v4-pro"
+        assert config_service.upstream_model_for("paper-smart") == "glm-5.3"
+
+    async def test_unaliased_and_unknown_ids_pass_straight_through(
+        self, config_service
+    ):
+        # BYOK models are already spelled the provider's way, and the OpenCode
+        # fallback target has no catalog row at all — both must survive intact.
+        assert (
+            config_service.upstream_model_for("anthropic/claude-fable-5")
+            == "anthropic/claude-fable-5"
+        )
+        assert config_service.upstream_model_for("ox-alpha-free") == "ox-alpha-free"
+
+    async def test_admin_can_repoint_an_alias_without_touching_preferences(
+        self, config_service, db_session
+    ):
+        """The whole reason the alias exists."""
+        await db_session.execute(delete(LLMModelConfig))
+        await _add_model(db_session, model_id="paper-smart", upstream_model="glm-5.3")
+        await config_service.refresh(db_session)
+        assert config_service.upstream_model_for("paper-smart") == "glm-5.3"
+
+        await db_session.execute(
+            update(LLMModelConfig)
+            .where(LLMModelConfig.model_id == "paper-smart")
+            .values(upstream_model="vendor/successor")
+        )
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        # The id users have stored in their preferences is unchanged; only what
+        # goes on the wire moved.
+        assert "paper-smart" in config_service.opencode_model_ids()
+        assert config_service.upstream_model_for("paper-smart") == "vendor/successor"
+
+    async def test_null_upstream_means_the_id_is_its_own_upstream(
+        self, config_service, db_session
+    ):
+        await db_session.execute(delete(LLMModelConfig))
+        await _add_model(db_session, model_id="vendor/plain", upstream_model=None)
+        await config_service.refresh(db_session)
+
+        assert config_service.upstream_model_for("vendor/plain") == "vendor/plain"
+
+    async def test_a_disabled_model_still_translates(self, config_service, db_session):
+        """A call already in flight must not suddenly address the alias itself."""
+        await db_session.execute(delete(LLMModelConfig))
+        await _add_model(
+            db_session,
+            model_id="paper-smart",
+            upstream_model="glm-5.3",
+            enabled=False,
+        )
+        await config_service.refresh(db_session)
+
+        assert config_service.upstream_model_for("paper-smart") == "glm-5.3"
+
+
+@pytest.mark.asyncio
+class TestCreditMultipliers:
+    async def test_fallback_catalog_carries_the_seed_prices(self, config_service):
+        assert config_service.credit_multiplier_for("paper-fast") == 1.0
+        assert config_service.credit_multiplier_for("paper-balanced") == 2.0
+        assert config_service.credit_multiplier_for("paper-smart") == 3.0
+
+    async def test_unknown_ids_are_priced_at_the_neutral_weight(self, config_service):
+        # The fallback-retry target and anything not in the catalog: charging
+        # them at 1.0 is neither a discount nor a penalty.
+        assert config_service.credit_multiplier_for("ox-alpha-free") == 1.0
+        assert config_service.credit_multiplier_for("vendor/never-heard-of") == 1.0
+        assert config_service.credit_multiplier_for(None) == 1.0
+
+    async def test_admin_edit_reprices_immediately(self, config_service, db_session):
+        await db_session.execute(delete(LLMModelConfig))
+        await _add_model(
+            db_session, model_id="paper-smart", credit_multiplier=Decimal("3.00")
+        )
+        await config_service.refresh(db_session)
+        assert config_service.credit_multiplier_for("paper-smart") == 3.0
+
+        await db_session.execute(
+            update(LLMModelConfig)
+            .where(LLMModelConfig.model_id == "paper-smart")
+            .values(credit_multiplier=Decimal("4.50"))
+        )
+        await db_session.commit()
+        await config_service.refresh(db_session)
+
+        assert config_service.credit_multiplier_for("paper-smart") == 4.5
+
+    async def test_a_stored_price_is_a_float_not_a_decimal(
+        self, config_service, db_session
+    ):
+        """The charge path does integer millicredit math on this; Decimal would
+        poison it with a type error the moment it meets a float."""
+        await _add_model(
+            db_session, model_id="vendor/priced", credit_multiplier=Decimal("2.50")
+        )
+        await config_service.refresh(db_session)
+
+        assert isinstance(config_service.credit_multiplier_for("vendor/priced"), float)
 
 
 @pytest.mark.asyncio
@@ -269,33 +383,34 @@ class TestTierQuotas:
     ):
         # The test database is built with create_all, so it carries no
         # migration seed — the row has to be inserted here.
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
-        db_session.add(TierQuota(tier="free", feature="chat", daily_limit=7))
+        monkeypatch.setattr("app.core.config.settings.QUOTA_CREDITS_DAILY", 200)
+        db_session.add(TierQuota(tier="free", feature="daily_credits", daily_limit=7))
         await db_session.commit()
         await config_service.refresh(db_session)
 
-        assert config_service.tier_quota("free", "chat") == 7
+        assert config_service.tier_quota("free", "daily_credits") == 7
 
     async def test_quota_service_honours_the_database_override(
         self, config_service, db_session, test_user, monkeypatch
     ):
-        # End-to-end: an admin-set allowance must reach the decrement path, not
-        # just the cache. This is the join between B2 and A5.
+        # End-to-end: an admin-set budget must reach the gate, not just the
+        # cache. This is the join between B2 and A5.
         from app.services.quota_service import QuotaService
 
-        monkeypatch.setattr("app.core.config.settings.QUOTA_CHAT_DAILY", 50)
+        monkeypatch.setattr("app.core.config.settings.QUOTA_CREDITS_DAILY", 200)
         monkeypatch.setattr(
             "app.services.config_service.config_service", config_service
         )
-        db_session.add(TierQuota(tier="free", feature="chat", daily_limit=7))
+        db_session.add(TierQuota(tier="free", feature="daily_credits", daily_limit=7))
         await db_session.commit()
         await config_service.refresh(db_session)
 
-        result = await QuotaService().check_and_decrement(
-            test_user.id, db_session, "chat", tier="free"
+        result = await QuotaService().check_credits(
+            test_user.id, db_session, tier="free"
         )
 
-        assert result.remaining == 6
+        # 7 credits, seeded in millicredits — not the 200 the env would give.
+        assert result.remaining == 7_000
 
     async def test_restore_settings_undoes_an_applied_override(
         self, config_service, db_session

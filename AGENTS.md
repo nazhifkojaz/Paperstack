@@ -93,9 +93,61 @@ fallback — a seeded database keeps serving its own value.
 | What | Live source | Code fallback |
 | ---- | ----------- | ------------- |
 | LLM model catalog | `llm_models` table | `app/constants/models.py` |
-| Per-tier daily quotas | `tier_quotas` table | `QUOTA_*` / `QUOTA_PAID_*` in `config.py` |
+| Per-tier daily credit budget | `tier_quotas` table, `feature='daily_credits'` | `QUOTA_CREDITS_DAILY` / `QUOTA_PAID_CREDITS_DAILY` in `config.py` |
+| Branded model aliases + pricing | `llm_models.upstream_model`, `llm_models.credit_multiplier` (both editable in the admin models UI) | the `FALLBACK_OPENCODE_MODELS` entries in `app/constants/models.py` |
 | Curated tuning knobs | `app_settings` table | the matching `Settings` field |
 | Agent chat harness | `AGENT_*` keys in `app_settings`; per-model capability in `llm_models.supports_tools` (toggle in the admin models UI) | `AGENT_*` fields in `config.py`; smoke-verified seeds in `app/constants/models.py` |
+
+Branded models: the app-key catalog is three aliases — `paper-fast`,
+`paper-balanced`, `paper-smart` — and `upstream_model` holds the provider id
+each one actually resolves to. `llm_service.resolve_opencode_model()` is the
+single point where branding stops and the provider protocol begins; every
+OpenCode call site goes through it, so re-pointing PaperSmart at a different
+provider model in `/admin` needs no deploy and touches no user preference.
+`LLMService.last_model` is always the id that went on the wire and
+`last_model_alias` the branded id it was selected as (None when they are the
+same, including on the fallback retry, whose target has no catalog row).
+`usage_events` records both. Never expose `upstream_model` on a user-facing
+endpoint — `/settings/models` deliberately omits it.
+
+Credits: quota is one daily pool per tier, not five per-feature counters. A
+call costs `(input_tokens + output_tokens) × credit_multiplier`, charged in
+integer **millicredits** (1 credit = 1,000 weighted tokens, so a millicredit is
+one weighted token). Charging is **gate-then-settle**:
+`quota_service.check_credits` runs before the call and only asks whether the
+balance is above zero; `usage_service.charge_and_record` deducts afterwards
+from the tokens the provider actually reported. Nothing else works for a
+streaming reply or an agent loop, where the cost is unknown until the call is
+over. Three rules that are easy to break:
+
+- **Pair the charge with the telemetry.** Every new LLM call site should use
+  `charge_and_record`, not `record_usage_event` alone. A site that records
+  usage it never charges is silent — the request succeeds either way.
+- **BYOK is fully exempt.** A user on their own OpenRouter key is neither
+  gated nor charged, on any tier. `key_mode == "app"` is the test — literally
+  that, not `(key_mode or "app")`.
+- **One gate does not cover N calls.** The overshoot is bounded to one request
+  in flight only where a request is one provider call. Anything that loops —
+  the agent harness, thorough auto-highlight, bulk summarize — must re-gate
+  between calls, or the whole loop runs on a balance of one millicredit.
+
+`deduct_credits` never commits: it rides the caller's transaction, but inside a
+savepoint of its own, so a failed charge cannot leave that transaction aborted
+and take the caller's next commit down with it. It is fail-open — a
+credit-accounting bug must never break a reply that is already streaming — and
+its UPDATE rolls a stale row over rather than skipping it, so a call that
+outlives the UTC rollover is still charged. Failed calls (`status != "ok"`) are
+recorded but not charged, otherwise a provider outage drains every user's
+budget; the backstop against a client looping on failures is
+`RATE_LIMIT_AI_GENERATION`, not the budget.
+
+The agent loop commits each round's charge as it lands. The deduction takes a
+row lock on `user_usage_quotas` that is only released at commit, so leaving it
+pending for a multi-round turn blocks every other charge for that user until
+`statement_timeout` cancels them — and a cancelled deduction is swallowed, so
+those calls go unbilled. Tools run inside a savepoint for the same family of
+reasons: a failing tool used to roll the whole session back, discarding the
+turn's charges along with it.
 
 Agent-chat specifics: `AGENT_CHAT_ENABLED` is the rollout kill switch
 (defaults false — chat stays one-shot RAG until enabled). A conversation only
@@ -126,11 +178,14 @@ ignores the database while the console reports success.
 [DEPLOYMENT.md](DEPLOYMENT.md) § Admin console access.
 
 `usage_events` is append-only LLM telemetry (one row per call: feature, model,
-key_mode, input/output/cached tokens, latency, status) backing
+model_alias, key_mode, input/output/cached tokens, latency, status) backing
 `/admin/dashboard`. All writes go through `app/services/usage_service.py`,
 which does `db.add()` on the caller's session and never commits or flushes —
 telemetry is fail-open and must never break a user-facing call. Token fields
 are nullable: null means the provider reported nothing, which is not zero.
+`model` is the upstream id that went on the wire; `model_alias` is the branded
+id it was selected as, so "what did PaperSmart cost us" and "what did glm-5.3
+cost us" stay separately answerable once a Paper* model is re-pointed.
 
 ## Code Style
 

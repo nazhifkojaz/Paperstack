@@ -16,7 +16,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import delete, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_admin
@@ -154,6 +154,14 @@ async def create_model(
 
     try:
         await db.commit()
+    except DataError:
+        # Not an IntegrityError subclass — an unhandled one escapes as a 500
+        # with the session already failed.
+        await db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail=f"Model '{data.model_id}' has a value the column cannot store",
+        )
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
@@ -224,6 +232,19 @@ async def update_model(
     before = model_snapshot(row)
     updates = data.model_dump(exclude_unset=True)
 
+    # The provider is not updatable, so the create-side validator cannot see
+    # this case. Only resolve_opencode_model consults upstream_model, so on any
+    # other provider it would be stored, audited, and shown as configured while
+    # the branded id went to the provider raw.
+    if updates.get("upstream_model") is not None and row.provider != "opencode":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "upstream_model is only resolved for OpenCode models; "
+                f"'{row.model_id}' is on provider '{row.provider}'"
+            ),
+        )
+
     if updates.get("enabled") is False:
         await _assert_not_last_default(db, row, action="disable")
 
@@ -242,7 +263,16 @@ async def update_model(
         before=before,
         after=model_snapshot(row),
     )
-    await db.commit()
+    try:
+        await db.commit()
+    except (DataError, IntegrityError):
+        # Without this the session is left failed, config_service.refresh never
+        # runs, and the 500 says nothing about which value was rejected.
+        await db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail=f"Update to '{row.model_id}' was rejected by the database",
+        )
     await db.refresh(row)
     await config_service.refresh(db)
     return AdminModelResponse.model_validate(row)

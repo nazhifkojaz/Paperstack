@@ -94,6 +94,42 @@ class TestChatWiring:
         # ok event rides the assistant-message commit — no extra commit.
         assert db.commit.await_count == 1
 
+    async def test_alias_is_recorded_alongside_the_upstream_model(self):
+        """A branded call records both halves; the mock LLM service must not
+        leak a MagicMock into either column."""
+        llm = MagicMock()
+        llm.last_stream_usage = TokenUsage(input_tokens=1, output_tokens=2)
+        llm.last_model = "glm-5.3"
+        llm.last_model_alias = "paper-smart"
+        orchestrator = self._orchestrator(llm)
+
+        async def mock_stream(*args, **kwargs):
+            yield "Hello"
+
+        orchestrator._chat_service.stream_reply = mock_stream
+        db = MagicMock()
+        db.commit = AsyncMock()
+
+        [
+            e
+            async for e in orchestrator.stream_and_save(
+                system_prompt="s",
+                messages=[{"role": "user", "content": "hi"}],
+                provider="opencode",
+                api_key="k",
+                model="paper-smart",
+                conversation_id=uuid.uuid4(),
+                context_chunks_payload=[],
+                db=db,
+                user_id=uuid.uuid4(),
+                key_mode="app",
+            )
+        ]
+
+        row = _usage_events_added(db)[0]
+        assert row.model == "glm-5.3"
+        assert row.model_alias == "paper-smart"
+
     async def test_rate_limit_records_error_event(self):
         llm = MagicMock()
         llm.last_stream_usage = None
@@ -203,7 +239,7 @@ class TestChatWiring:
 
         monkeypatch.setattr(
             chat_orchestrator,
-            "record_usage_event",
+            "charge_and_record",
             AsyncMock(side_effect=RuntimeError("telemetry bug")),
         )
         llm = MagicMock()

@@ -80,7 +80,7 @@ class GatedSummaryResolver:
         else:
             self.second_entered.set()
 
-        quota_result = await quota_service.check_and_decrement(user.id, db, "summary")
+        quota_result = await quota_service.check_credits(user.id, db)
         resolution = MagicMock(
             provider="openrouter",
             api_key="test-key",

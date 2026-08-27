@@ -16,7 +16,7 @@ interface UseAnnotationExplainReturn {
     statusMessage: string;
     explain: (annotation: Annotation, pdfId: string) => void;
     clearExplain: () => void;
-    explainUsesRemaining: number | null;
+    creditsRemaining: number | null;
 }
 
 export function useAnnotationExplain(options: UseAnnotationExplainOptions = {}): UseAnnotationExplainReturn {
@@ -25,7 +25,7 @@ export function useAnnotationExplain(options: UseAnnotationExplainOptions = {}):
 
     const [explainAnnotationId, setExplainAnnotationId] = useState<string | null>(null);
     const [explainStatusMessage, setExplainStatusMessage] = useState<string>('');
-    const [explainUsesRemaining, setExplainUsesRemaining] = useState<number | null>(null);
+    const [creditsRemaining, setCreditsRemaining] = useState<number | null>(null);
 
     const explain = useCallback((annotation: Annotation, pdfId: string) => {
         if (!annotation.selected_text) {
@@ -45,7 +45,7 @@ export function useAnnotationExplain(options: UseAnnotationExplainOptions = {}):
             },
             {
                 onSuccess: (result) => {
-                    setExplainUsesRemaining(result.explain_paraphrase_remaining);
+                    setCreditsRemaining(result.credits_remaining);
 
                     if (result.provider_fallback) {
                         toast.info('Free tier was busy — used backup model for this explanation.');
@@ -91,6 +91,6 @@ export function useAnnotationExplain(options: UseAnnotationExplainOptions = {}):
         statusMessage: explainStatusMessage,
         explain,
         clearExplain,
-        explainUsesRemaining,
+        creditsRemaining,
     };
 }

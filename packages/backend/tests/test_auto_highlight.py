@@ -1140,6 +1140,79 @@ async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
 
 
 @pytest.mark.asyncio
+async def test_run_thorough_analysis_stops_when_the_pool_runs_dry(monkeypatch):
+    """Thorough mode is N charged calls behind one pre-flight gate.
+
+    That gate only asked whether the balance was above zero, so a 75-passage
+    shortlist was fifteen calls a user might be able to afford one of. Each
+    batch re-gates as its turn comes up, exactly like bulk summarize.
+    """
+    from app.api.routes import auto_highlight as ah
+    from app.services.exceptions import QuotaExhaustedError
+
+    cache_id = uuid.uuid4()
+    mock_cache = MagicMock()
+    mock_cache.id = cache_id
+    mock_cache.status = "pending"
+    mock_cache.annotation_set_id = None
+    mock_cache.progress_pct = 0
+
+    shortlist = []
+    for i in range(6):  # two batches of 5 + 1
+        passage = MagicMock()
+        passage.content = f"passage {i + 1} describes a key finding worth noting"
+        passage.page_number = i + 1
+        passage.end_page_number = None
+        shortlist.append(passage)
+
+    llm_svc = MagicMock()
+    llm_svc.last_reasoning_trace = None
+    llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[])
+
+    with (
+        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
+        patch("app.api.routes.auto_highlight.LLMService", return_value=llm_svc),
+        patch.object(
+            ah.quota_service,
+            "check_credits",
+            AsyncMock(side_effect=QuotaExhaustedError("daily credit", remaining=0)),
+        ) as gate,
+    ):
+        mock_session = _mock_session()
+
+        def _execute(*args, **kwargs):
+            res = MagicMock()
+            res.scalar_one_or_none = MagicMock(return_value=mock_cache)
+            res.scalar_one = MagicMock(return_value=mock_cache)
+            res.scalars = MagicMock()
+            res.scalars.return_value.all = MagicMock(return_value=[])
+            return res
+
+        mock_session.execute = AsyncMock(side_effect=_execute)
+        mock_sl.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_sl.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        ok = await ah._run_thorough_analysis(
+            cache_id=cache_id,
+            pdf_id=uuid.uuid4(),
+            user_id=uuid.uuid4(),
+            categories=["findings"],
+            provider="opencode",
+            api_key="test-key",
+            model=None,
+            llm_client=MagicMock(),
+            shortlist=shortlist,
+            key_mode="app",
+        )
+
+    assert ok is False
+    llm_svc.extract_highlights_from_passages.assert_not_awaited()
+    # Once the pool is known dry the run stops asking.
+    assert gate.await_count == 1
+    assert mock_cache.status == "failed"
+    assert "credit" in mock_cache.llm_response["error"]
+
+
 async def test_run_thorough_analysis_survives_transient_rate_limit(monkeypatch):
     """A provider 429 during a concurrent thorough run is retried (and the
     rate-limit backoff engaged); the run still completes."""
@@ -1693,7 +1766,7 @@ class TestUsageEventWiring:
         with (
             patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
             patch(
-                "app.api.routes.auto_highlight.record_usage_event",
+                "app.api.routes.auto_highlight.charge_and_record",
                 new_callable=AsyncMock,
             ) as mock_record,
         ):
@@ -1751,6 +1824,71 @@ class TestUsageEventWiring:
         assert row.feature == "paper_queries"
         assert row.input_tokens == 9
         assert row.status == "ok"
+
+    async def test_custom_queries_provider_failure_records_error_and_no_charge(
+        self, db_session, test_user, monkeypatch
+    ):
+        """A 429 produced nothing; recording it as ok charges for the outage.
+
+        generate_paper_queries used to swallow provider errors and answer {},
+        so this layer could not tell a failed call from one that answered with
+        nothing usable, and the `finally` recorded ok with null tokens — which
+        charges the unreported-call estimate.
+        """
+        from app.api.routes.auto_highlight import _generate_custom_queries
+        from app.db.models import UsageEvent, UserUsageQuota
+        from app.services.exceptions import LLMRateLimitError
+        from app.services.quota_service import quota_service
+
+        monkeypatch.setattr(db_session, "commit", db_session.flush)
+        await quota_service.check_credits(test_user.id, db_session)
+        before = (
+            await db_session.execute(
+                select(UserUsageQuota.credit_balance_millis).where(
+                    UserUsageQuota.user_id == test_user.id
+                )
+            )
+        ).scalar_one()
+
+        llm_svc = MagicMock()
+        llm_svc.last_usage = None
+        llm_svc.last_model = "openrouter/y"
+        llm_svc.generate_paper_queries = AsyncMock(
+            side_effect=LLMRateLimitError("opencode")
+        )
+        setup = MagicMock()
+        setup.pdf_title = "A Paper"
+        setup.abstract_text = (
+            "an abstract that is comfortably longer than fifty characters"
+        )
+
+        with patch(
+            "app.api.routes.auto_highlight.SessionLocal",
+            return_value=_UsageSessionCtx(db_session),
+        ):
+            result = await _generate_custom_queries(
+                llm_svc,
+                setup,
+                ["findings"],
+                "opencode",
+                "test-key",
+                None,
+                user_id=test_user.id,
+                key_mode="app",
+            )
+
+        assert result is None
+        (row,) = (await db_session.execute(select(UsageEvent))).scalars().all()
+        assert row.feature == "paper_queries"
+        assert row.status == "error"
+        after = (
+            await db_session.execute(
+                select(UserUsageQuota.credit_balance_millis).where(
+                    UserUsageQuota.user_id == test_user.id
+                )
+            )
+        ).scalar_one()
+        assert after == before
 
     async def test_custom_queries_skipped_records_nothing(
         self, db_session, test_user, monkeypatch

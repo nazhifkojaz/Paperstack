@@ -6,6 +6,8 @@ import type { UserRole, UserTier } from '@/types/user'
 export interface AdminModel {
     id: string
     model_id: string
+    /** Provider-side id actually sent. Null means model_id goes upstream as-is. */
+    upstream_model: string | null
     provider: 'opencode' | 'openrouter'
     label: string
     description: string
@@ -15,6 +17,8 @@ export interface AdminModel {
     sort_order: number
     is_provider_default: boolean
     supports_tools: boolean
+    /** Weight on (input + output) tokens when charging the daily credit budget. */
+    credit_multiplier: number
 }
 
 export type AdminModelCreate = Omit<AdminModel, 'id'>
@@ -53,16 +57,16 @@ export async function reorderAdminModels(orderedIds: string[]): Promise<AdminMod
 
 // --- tiers ----------------------------------------------------------------
 
-export type QuotaFeature =
-    | 'chat'
-    | 'explain_paraphrase'
-    | 'auto_highlight_quick'
-    | 'auto_highlight_thorough'
-    | 'summary'
+/**
+ * One pool, so one key. The (tier, feature) shape survives because the table
+ * and its audit trail are still generic over it.
+ */
+export type QuotaFeature = 'daily_credits'
 
 export interface TierQuota {
     tier: UserTier
     feature: QuotaFeature
+    /** Whole credits per day; -1 means unlimited. */
     daily_limit: number
 }
 

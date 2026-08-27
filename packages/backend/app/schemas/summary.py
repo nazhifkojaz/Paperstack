@@ -37,9 +37,16 @@ class PdfSummaryUpdate(BaseModel):
 
 
 class BulkSummarizeResponse(BaseModel):
+    """What a bulk-summarize request queued.
+
+    There is no ``skipped_quota`` any more: under a credit budget the route
+    cannot know what the run will cost, so every eligible paper is queued and
+    the budget is re-checked before each one. A paper the pool cannot cover is
+    marked failed with a quota message on its own summary row.
+    """
+
     queued: list[UUID]
     skipped_complete: int
-    skipped_quota: int
     total_papers: int
 
 

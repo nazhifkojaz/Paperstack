@@ -115,30 +115,78 @@ class ToolRegistry:
 
         Tool bugs and infra blips are information for the model ("this
         retrieval failed"), not reasons to kill the user's chat stream.
+
+        Each run gets its own SAVEPOINT so undoing a failed tool undoes only
+        that tool. Tools share the orchestrator's session with the turn's
+        credit deductions and usage rows, and a blanket rollback would discard
+        every one of them — a tool failure in round 1 would make the whole
+        multi-call turn free.
         """
         tool = self.get(name)
         if tool is None:
             return error_result(f"Unknown tool: {name}")
+        savepoint = await self._open_savepoint(ctx, name)
         try:
-            return await tool.run(args, ctx)
+            result = await tool.run(args, ctx)
         except Exception as exc:
             logger.exception("Agent tool %s failed", name)
-            await self._rollback(ctx, name)
+            await self._undo(ctx, name, savepoint)
             detail = str(exc)[:200] or exc.__class__.__name__
             return error_result(f"{name} failed: {detail}")
+        await self._release(name, savepoint)
+        return result
 
     @staticmethod
-    async def _rollback(ctx: ToolContext, name: str) -> None:
-        """Undo a failed statement on the request session before continuing.
+    async def _open_savepoint(ctx: ToolContext, name: str) -> Any:
+        """Begin a nested transaction around one tool run, or None."""
+        if ctx.db is None:
+            return None
+        try:
+            return await ctx.db.begin_nested()
+        except Exception:
+            logger.warning("Could not open a savepoint for %s", name, exc_info=True)
+            return None
 
-        Tools share the orchestrator's session, so a database error leaves it
-        needing a rollback: without one, every later tool query and the
-        orchestrator's own commit raise PendingRollbackError, and the user
-        loses a reply that already streamed. Swallowing the tool error is only
-        safe once the session is usable again.
+    @staticmethod
+    async def _release(name: str, savepoint: Any) -> None:
+        """Keep a successful tool's work by releasing its savepoint."""
+        if savepoint is None:
+            return
+        try:
+            await savepoint.commit()
+        except Exception:
+            logger.warning(
+                "Releasing the savepoint after %s failed", name, exc_info=True
+            )
+
+    @staticmethod
+    async def _undo(ctx: ToolContext, name: str, savepoint: Any) -> None:
+        """Undo a failed tool before continuing the loop.
+
+        A database error leaves the session needing a rollback: without one,
+        every later tool query and the orchestrator's own commit raise
+        PendingRollbackError, and the user loses a reply that already streamed.
+        Swallowing the tool error is only safe once the session is usable
+        again — but rolling back to this tool's savepoint is enough, and keeps
+        the charges and telemetry the turn has already accumulated.
+
+        The full rollback is the last resort for when there is no savepoint to
+        roll back to, or rolling back to it fails. That costs the turn's
+        pending work, which beats stranding the stream on a dead session.
         """
         if ctx.db is None:
             return
+        if savepoint is not None:
+            try:
+                await savepoint.rollback()
+                return
+            except Exception:
+                logger.warning(
+                    "Rolling back to the savepoint after %s failed; "
+                    "falling back to a full rollback",
+                    name,
+                    exc_info=True,
+                )
         try:
             await ctx.db.rollback()
         except Exception:

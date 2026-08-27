@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user, resolve_api_key_with_quota
 from app.core.http_client import HTTPClientState
+from app.core.config import settings
 from app.db.models import Pdf, PdfSummary, User
+from app.middleware.rate_limit import limiter
 from app.schemas.summary import PdfSummaryResponse, PdfSummaryUpdate
 from app.services import summary_service
 from app.services.insight_service import mark_collections_stale_for_pdf
@@ -36,6 +38,7 @@ async def _get_owned_pdf(
     response_model=PdfSummaryResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
+@limiter.limit(settings.RATE_LIMIT_AI_GENERATION)
 async def generate_summary(
     pdf_id: uuid.UUID,
     request: Request,
@@ -92,6 +95,7 @@ async def generate_summary(
             model=resolution.model,
             llm_client=llm_client,
             key_mode="app" if resolution.is_in_house else "byok",
+            user_tier=current_user.tier,
         )
     )
     return row

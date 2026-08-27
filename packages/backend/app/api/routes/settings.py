@@ -95,6 +95,11 @@ class LLMModelResponse(BaseModel):
     label: str
     description: str
     requires_byok: bool = False
+    # What a call on this model costs against the daily credit budget, so the
+    # picker can say "1x" / "3x" next to the choice. Deliberately the only new
+    # field here: upstream_model is an operational detail and must never leave
+    # the admin API.
+    credit_multiplier: float = 1.0
 
 
 class LLMModelsListResponse(BaseModel):
@@ -188,6 +193,7 @@ async def get_llm_models(current_user: User = Depends(get_current_user)):
                 label=str(m["label"]),
                 description=str(m["description"]),
                 requires_byok=bool(m["requires_byok"]),
+                credit_multiplier=float(m.get("credit_multiplier") or 1.0),
             )
             for m in config_service.models_for_tier(current_user.tier)
         ]

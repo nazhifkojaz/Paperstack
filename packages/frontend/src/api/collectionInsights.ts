@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, ApiError } from './client';
+import { useRefreshCreditsWhenIdle } from './autoHighlight';
 
 export type InsightKind = 'synthesis' | 'gaps';
 
@@ -64,7 +65,7 @@ export const useCollectionInsight = (
     collectionId: string | null,
     kind: InsightKind,
 ) => {
-    return useQuery({
+    const query = useQuery({
         queryKey: ['collection-insight', collectionId, kind],
         queryFn: () => fetchInsightOrNull(collectionId!, kind),
         enabled: !!collectionId,
@@ -73,6 +74,8 @@ export const useCollectionInsight = (
             return data?.status === 'generating' ? 2500 : false;
         },
     });
+    useRefreshCreditsWhenIdle(query.data?.status === 'generating');
+    return query;
 };
 
 export const useGenerateInsight = (kind: InsightKind) => {
@@ -90,6 +93,7 @@ export const useGenerateInsight = (kind: InsightKind) => {
                 ['collection-insight', collectionId, kind],
                 data,
             );
+            queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
         },
     });
 };

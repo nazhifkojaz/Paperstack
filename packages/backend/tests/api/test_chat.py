@@ -3,6 +3,8 @@
 import uuid
 from contextlib import ExitStack
 
+import pytest
+
 from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -220,6 +222,79 @@ class TestParaphraseAnnotation:
             paraphrase_service.paraphrase_with_provider.call_args.kwargs["model"]
             == "openrouter/test-model"
         )
+
+    @pytest.mark.parametrize(
+        "is_in_house, expected",
+        [(False, -1), (True, 200)],
+        ids=["own-key", "app-key"],
+    )
+    async def test_paraphrase_reports_credits_only_for_the_app_key(
+        self,
+        client: AsyncClient,
+        auth_headers,
+        db_session,
+        test_user,
+        is_in_house,
+        expected,
+    ) -> None:
+        """-1 is the sentinel the frontend hides the quota hint on.
+
+        ``credits_remaining`` keys off tier alone, so a BYOK user — who is
+        never gated, never charged, and has no quota row — was handed the tier
+        default as a real-looking number that never moves.
+        """
+        init_http_clients()
+        pdf = await create_test_pdf(db_session, user_id=test_user.id)
+        ann_set = await create_test_annotation_set(
+            db_session,
+            pdf_id=pdf.id,
+            user_id=test_user.id,
+        )
+        annotation = await create_test_annotation(
+            db_session,
+            set_id=ann_set.id,
+            selected_text="The model improves retrieval accuracy.",
+        )
+        await db_session.commit()
+
+        paraphrase_service = MagicMock()
+        paraphrase_service.paraphrase_with_provider = AsyncMock(
+            return_value=MagicMock(
+                paraphrase="Simpler.",
+                generated_at="2026-06-08 15:00 UTC",
+                level="same",
+            )
+        )
+
+        with (
+            patch(
+                "app.api.routes.chat.resolve_api_key_with_quota",
+                new_callable=AsyncMock,
+            ) as mock_resolve,
+            patch(
+                "app.api.routes.chat.ExplainService",
+                return_value=paraphrase_service,
+            ),
+        ):
+            mock_resolve.return_value = _resolve_result(
+                provider="openrouter",
+                api_key="fake-key",
+                is_in_house=is_in_house,
+            )
+            response = await client.post(
+                "/v1/chat/paraphrase",
+                json={
+                    "pdf_id": str(pdf.id),
+                    "annotation_id": str(annotation.id),
+                    "selected_text": annotation.selected_text,
+                    "page_number": annotation.page_number,
+                    "level": "same",
+                },
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200
+        assert response.json()["credits_remaining"] == expected
 
     async def test_paraphrase_rejects_annotation_from_different_pdf(
         self, client: AsyncClient, auth_headers, db_session, test_user

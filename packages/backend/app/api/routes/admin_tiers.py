@@ -1,4 +1,4 @@
-"""Admin control over per-tier daily quotas."""
+"""Admin control over each tier's daily credit budget."""
 
 from __future__ import annotations
 
@@ -18,18 +18,15 @@ from app.schemas.admin import (
 )
 from app.services.audit_service import record_admin_action
 from app.services.config_service import config_service
-from app.services.quota_service import quota_service
+from app.services.quota_service import CREDIT_FEATURE, quota_service
 
 router = APIRouter()
 
 _TIERS = ("free", "paid")
-_FEATURES = (
-    "chat",
-    "explain_paraphrase",
-    "auto_highlight_quick",
-    "auto_highlight_thorough",
-    "summary",
-)
+# One pool per tier. The (tier, feature) plumbing below stays generic because
+# the table and its audit trail are, but there is only one row per tier to
+# edit now: the daily credit budget.
+_FEATURES = (CREDIT_FEATURE,)
 
 
 @router.get("/tiers", response_model=TierQuotaListResponse)
@@ -39,10 +36,10 @@ async def list_tier_quotas(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """Every (tier, feature) pair, filling gaps from the env defaults.
+    """Each tier's budget, filling gaps from the env default.
 
     The console needs a complete grid to render. Returning only stored rows
-    would show blanks for pairs that are working fine on their env default.
+    would show a blank for a tier that is working fine on its env default.
     """
     rows = (await db.execute(select(TierQuota))).scalars().all()
     stored = {(r.tier, r.feature): r.daily_limit for r in rows}
@@ -54,7 +51,7 @@ async def list_tier_quotas(
                 feature=feature,
                 daily_limit=stored.get(
                     (tier, feature),
-                    quota_service.default_for(feature, tier),
+                    quota_service.daily_credits_for(tier),
                 ),
             )
             for tier in _TIERS
@@ -71,15 +68,15 @@ async def update_tier_quotas(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    """Upsert quota rows.
+    """Upsert budget rows.
 
-    ``daily_limit = -1`` means unlimited; the decrement path short-circuits on
-    it rather than persisting a negative counter (see
-    ``QuotaService._storage_default_for`` for why that distinction matters).
+    ``daily_limit = -1`` means unlimited; the gate short-circuits on it rather
+    than persisting a negative balance (see
+    ``QuotaService._storage_balance_for`` for why that distinction matters).
 
     Changes apply at each user's **next daily reset**, not retroactively — a
-    user who already spent 40 of 50 today is not topped up by raising the cap.
-    Use the per-user reset action for an immediate change.
+    user who already spent 160 of 200 credits today is not topped up by raising
+    the budget. Use the per-user reset action for an immediate change.
     """
     # The feature name lands in a quota lookup key, so an unrecognised one
     # would sit in the table forever doing nothing and quietly mislead whoever

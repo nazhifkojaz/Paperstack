@@ -206,8 +206,32 @@ class TestLLMSettings:
         assert resp.status_code == 200
         models = {m["id"]: m for m in resp.json()["models"]}
         assert models["anthropic/claude-fable-5"]["requires_byok"] is True
-        assert models["deepseek-v4-pro"]["requires_byok"] is False
-        assert models["ox-alpha-free"]["requires_byok"] is False
+        assert models["paper-fast"]["requires_byok"] is False
+        assert models["paper-smart"]["requires_byok"] is False
+
+    async def test_llm_models_carry_their_credit_price(
+        self, client: AsyncClient, auth_headers: dict
+    ) -> None:
+        """The picker needs the one fact that differentiates the Paper* models."""
+        resp = await client.get("/v1/settings/llm-models", headers=auth_headers)
+
+        models = {m["id"]: m for m in resp.json()["models"]}
+        assert models["paper-fast"]["credit_multiplier"] == 1.0
+        assert models["paper-balanced"]["credit_multiplier"] == 2.0
+        assert models["paper-smart"]["credit_multiplier"] == 3.0
+
+    async def test_llm_models_never_leak_the_upstream_id(
+        self, client: AsyncClient, auth_headers: dict
+    ) -> None:
+        """Which provider model serves PaperSmart is an operational detail.
+
+        Exposing it here would make it a thing users notice changing, which is
+        exactly what the alias exists to prevent.
+        """
+        resp = await client.get("/v1/settings/llm-models", headers=auth_headers)
+
+        for model in resp.json()["models"]:
+            assert "upstream_model" not in model
 
     async def test_llm_models_requires_authentication(
         self, client: AsyncClient
@@ -314,16 +338,16 @@ class TestLLMSettings:
         resp = await client.patch(
             "/v1/settings/llm-preferences",
             json={
-                "conversation_model": "deepseek-v4-flash",
-                "analysis_model": "glm-5.3",
+                "conversation_model": "paper-fast",
+                "analysis_model": "paper-smart",
             },
             headers=auth_headers,
         )
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["conversation_model"] == "deepseek-v4-flash"
-        assert data["analysis_model"] == "glm-5.3"
+        assert data["conversation_model"] == "paper-fast"
+        assert data["analysis_model"] == "paper-smart"
         assert data["openrouter_key_mode"] == "app"
 
     async def test_can_switch_to_app_mode_when_byok_models_are_cleared(

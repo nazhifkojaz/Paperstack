@@ -156,17 +156,17 @@ describe('AdminTiersPage unlimited toggle', () => {
     beforeEach(() => {
         useAuthStore.getState().setAuth(ADMIN_USER, 'token', 'refresh')
         vi.mocked(admin.fetchTierQuotas).mockResolvedValue([
-            { tier: 'free', feature: 'chat', daily_limit: 50 },
-            { tier: 'paid', feature: 'chat', daily_limit: 500 },
+            { tier: 'free', feature: 'daily_credits', daily_limit: 200 },
+            { tier: 'paid', feature: 'daily_credits', daily_limit: 2000 },
         ])
         vi.mocked(admin.updateTierQuotas).mockResolvedValue([])
     })
 
-    it('sends -1 when a limit is switched to unlimited', async () => {
+    it('sends -1 when a budget is switched to unlimited', async () => {
         wrapper(<AdminTiersPage />)
 
         const toggle = await screen.findByRole('button', {
-            name: 'Remove the daily limit for paid Chat',
+            name: 'Remove the daily budget for paid Daily credits',
         })
         fireEvent.click(toggle)
         fireEvent.click(screen.getByRole('button', { name: /save 1 change/i }))
@@ -174,7 +174,7 @@ describe('AdminTiersPage unlimited toggle', () => {
         await waitFor(() => expect(admin.updateTierQuotas).toHaveBeenCalled())
         expect(vi.mocked(admin.updateTierQuotas).mock.calls[0][0]).toContainEqual({
             tier: 'paid',
-            feature: 'chat',
+            feature: 'daily_credits',
             daily_limit: -1,
         })
     })
@@ -183,14 +183,32 @@ describe('AdminTiersPage unlimited toggle', () => {
         wrapper(<AdminTiersPage />)
 
         const toggle = await screen.findByRole('button', {
-            name: 'Remove the daily limit for free Chat',
+            name: 'Remove the daily budget for free Daily credits',
         })
         fireEvent.click(toggle)
 
-        expect(screen.getByLabelText('Chat limit for free tier')).toBeDisabled()
+        expect(screen.getByLabelText('Daily credits for free tier')).toBeDisabled()
     })
 
-    it('saves nothing when no limit was touched', async () => {
+    it('restores the tier default when unlimited is switched back off', async () => {
+        // Toggling off used to land on a hardcoded 50, which is a request
+        // count, not a credit budget — and never right for the paid tier.
+        wrapper(<AdminTiersPage />)
+
+        const toggle = await screen.findByRole('button', {
+            name: 'Remove the daily budget for paid Daily credits',
+        })
+        fireEvent.click(toggle)
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'Set a daily budget for paid Daily credits',
+            }),
+        )
+
+        expect(screen.getByLabelText('Daily credits for paid tier')).toHaveValue(2000)
+    })
+
+    it('saves nothing when no budget was touched', async () => {
         wrapper(<AdminTiersPage />)
 
         expect(await screen.findByRole('button', { name: /save changes/i })).toBeDisabled()

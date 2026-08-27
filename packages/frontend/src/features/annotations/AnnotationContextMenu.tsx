@@ -5,6 +5,7 @@ import { useUpdateAnnotation, useDeleteAnnotation } from '@/api/annotations'
 import { useAnnotationStore } from '@/stores/annotationStore'
 import type { Annotation } from '@/api/annotations'
 import { useClipboard } from '@/hooks/useClipboard'
+import { formatCredits } from '@/lib/credits'
 import { ANNOTATION_COLORS } from './constants'
 import { getAnnotationUserNote } from './annotationContent'
 
@@ -21,7 +22,7 @@ interface AnnotationContextMenuProps {
   onExplainThis?: (annotationId: string) => void
   onParaphraseThis?: (annotationId: string) => void
   onAskInChat?: (annotationId: string) => void
-  aiUsesRemaining?: number | null
+  aiCreditsRemaining?: number | null
 }
 
 export const AnnotationContextMenu = ({
@@ -32,7 +33,7 @@ export const AnnotationContextMenu = ({
   onExplainThis,
   onParaphraseThis,
   onAskInChat,
-  aiUsesRemaining,
+  aiCreditsRemaining,
 }: AnnotationContextMenuProps) => {
   const menuRef = useRef<HTMLDivElement>(null)
   const { mutate: updateAnnotation } = useUpdateAnnotation()
@@ -48,11 +49,13 @@ export const AnnotationContextMenu = ({
   const aiUnavailableTitle = canUseAiActions
     ? undefined
     : 'No selected text for this annotation'
+  // -1 is the unlimited sentinel, and a countdown that never moves is worse
+  // than no countdown at all.
   const showAiQuota = canUseAiActions
     && (canShowExplain || canShowParaphrase)
-    && aiUsesRemaining !== null
-    && aiUsesRemaining !== undefined
-    && aiUsesRemaining >= 0
+    && aiCreditsRemaining !== null
+    && aiCreditsRemaining !== undefined
+    && aiCreditsRemaining >= 0
 
   const menuPosition = (() => {
     const MENU_WIDTH = 180
@@ -213,7 +216,7 @@ export const AnnotationContextMenu = ({
       )}
       {showAiQuota && (
         <p className="px-4 pb-1 text-[11px] text-gray-500">
-          {aiUsesRemaining} AI use{aiUsesRemaining !== 1 ? 's' : ''} remaining
+          {formatCredits(aiCreditsRemaining!)} credits remaining
         </p>
       )}
 

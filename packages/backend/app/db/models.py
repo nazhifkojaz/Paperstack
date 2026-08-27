@@ -15,6 +15,7 @@ from sqlalchemy import (
     Float,
     Index,
     Integer,
+    Numeric,
     SmallInteger,
     String,
     Text,
@@ -90,6 +91,9 @@ class LLMModelConfig(Base):
             name="ck_llm_models_provider",
         ),
         CheckConstraint("min_tier IN ('free', 'paid')", name="ck_llm_models_min_tier"),
+        CheckConstraint(
+            "credit_multiplier > 0", name="ck_llm_models_credit_multiplier"
+        ),
         Index("idx_llm_models_enabled_sort", "enabled", "sort_order"),
     )
 
@@ -97,6 +101,10 @@ class LLMModelConfig(Base):
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
     model_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    # Provider-side id this model is really served by. Null means model_id is
+    # sent upstream as-is; a value makes model_id a branded alias (the Paper*
+    # models), re-pointable from /admin without touching user preferences.
+    upstream_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(
@@ -126,6 +134,12 @@ class LLMModelConfig(Base):
     # the one-shot RAG path.
     supports_tools: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
+    )
+    # Weight applied to (input + output) tokens when charging the credit
+    # budget. Heavier models cost more of the same daily pool; see
+    # config_service.credit_multiplier_for.
+    credit_multiplier: Mapped[float] = mapped_column(
+        Numeric(6, 2), nullable=False, server_default=text("1.0")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
@@ -532,6 +546,14 @@ class UserUsageQuota(Base):
     )
     summary_uses_remaining: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("10")
+    )
+    # Today's remaining budget, in millicredits (1 credit = 1,000 weighted
+    # tokens, so one millicredit is one weighted token and every charge stays
+    # integer). This is the live counter; the five *_remaining columns above
+    # are dead weight kept only so a rollback of this deploy is not lossy, and
+    # a follow-up migration drops them.
+    credit_balance_millis: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("200000")
     )
     reset_at: Mapped[date] = mapped_column(
         Date, nullable=False, server_default=text("(now() AT TIME ZONE 'UTC')::date")
@@ -964,7 +986,12 @@ class UsageEvent(Base):
     # openrouter | opencode
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     # Resolved model actually used (post-fallback), not the requested one.
+    # For an aliased model this is the *upstream* id the provider was sent.
     model: Mapped[str] = mapped_column(Text, nullable=False)
+    # Catalog id the user actually selected, when it differs from `model`
+    # (the Paper* aliases). Null means the two are the same, or the call ran
+    # on a model with no catalog row (the OpenCode fallback retry).
+    model_alias: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # app | byok — who bears the cost.
     key_mode: Mapped[str] = mapped_column(String(10), nullable=False)
     input_tokens: Mapped[Optional[int]] = mapped_column(Integer)

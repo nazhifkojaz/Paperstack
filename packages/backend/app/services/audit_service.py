@@ -83,6 +83,7 @@ def model_snapshot(row: Any) -> dict[str, Any]:
     """Serialise an LLMModelConfig row for the before/after payload."""
     return {
         "model_id": row.model_id,
+        "upstream_model": row.upstream_model,
         "provider": row.provider,
         "label": row.label,
         "description": row.description,
@@ -92,6 +93,8 @@ def model_snapshot(row: Any) -> dict[str, Any]:
         "sort_order": row.sort_order,
         "is_provider_default": row.is_provider_default,
         "supports_tools": row.supports_tools,
+        # Numeric -> float: the payload is JSONB, which has no Decimal.
+        "credit_multiplier": float(row.credit_multiplier),
     }
 
 

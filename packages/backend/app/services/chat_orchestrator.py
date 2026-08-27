@@ -46,19 +46,20 @@ from app.services.exceptions import (
     IndexInProgressError,
     IndexingError,
     LLMRateLimitError,
+    QuotaExhaustedError,
     RerankError,
 )
 from app.services.indexing_service import IndexingService, get_indexing_service
 from app.services.llm_service import LLMService, default_model_for
 from app.services.pdf_download_service import pdf_download_service
-from app.services.quota_service import quota_service
+from app.services.quota_service import DEFAULT_TIER, quota_service
 from app.services.training_log_service import (
     ScopeType,
     TrainingLogContext,
     TrainingLogService,
     training_log_service,
 )
-from app.services.usage_service import effective_model, record_usage_event
+from app.services.usage_service import charge_and_record
 from app.services.vector_search_service import vector_search_service
 
 
@@ -578,18 +579,21 @@ class ChatOrchestrator:
         training_log_context: TrainingLogContext | None = None,
         user_id: uuid.UUID | None = None,
         key_mode: str | None = None,
+        user_tier: str = DEFAULT_TIER,
         agent_steps: list[dict] | None = None,
         mode: str | None = None,
     ) -> AsyncIterator[dict]:
         """Stream LLM reply, persist assistant message, yield SSE event dicts.
 
         When ``user_id``/``key_mode`` are supplied (the route derives them
-        from the feature-key resolution), one usage_events row is recorded:
-        ``ok`` riding the assistant-message commit, ``error`` (with its own
-        best-effort commit) when the stream dies rate-limited before any
-        token, and ``ok`` with null tokens when it dies mid-stream after
-        tokens were already sent (accepted v1 limitation — the provider
-        usage chunk never arrives in that case anyway).
+        from the feature-key resolution), one usage_events row is recorded and
+        the call is charged against the user's credits: ``ok`` riding the
+        assistant-message commit, ``error`` (with its own best-effort commit)
+        when the stream dies rate-limited before any token, and ``ok`` with
+        null tokens when it dies mid-stream after tokens were already sent
+        (accepted v1 limitation — the provider usage chunk never arrives in
+        that case anyway). ``user_tier`` prices that charge; only the error
+        branch escapes it, since a 429 produced nothing to pay for.
 
         ``agent_steps``/``mode`` are set only by the agent path: the step
         trace is persisted onto the message and surfaced on the done event.
@@ -599,21 +603,30 @@ class ChatOrchestrator:
         full_reply: list[str] = []
         assistant_message_id = uuid.uuid4()
         started_at = perf_counter()
+        # Set once the call has been recorded *and charged*. The mid-stream
+        # rescue below runs for any failure after the success path, including
+        # one raised by its own commit, and re-recording there would bill the
+        # same provider call a second time.
+        usage_settled = False
 
         async def _record_usage(status: str, latency_ms: int) -> None:
-            await record_usage_event(
+            nonlocal usage_settled
+            await charge_and_record(
                 db,
+                self._llm_service,
                 user_id=user_id,
+                tier=user_tier,
                 feature="chat",
                 provider=provider,
-                model=effective_model(self._llm_service, provider, model),
-                key_mode=key_mode or "app",
+                model=model,
+                key_mode=key_mode,
                 usage=getattr(self._llm_service, "last_stream_usage", None)
                 if status == "ok"
                 else None,
                 latency_ms=latency_ms,
                 status=status,
             )
+            usage_settled = True
 
         try:
             try:
@@ -719,11 +732,12 @@ class ChatOrchestrator:
 
         except Exception:
             logger.exception("Streaming error for conversation %s", conversation_id)
-            if user_id is not None and full_reply:
+            if user_id is not None and full_reply and not usage_settled:
                 # Mid-stream failure after tokens reached the client: the
                 # call happened and likely billed, so it records as ok with
-                # null tokens (v1 limitation). Best-effort own commit —
-                # nothing else is pending on the session at this point.
+                # null tokens (v1 limitation). Best-effort own commit; the
+                # assistant message may still be pending, and losing it to a
+                # rollback is better than losing the charge with it.
                 try:
                     await _record_usage("ok", int((perf_counter() - started_at) * 1000))
                     await db.commit()
@@ -895,36 +909,65 @@ class ChatOrchestrator:
             registry=build_chat_tool_registry(),
         )
 
-        # The route reserved exactly one quota unit before the stream opened;
-        # every provider call after the first has to be settled as it happens,
-        # or one unit buys the whole multi-call run.
-        provider_calls = 0
-
-        async def _charge_extra_call() -> None:
-            if user_id is None or (key_mode or "app") != "app":
-                return  # BYOK spends the user's own key, not the quota
-            await quota_service.settle_extra_usage(user_id, db, "chat", tier=user.tier)
-
         async def _usage_callback(*, status: str, latency_ms: int) -> None:
-            nonlocal provider_calls
-            provider_calls += 1
-            if provider_calls > 1:
-                await _charge_extra_call()
             if user_id is None:
                 return
-            # Fail-open by contract (record_usage_event never raises); one row
-            # per LLM call in the loop, feature="chat" like the one-shot path.
-            await record_usage_event(
+            # One row *and* one charge per LLM call in the loop, feature="chat"
+            # like the one-shot path. Charging per call from real token counts
+            # is what makes the agent loop cost what it costs — the old
+            # one-unit-per-request reservation plus a settle-up patch could
+            # only approximate it. Fail-open by contract.
+            await charge_and_record(
                 db,
+                self._llm_service,
                 user_id=user_id,
+                tier=user.tier,
                 feature="chat",
                 provider=provider,
-                model=effective_model(self._llm_service, provider, model),
-                key_mode=key_mode or "app",
+                model=model,
+                key_mode=key_mode,
                 usage=self._llm_service.last_usage if status == "ok" else None,
                 latency_ms=latency_ms,
                 status=status,
             )
+            # Committed per call, not left pending for the turn. The deduction
+            # takes a row lock on user_usage_quotas that is only released at
+            # commit, so holding it across a multi-round turn blocks every
+            # other charge for this user — bulk summarize fans out on its own
+            # sessions — until statement_timeout cancels them and their calls
+            # go silently unbilled. The rate-limit branch below commits queued
+            # rows for the same reason. The user message is already committed
+            # by this point, so this commits the charge and its telemetry row
+            # and nothing else.
+            try:
+                await db.commit()
+            except Exception:
+                # Fail-open like the rest of the credit path, but the session
+                # has to end usable or every later tool call fails with it.
+                logger.warning(
+                    "Failed to commit agent step usage for conversation %s",
+                    conversation_id,
+                    exc_info=True,
+                )
+                await self._safe_rollback(db)
+
+        async def _budget_check() -> bool:
+            """Does this user still have credits for another round?
+
+            The route gated once, before round 1, and could not have known how
+            many rounds the model would ask for. Committing keeps the row lock
+            off the turn's transaction, exactly like the charge above.
+            BYOK spends the user's own key, so it is never gated.
+            """
+            if user_id is None or key_mode != "app":
+                return True
+            exhausted = False
+            try:
+                await quota_service.check_credits(user_id, db, tier=user.tier)
+            except QuotaExhaustedError:
+                exhausted = True
+            await db.commit()
+            return not exhausted
 
         try:
             async for event in runner.run(
@@ -937,6 +980,7 @@ class ChatOrchestrator:
                 tool_context=tool_context,
                 scope_label=scope.scope_label,
                 usage_callback=_usage_callback,
+                budget_check=_budget_check,
             ):
                 yield event
         except LLMRateLimitError:
@@ -960,7 +1004,6 @@ class ChatOrchestrator:
                 "Agent loop failed for conversation %s; falling back to one-shot RAG",
                 conversation_id,
             )
-            await _charge_extra_call()  # the rescue reply is its own call
             async for event in self._oneshot_fallback(
                 query=query,
                 history=history,
@@ -1011,7 +1054,6 @@ class ChatOrchestrator:
         # streams anything (context assembly, citation lookups, the training
         # embedding), and an escape from here would end the SSE body with no
         # done and no error event, leaving the client spinning forever.
-        await _charge_extra_call()  # the final reply is its own provider call
         streamed = False
         try:
             async for event in self._stream_grounded_reply(
@@ -1318,6 +1360,7 @@ class ChatOrchestrator:
             training_log_context=training_log_context,
             user_id=user_id,
             key_mode=key_mode,
+            user_tier=user.tier,
             agent_steps=steps,
             mode="agent",
         ):
@@ -1408,6 +1451,7 @@ class ChatOrchestrator:
             training_log_context=training_log_context,
             user_id=user_id,
             key_mode=key_mode,
+            user_tier=user.tier,
             mode="oneshot",
         ):
             yield agent_events.typed_event(event)

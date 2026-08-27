@@ -5,13 +5,18 @@ round 1 offers a tool and must get a well-formed tool_call back; round 2 feeds
 the tool result and must get a final text answer. Output is the recommended
 ``supports_tools`` seed for ``llm_models`` (agent harness, plan Task 0).
 
+Branded catalog ids (``paper-fast`` and friends) are probed on the upstream
+model they resolve to — the provider has never heard of the alias — but the
+verdict is reported and seeded against the catalog id, which is what
+``supports_tools`` is keyed by.
+
 Requires OPENCODE_API_KEY and/or OPENROUTER_API_KEY in .env. Mirrors
 smoke_opencode.py: keys and provider flakiness stay out of CI.
 
 Run from packages/backend:
     uv run python scripts/smoke_tool_calling.py                # full catalog
     uv run python scripts/smoke_tool_calling.py --provider opencode
-    uv run python scripts/smoke_tool_calling.py --model glm-5.3 --model mimo-v2.5-pro
+    uv run python scripts/smoke_tool_calling.py --model paper-fast --model paper-smart
 """
 
 import argparse
@@ -46,6 +51,30 @@ TOOLS = [
 ]
 
 TOOL_RESULT = '{"temperature_c": 18, "condition": "clear", "wind_kph": 12}'
+
+
+async def load_live_catalog() -> None:
+    """Point the probe at the catalog the app is actually serving.
+
+    The model list and every ``upstream_model`` mapping are editable from
+    /admin at runtime. ``config_service`` is a process singleton that starts
+    empty, so without this refresh it answers from ``app.constants.models`` —
+    and re-pointing paper-smart in the console, then re-running this script
+    exactly as AGENTS.md instructs, would probe the model the app just stopped
+    sending and seed supports_tools from the wrong verdict.
+    """
+    try:
+        from app.db.engine import SessionLocal
+
+        async with SessionLocal() as db:
+            await config_service.refresh(db)
+    except Exception as exc:
+        print(f"WARN  could not reach the database: {exc.__class__.__name__}: {exc}")
+    if config_service.catalog_source != "database":
+        print(
+            "WARN  probing the built-in fallback catalog — an upstream_model "
+            "re-pointed\n      in /admin is NOT reflected in these results."
+        )
 
 
 def report(name: str, ok: bool, detail: str = "") -> bool:
@@ -164,6 +193,8 @@ async def main() -> int:
     )
     args = parser.parse_args()
 
+    await load_live_catalog()
+
     keys = {
         "opencode": settings.OPENCODE_API_KEY,
         "openrouter": settings.OPENROUTER_API_KEY,
@@ -192,15 +223,19 @@ async def main() -> int:
                 print(f"      (no catalog models match --model for {provider})")
             for entry in models:
                 model_id = str(entry["id"])
+                upstream = config_service.upstream_model_for(model_id)
                 ok, detail = await probe_model(
                     client,
                     base_url=base_urls[provider],
                     api_key=keys[provider],
-                    model=model_id,
+                    model=upstream,
                     provider_name=provider,
                 )
                 results[model_id] = ok
-                report(f"{provider:11s} {model_id}", ok, detail)
+                shown = (
+                    f"{model_id} -> {upstream}" if upstream != model_id else model_id
+                )
+                report(f"{provider:11s} {shown}", ok, detail)
 
     if not results:
         print("No models probed.")

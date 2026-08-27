@@ -74,7 +74,8 @@ class ExplainResponse(BaseModel):
     explanation: str
     note_content: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
-    explain_paraphrase_remaining: int
+    # Whole credits left after this call was charged. -1 means unlimited.
+    credits_remaining: float
 
 
 ParaphraseLevel = Literal["same", "simpler", "plain"]
@@ -88,4 +89,4 @@ class ParaphraseResponse(BaseModel):
     paraphrase: str
     note_content: Optional[str] = None
     metadata: Optional[dict[str, Any]] = None
-    explain_paraphrase_remaining: int
+    credits_remaining: float

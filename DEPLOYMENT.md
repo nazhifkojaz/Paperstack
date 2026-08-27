@@ -689,13 +689,22 @@ RATE_LIMIT_AUTO_HIGHLIGHT_ANALYZE=20/minute
 # the admin console. Comma-separated. See "Admin console access" below.
 ADMIN_EMAILS=you@example.com
 
-# Paid-tier daily quotas. These are the code-level fallback; once you set
-# limits in the admin console the database value wins and these stop mattering.
-QUOTA_PAID_CHAT_DAILY=500
-QUOTA_PAID_EXPLAIN_PARAPHRASE_DAILY=300
-QUOTA_PAID_AUTO_HIGHLIGHT_QUICK_DAILY=50
-QUOTA_PAID_AUTO_HIGHLIGHT_THOROUGH_DAILY=30
-QUOTA_PAID_SUMMARY_DAILY=100
+# Daily credit budget per tier, in whole credits. These are the code-level
+# fallback; once you set limits in the admin console (Tiers) the database
+# value wins and these stop mattering. One credit buys 1,000 weighted tokens,
+# where the weight is the model's credit_multiplier, so the same budget goes
+# three times further on PaperFast than on PaperSmart. -1 is unlimited.
+# Replaces the five per-feature QUOTA_PAID_*_DAILY counters, which no longer
+# exist — leaving them set does nothing, silently.
+QUOTA_CREDITS_DAILY=200
+QUOTA_PAID_CREDITS_DAILY=2000
+
+# What one LLM call costs when the provider returns no usage block.
+DEFAULT_UNREPORTED_CALL_TOKENS=1000
+
+# Rate limits on the routes that spend credits (chat stream, explain,
+# paraphrase, summary; auto-highlight analyze has its own). Keyed by IP.
+RATE_LIMIT_AI_GENERATION=20/minute
 
 # Admin API rate limit (default 120/minute)
 RATE_LIMIT_ADMIN=120/minute

@@ -16,8 +16,14 @@ from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user, resolve_api_key_with_quota
-from app.services.exceptions import IndexingError, LLMProviderError, LLMRateLimitError
+from app.services.exceptions import (
+    IndexingError,
+    LLMProviderError,
+    LLMRateLimitError,
+    QuotaExhaustedError,
+)
 from app.core.config import settings
+from app.middleware.rate_limit import limiter
 from app.core.http_client import HTTPClientState
 from app.db.engine import SessionLocal
 from app.db.models import (
@@ -40,12 +46,8 @@ from app.services.highlight_shortlist_service import highlight_shortlist_service
 from app.services.pdf_download_service import pdf_download_service
 from app.services.indexing_service import IndexingService
 from app.services.pdf_text_utils import extract_abstract_text
-from app.services.quota_service import quota_service
-from app.services.usage_service import (
-    UsageFeature,
-    effective_model,
-    record_usage_event,
-)
+from app.services.quota_service import DEFAULT_TIER, quota_service
+from app.services.usage_service import UsageFeature, charge_and_record
 
 logger = logging.getLogger(__name__)
 
@@ -528,18 +530,22 @@ async def _generate_custom_queries(
     *,
     user_id: Optional[uuid.UUID] = None,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> dict[str, str] | None:
     """Ask the LLM for paper-specific retrieval queries when enough context exists.
 
-    Records one ``paper_queries`` usage event per LLM call. Provider
-    failures are swallowed inside generate_paper_queries (returning {}),
-    so from this layer every completed call records ok — with null tokens
-    when the provider reported nothing.
+    Records one ``paper_queries`` usage event per LLM call, and — like the
+    three sibling charge sites — records a provider failure as ``error`` so it
+    is not charged. Defaulting to ok here billed the unreported-call estimate
+    for every 429, which is exactly how a provider outage drains every user's
+    budget while the dashboard reports healthy calls.
     """
     if not setup.pdf_title or len(setup.abstract_text) < 50:
         return None
 
     started = perf_counter()
+    status = "ok"
+    custom_queries: dict[str, str] | None = None
     try:
         custom_queries = await llm_svc.generate_paper_queries(
             title=setup.pdf_title,
@@ -550,21 +556,25 @@ async def _generate_custom_queries(
             model=model,
         )
     except Exception:
+        status = "error"
         logger.exception(
             "Failed to generate paper-specific queries, falling back to canned queries"
         )
-        return None
     finally:
         await _record_llm_usage(
             llm_svc,
             user_id=user_id,
             key_mode=key_mode,
+            user_tier=user_tier,
             feature="paper_queries",
             provider=provider,
             model=model,
-            usage=getattr(llm_svc, "last_usage", None),
+            usage=getattr(llm_svc, "last_usage", None) if status == "ok" else None,
             latency_ms=int((perf_counter() - started) * 1000),
+            status=status,
         )
+    if status == "error":
+        return None
     if custom_queries:
         logger.info(
             "Generated paper-specific queries for %d categories",
@@ -637,6 +647,7 @@ async def _record_llm_usage(
     *,
     user_id: Optional[uuid.UUID],
     key_mode: Optional[str],
+    user_tier: str,
     feature: UsageFeature,
     provider: str,
     model: Optional[str],
@@ -644,22 +655,25 @@ async def _record_llm_usage(
     latency_ms: int,
     status: str = "ok",
 ) -> None:
-    """Record one usage event on a short-lived session the caller commits.
+    """Record one usage event and charge it, on a session this function commits.
 
     Background analysis has no request session, so each event gets its own
-    SessionLocal() + commit (record_usage_event itself never commits).
-    Fail-open: telemetry must never break the analysis pipeline.
+    SessionLocal() + commit (charge_and_record itself never commits).
+    Fail-open: neither telemetry nor credit accounting may break the analysis
+    pipeline.
     """
     if user_id is None or key_mode is None:
         return
     try:
         async with SessionLocal() as db:
-            await record_usage_event(
+            await charge_and_record(
                 db,
+                llm_svc,
                 user_id=user_id,
+                tier=user_tier,
                 feature=feature,
                 provider=provider,
-                model=effective_model(llm_svc, provider, model) or "unknown",
+                model=model,
                 key_mode=key_mode,
                 usage=usage,
                 latency_ms=latency_ms,
@@ -685,6 +699,7 @@ async def _run_llm_analysis(
     *,
     user_id: Optional[uuid.UUID] = None,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
     feature: UsageFeature = "auto_highlight_quick",
 ) -> list[dict] | None:
     """Run extraction for a passage batch and validate quotes against the source.
@@ -740,6 +755,7 @@ async def _run_llm_analysis(
                 llm_svc,
                 user_id=user_id,
                 key_mode=key_mode,
+                user_tier=user_tier,
                 feature=feature,
                 provider=provider,
                 model=model,
@@ -778,6 +794,7 @@ async def _run_llm_analysis(
                 llm_svc,
                 user_id=user_id,
                 key_mode=key_mode,
+                user_tier=user_tier,
                 feature=feature,
                 provider=provider,
                 model=model,
@@ -1067,6 +1084,7 @@ async def _run_quick_analysis(
     llm_svc: LLMService,
     shortlist: list,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> bool:
     if await _stop_if_cancelled(cache_id, "quick_before_llm"):
         return False
@@ -1082,6 +1100,7 @@ async def _run_quick_analysis(
         "quick",
         user_id=user_id,
         key_mode=key_mode,
+        user_tier=user_tier,
         feature="auto_highlight_quick",
     )
     if highlights is None:
@@ -1110,6 +1129,7 @@ async def _run_thorough_analysis(
     llm_client,
     shortlist: list,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> bool:
     batches = [
         shortlist[i : i + _BATCH_SIZE_THOROUGH]
@@ -1181,6 +1201,36 @@ async def _run_thorough_analysis(
     traces_by_index: dict[int, str] = {}
     completed = 0
     failed = False
+    metered = key_mode == "app"
+    exhausted = False
+
+    async def _has_credits() -> bool:
+        """Gate one batch. Fail-open: a checking error lets the batch run.
+
+        Thorough mode is many charged calls behind the one pre-flight gate the
+        route ran, and that gate only ever asked whether the balance was above
+        zero. Without a re-gate a shortlist of 75 passages is fifteen calls a
+        user may be able to afford one of. Mirrors run_bulk_generation.
+        """
+        nonlocal exhausted
+        if not metered or exhausted:
+            return not exhausted
+        try:
+            async with SessionLocal() as db:
+                await quota_service.check_credits(user_id, db, tier=user_tier)
+                await db.commit()
+            return True
+        except QuotaExhaustedError:
+            exhausted = True
+            return False
+        except Exception:
+            logger.warning(
+                "Credit check failed during thorough analysis for user %s; "
+                "allowing the batch through",
+                user_id,
+                exc_info=True,
+            )
+            return True
 
     async def _run_batch(idx: int, batch: list) -> bool:
         nonlocal completed, failed
@@ -1189,6 +1239,14 @@ async def _run_thorough_analysis(
                 if failed or await _stop_if_cancelled(
                     cache_id, f"thorough_before_batch_{idx + 1}"
                 ):
+                    return False
+
+                if not await _has_credits():
+                    await _mark_cache_failed(
+                        cache_id,
+                        "Daily credit budget exhausted — try again tomorrow.",
+                    )
+                    failed = True
                     return False
 
                 # Each batch gets its own LLMService so the
@@ -1210,6 +1268,7 @@ async def _run_thorough_analysis(
                         on_rate_limit=_on_rate_limit,
                         user_id=user_id,
                         key_mode=key_mode,
+                        user_tier=user_tier,
                         feature="auto_highlight_thorough",
                     )
 
@@ -1299,6 +1358,7 @@ async def _run_analysis_background(
     tier: str,
     llm_client,
     key_mode: Optional[str] = None,
+    user_tier: str = DEFAULT_TIER,
 ) -> None:
     """Background task: ensure indexed -> shortlist -> LLM extract -> annotations.
 
@@ -1408,6 +1468,7 @@ async def _run_analysis_background(
                 model,
                 user_id=user_id,
                 key_mode=key_mode,
+                user_tier=user_tier,
             ),
         )
         if await _stop_if_cancelled(cache_id, "after_generate_custom_queries"):
@@ -1466,6 +1527,7 @@ async def _run_analysis_background(
                     llm_svc,
                     shortlist,
                     key_mode=key_mode,
+                    user_tier=user_tier,
                 ),
             )
         else:
@@ -1486,6 +1548,7 @@ async def _run_analysis_background(
                     llm_client,
                     shortlist,
                     key_mode=key_mode,
+                    user_tier=user_tier,
                 ),
             )
     except Exception:
@@ -1542,6 +1605,7 @@ async def _run_analysis_background(
 
 
 @router.post("/analyze", response_model=AutoHighlightResponse, status_code=202)
+@limiter.limit(settings.RATE_LIMIT_AUTO_HIGHLIGHT_ANALYZE)
 async def analyze_paper(
     request: Request,
     data: AutoHighlightRequest,
@@ -1638,6 +1702,7 @@ async def analyze_paper(
             tier=data.tier,
             llm_client=llm_client,
             key_mode="app" if resolution.is_in_house else "byok",
+            user_tier=current_user.tier,
         )
     )
 
@@ -1745,16 +1810,8 @@ async def get_quota(
     )
 
     return QuotaResponse(
-        chat_remaining=snapshot.chat_remaining,
-        chat_total=snapshot.chat_total,
-        explain_paraphrase_remaining=snapshot.explain_paraphrase_remaining,
-        explain_paraphrase_total=snapshot.explain_paraphrase_total,
-        auto_highlight_quick_remaining=snapshot.auto_highlight_quick_remaining,
-        auto_highlight_quick_total=snapshot.auto_highlight_quick_total,
-        auto_highlight_thorough_remaining=snapshot.auto_highlight_thorough_remaining,
-        auto_highlight_thorough_total=snapshot.auto_highlight_thorough_total,
-        summary_remaining=snapshot.summary_remaining,
-        summary_total=snapshot.summary_total,
+        credits_remaining=snapshot.credits_remaining,
+        credits_total=snapshot.credits_total,
         reset_at=snapshot.reset_at,
         has_own_key=snapshot.has_own_key,
         providers=snapshot.providers,
