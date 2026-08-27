@@ -108,6 +108,20 @@ async def _get_owned_annotation_for_pdf(
     return annotation
 
 
+async def _credits_after_call(user: User, db: AsyncSession, resolution) -> float:
+    """Balance to report once an explain/paraphrase call has been charged.
+
+    -1 is the unlimited sentinel the frontend keys its quota hint off
+    (``AnnotationContextMenu`` shows the hint only when the number is >= 0).
+    A user on their own key is neither gated nor charged, so they have no
+    quota row at all: reading the balance back would hand them the tier
+    default as a real-looking number that never moves.
+    """
+    if not resolution.is_in_house:
+        return -1.0
+    return await quota_service.credits_remaining(user.id, db, tier=user.tier)
+
+
 @router.post("/conversations", response_model=ConversationResponse, status_code=201)
 @limiter.limit(settings.RATE_LIMIT_CHAT_CONVERSATIONS)
 async def create_conversation(
@@ -573,9 +587,7 @@ async def explain_annotation(
         explanation=result.explanation,
         note_content=user_note,
         metadata=metadata,
-        credits_remaining=await quota_service.credits_remaining(
-            current_user.id, db, tier=current_user.tier
-        ),
+        credits_remaining=await _credits_after_call(current_user, db, resolution),
     )
 
 
@@ -643,7 +655,5 @@ async def paraphrase_annotation(
         paraphrase=result.paraphrase,
         note_content=user_note,
         metadata=metadata,
-        credits_remaining=await quota_service.credits_remaining(
-            current_user.id, db, tier=current_user.tier
-        ),
+        credits_remaining=await _credits_after_call(current_user, db, resolution),
     )

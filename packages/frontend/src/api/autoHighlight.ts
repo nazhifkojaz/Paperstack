@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from './client';
 
@@ -52,6 +53,27 @@ interface ApiKeyResponse {
     key_preview: string;
     created_at: string;
 }
+
+/**
+ * Refresh the credit meter once a queued generation settles.
+ *
+ * Summaries and collection insights are background jobs: the POST returns
+ * `generating` and the credits are spent afterwards, so invalidating in the
+ * mutation refetches a balance that has not moved yet. The polling hooks call
+ * this instead and it fires on the transition back to idle — the moment the
+ * charge has actually landed. Without it the meter, and `canAnalyze` computed
+ * from it, keep showing a budget that is already spent.
+ */
+export const useRefreshCreditsWhenIdle = (isActive: boolean) => {
+    const queryClient = useQueryClient();
+    const wasActive = useRef(false);
+    useEffect(() => {
+        if (wasActive.current && !isActive) {
+            queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
+        }
+        wasActive.current = isActive;
+    }, [isActive, queryClient]);
+};
 
 export const useAutoHighlightQuota = (enabled = true) => {
     return useQuery({
