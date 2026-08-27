@@ -16,8 +16,14 @@ from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user, resolve_api_key_with_quota
-from app.services.exceptions import IndexingError, LLMProviderError, LLMRateLimitError
+from app.services.exceptions import (
+    IndexingError,
+    LLMProviderError,
+    LLMRateLimitError,
+    QuotaExhaustedError,
+)
 from app.core.config import settings
+from app.middleware.rate_limit import limiter
 from app.core.http_client import HTTPClientState
 from app.db.engine import SessionLocal
 from app.db.models import (
@@ -528,15 +534,18 @@ async def _generate_custom_queries(
 ) -> dict[str, str] | None:
     """Ask the LLM for paper-specific retrieval queries when enough context exists.
 
-    Records one ``paper_queries`` usage event per LLM call. Provider
-    failures are swallowed inside generate_paper_queries (returning {}),
-    so from this layer every completed call records ok — with null tokens
-    when the provider reported nothing.
+    Records one ``paper_queries`` usage event per LLM call, and — like the
+    three sibling charge sites — records a provider failure as ``error`` so it
+    is not charged. Defaulting to ok here billed the unreported-call estimate
+    for every 429, which is exactly how a provider outage drains every user's
+    budget while the dashboard reports healthy calls.
     """
     if not setup.pdf_title or len(setup.abstract_text) < 50:
         return None
 
     started = perf_counter()
+    status = "ok"
+    custom_queries: dict[str, str] | None = None
     try:
         custom_queries = await llm_svc.generate_paper_queries(
             title=setup.pdf_title,
@@ -547,10 +556,10 @@ async def _generate_custom_queries(
             model=model,
         )
     except Exception:
+        status = "error"
         logger.exception(
             "Failed to generate paper-specific queries, falling back to canned queries"
         )
-        return None
     finally:
         await _record_llm_usage(
             llm_svc,
@@ -560,9 +569,12 @@ async def _generate_custom_queries(
             feature="paper_queries",
             provider=provider,
             model=model,
-            usage=getattr(llm_svc, "last_usage", None),
+            usage=getattr(llm_svc, "last_usage", None) if status == "ok" else None,
             latency_ms=int((perf_counter() - started) * 1000),
+            status=status,
         )
+    if status == "error":
+        return None
     if custom_queries:
         logger.info(
             "Generated paper-specific queries for %d categories",
@@ -1189,6 +1201,36 @@ async def _run_thorough_analysis(
     traces_by_index: dict[int, str] = {}
     completed = 0
     failed = False
+    metered = key_mode == "app"
+    exhausted = False
+
+    async def _has_credits() -> bool:
+        """Gate one batch. Fail-open: a checking error lets the batch run.
+
+        Thorough mode is many charged calls behind the one pre-flight gate the
+        route ran, and that gate only ever asked whether the balance was above
+        zero. Without a re-gate a shortlist of 75 passages is fifteen calls a
+        user may be able to afford one of. Mirrors run_bulk_generation.
+        """
+        nonlocal exhausted
+        if not metered or exhausted:
+            return not exhausted
+        try:
+            async with SessionLocal() as db:
+                await quota_service.check_credits(user_id, db, tier=user_tier)
+                await db.commit()
+            return True
+        except QuotaExhaustedError:
+            exhausted = True
+            return False
+        except Exception:
+            logger.warning(
+                "Credit check failed during thorough analysis for user %s; "
+                "allowing the batch through",
+                user_id,
+                exc_info=True,
+            )
+            return True
 
     async def _run_batch(idx: int, batch: list) -> bool:
         nonlocal completed, failed
@@ -1197,6 +1239,14 @@ async def _run_thorough_analysis(
                 if failed or await _stop_if_cancelled(
                     cache_id, f"thorough_before_batch_{idx + 1}"
                 ):
+                    return False
+
+                if not await _has_credits():
+                    await _mark_cache_failed(
+                        cache_id,
+                        "Daily credit budget exhausted — try again tomorrow.",
+                    )
+                    failed = True
                     return False
 
                 # Each batch gets its own LLMService so the
@@ -1555,6 +1605,7 @@ async def _run_analysis_background(
 
 
 @router.post("/analyze", response_model=AutoHighlightResponse, status_code=202)
+@limiter.limit(settings.RATE_LIMIT_AUTO_HIGHLIGHT_ANALYZE)
 async def analyze_paper(
     request: Request,
     data: AutoHighlightRequest,

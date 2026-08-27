@@ -46,12 +46,13 @@ from app.services.exceptions import (
     IndexInProgressError,
     IndexingError,
     LLMRateLimitError,
+    QuotaExhaustedError,
     RerankError,
 )
 from app.services.indexing_service import IndexingService, get_indexing_service
 from app.services.llm_service import LLMService, default_model_for
 from app.services.pdf_download_service import pdf_download_service
-from app.services.quota_service import DEFAULT_TIER
+from app.services.quota_service import DEFAULT_TIER, quota_service
 from app.services.training_log_service import (
     ScopeType,
     TrainingLogContext,
@@ -929,6 +930,44 @@ class ChatOrchestrator:
                 latency_ms=latency_ms,
                 status=status,
             )
+            # Committed per call, not left pending for the turn. The deduction
+            # takes a row lock on user_usage_quotas that is only released at
+            # commit, so holding it across a multi-round turn blocks every
+            # other charge for this user — bulk summarize fans out on its own
+            # sessions — until statement_timeout cancels them and their calls
+            # go silently unbilled. The rate-limit branch below commits queued
+            # rows for the same reason. The user message is already committed
+            # by this point, so this commits the charge and its telemetry row
+            # and nothing else.
+            try:
+                await db.commit()
+            except Exception:
+                # Fail-open like the rest of the credit path, but the session
+                # has to end usable or every later tool call fails with it.
+                logger.warning(
+                    "Failed to commit agent step usage for conversation %s",
+                    conversation_id,
+                    exc_info=True,
+                )
+                await self._safe_rollback(db)
+
+        async def _budget_check() -> bool:
+            """Does this user still have credits for another round?
+
+            The route gated once, before round 1, and could not have known how
+            many rounds the model would ask for. Committing keeps the row lock
+            off the turn's transaction, exactly like the charge above.
+            BYOK spends the user's own key, so it is never gated.
+            """
+            if user_id is None or key_mode != "app":
+                return True
+            exhausted = False
+            try:
+                await quota_service.check_credits(user_id, db, tier=user.tier)
+            except QuotaExhaustedError:
+                exhausted = True
+            await db.commit()
+            return not exhausted
 
         try:
             async for event in runner.run(
@@ -941,6 +980,7 @@ class ChatOrchestrator:
                 tool_context=tool_context,
                 scope_label=scope.scope_label,
                 usage_callback=_usage_callback,
+                budget_check=_budget_check,
             ):
                 yield event
         except LLMRateLimitError:

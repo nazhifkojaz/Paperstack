@@ -239,6 +239,7 @@ async def delete_conversation(
 
 
 @router.post("/conversations/{conversation_id}/stream")
+@limiter.limit(settings.RATE_LIMIT_AI_GENERATION)
 async def stream_message(
     request: Request,
     conversation_id: uuid.UUID,
@@ -488,6 +489,7 @@ async def semantic_search(
 
 
 @router.post("/explain", response_model=ExplainResponse)
+@limiter.limit(settings.RATE_LIMIT_AI_GENERATION)
 async def explain_annotation(
     request: Request,
     data: ExplainRequest,
@@ -578,6 +580,7 @@ async def explain_annotation(
 
 
 @router.post("/paraphrase", response_model=ParaphraseResponse)
+@limiter.limit(settings.RATE_LIMIT_AI_GENERATION)
 async def paraphrase_annotation(
     request: Request,
     data: ParaphraseRequest,

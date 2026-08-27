@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # Auto-highlight rate limits
     RATE_LIMIT_AUTO_HIGHLIGHT_QUOTA: str = "30/minute"
     RATE_LIMIT_AUTO_HIGHLIGHT_CACHE: str = "30/minute"
+    RATE_LIMIT_AUTO_HIGHLIGHT_ANALYZE: str = "20/minute"
+
+    # Every route that spends the credit budget on a provider call. The daily
+    # counters used to bound a retry loop by burning a unit *before* the call;
+    # under gate-then-settle a failed call costs nothing, which is right on its
+    # own but leaves a client hammering a 429-ing provider with nothing to stop
+    # it. Keyed by IP (see middleware/rate_limit.get_identifier), not user.
+    RATE_LIMIT_AI_GENERATION: str = "20/minute"
 
     # Auto-highlight thorough-mode batch concurrency. 1 preserves the historic
     # sequential behavior. Raising it overlaps LLM network calls across batches

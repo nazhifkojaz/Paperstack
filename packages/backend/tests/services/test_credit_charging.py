@@ -223,6 +223,33 @@ class TestChargeAndRecord:
             == 200_000 - settings.DEFAULT_UNREPORTED_CALL_TOKENS
         )
 
+    async def test_unknown_key_mode_is_not_charged(
+        self, db_session, test_user, priced_at
+    ):
+        """A caller that cannot say whose key paid has not said it was ours.
+
+        ``(key_mode or "app")`` coerced the unknown case to billable, which is
+        the wrong default for the one branch that moves a user's money.
+        """
+        priced_at(1.0)
+        await quota_service.check_credits(test_user.id, db_session)
+
+        await charge_and_record(
+            db_session,
+            _llm(last_model="deepseek-v4-flash", last_model_alias="paper-fast"),
+            user_id=test_user.id,
+            tier="free",
+            feature="chat",
+            provider="opencode",
+            model="paper-fast",
+            key_mode=None,
+            usage=TokenUsage(input_tokens=5_000, output_tokens=1_000),
+            latency_ms=10,
+        )
+        await db_session.flush()
+
+        assert await _balance(db_session, test_user.id) == 200_000
+
     async def test_anonymous_call_charges_nobody(
         self, db_session, test_user, priced_at
     ):

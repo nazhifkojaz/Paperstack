@@ -213,6 +213,56 @@ class TestLoopBasics:
         assert llm.calls[1]["messages"][-1]["role"] == "tool"
         assert llm.calls[1]["messages"][-1]["tool_call_id"] == "call-1"
 
+    async def test_credit_budget_stops_the_loop_between_rounds(self):
+        """One pre-flight gate cannot cover a loop of charged calls.
+
+        The route gates once, on "is the balance above zero", and cannot know
+        how many rounds the model will ask for. Without a re-gate the whole
+        step budget runs on a balance of one millicredit.
+        """
+        tool = FakeTool(chunks=[_chunk("c1")])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "a"})),
+                FakeResponse.tool(FakeToolCall("c2", "fake_search", {"query": "b"})),
+                FakeResponse.text("done"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        events = await _run(
+            runner,
+            **_kwargs(llm, tool),
+            budget_check=AsyncMock(return_value=False),
+        )
+
+        # Round 1 was covered by the request's gate; round 2 never reached
+        # the provider, and what round 1 gathered still reaches the answer.
+        assert runner.result.llm_calls == 1
+        assert runner.result.steps[-1]["kind"] == "credits_exhausted"
+        assert events[-1]["step"]["kind"] == "credits_exhausted"
+        assert runner.result.chunks
+
+    async def test_a_broken_budget_check_never_stops_the_loop(self):
+        """Fail-open: a credit lookup that errors must not end the turn."""
+        tool = FakeTool(chunks=[_chunk("c1")])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(FakeToolCall("c1", "fake_search", {"query": "a"})),
+                FakeResponse.text("done"),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(
+            runner,
+            **_kwargs(llm, tool),
+            budget_check=AsyncMock(side_effect=RuntimeError("database down")),
+        )
+
+        assert runner.result.llm_calls == 2
+        assert [s["kind"] for s in runner.result.steps] == ["tool_call", "tool_result"]
+
     async def test_step_budget_bounds_llm_calls(self):
         tool = FakeTool(chunks=[_chunk("c1")])
         loop_call = FakeToolCall("call-x", "fake_search", {"query": "more"})

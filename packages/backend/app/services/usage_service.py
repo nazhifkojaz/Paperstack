@@ -95,7 +95,9 @@ async def charge_and_record(
 
     **BYOK is fully exempt.** A user spending their own OpenRouter key is
     neither gated nor charged, so only ``key_mode == "app"`` reaches the
-    deduction. The charge is priced off the *branded* id where there is one
+    deduction — literally, not ``(key_mode or "app")``: a caller that could
+    not say which key paid for the call has not established that ours did.
+    The charge is priced off the *branded* id where there is one
     (``last_model_alias``), because that is the row carrying the multiplier;
     the fallback-retry target has no alias and no catalog row, so it prices at
     the neutral 1.0x on its own.
@@ -106,8 +108,8 @@ async def charge_and_record(
     A stream that dies *after* tokens were sent is recorded as ``ok`` with null
     usage and does get charged, which is right: those tokens were real.
 
-    Like ``record_usage_event`` and the rest of the credit path, this flushes
-    but never commits — it rides the caller's transaction.
+    Like ``record_usage_event`` and the rest of the credit path, this never
+    commits — it rides the caller's transaction.
     """
     upstream = effective_model(llm_service, provider, model) or "unknown"
     alias = effective_model_alias(llm_service)
@@ -125,7 +127,7 @@ async def charge_and_record(
         status=status,
     )
 
-    if user_id is None or (key_mode or "app") != "app" or status != "ok":
+    if user_id is None or key_mode != "app" or status != "ok":
         return
 
     from app.services.quota_service import quota_service

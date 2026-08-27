@@ -11,6 +11,9 @@ extra planning call.
 Guardrails implemented here (see plan § The loop and § Guardrails):
 
 - **Step budget**: AGENT_MAX_STEPS LLM calls per user message.
+- **Credit budget**: every round after the first re-gates on the caller's
+  remaining balance. The request's pre-flight gate only ever covered round 1,
+  and each round is charged separately.
 - **Context guards**: each tool result truncated to
   AGENT_MAX_TOOL_OUTPUT_CHARS — structurally, by dropping whole list entries,
   so the model always receives parseable JSON and an explicit count of what
@@ -257,6 +260,7 @@ class AgentRunner:
         tool_context: ToolContext,
         scope_label: str = "this chat",
         usage_callback: Optional[Callable] = None,
+        budget_check: Optional[Callable] = None,
     ) -> AsyncIterator[dict]:
         max_steps = settings.AGENT_MAX_STEPS
         max_tool_chars = settings.AGENT_MAX_TOOL_OUTPUT_CHARS
@@ -283,7 +287,31 @@ class AgentRunner:
             except Exception:  # telemetry is fail-open, never loop-fatal
                 logger.warning("Agent step usage callback failed", exc_info=True)
 
+        async def _within_budget() -> bool:
+            """Re-gate between rounds. Fail-open: a broken check never stops."""
+            if budget_check is None:
+                return True
+            try:
+                return bool(await budget_check())
+            except Exception:
+                logger.warning("Agent step budget check failed", exc_info=True)
+                return True
+
         for step_n in range(1, max_steps + 1):
+            # Round 1 is covered by the request's pre-flight gate. Every round
+            # after it is a separately charged call, so without this the loop
+            # could run the whole step budget on a balance of one millicredit.
+            if step_n > 1 and not await _within_budget():
+                exhausted = {
+                    "n": step_n,
+                    "kind": "credits_exhausted",
+                    "status": "error",
+                    "summary": "daily credit budget spent; answering with "
+                    "gathered context",
+                }
+                result.steps.append(exhausted)
+                yield events.step_event(exhausted)
+                break
             _enforce_context_budget(messages, _MAX_LOOP_CONTEXT_TOKENS)
             started = perf_counter()
             try:

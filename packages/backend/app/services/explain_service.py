@@ -134,13 +134,17 @@ class ExplainService:
     ) -> None:
         """Record one explain_paraphrase usage event and charge its credits.
 
+        A missing ``key_mode`` records nothing, matching the other three charge
+        sites: the column is not nullable, so recording one anyway would have
+        to invent a value, and "app" is the one that bills.
+
         On success the row and the deduction ride the caller's commit; on the
         error path the caller commits explicitly (nothing else is pending by
         then, and an error is not charged anyway). Fail-open end to end: even a
         telemetry or accounting bug must never break the explain/paraphrase
         call.
         """
-        if db is None or user_id is None:
+        if db is None or user_id is None or key_mode is None:
             return
         try:
             await charge_and_record(

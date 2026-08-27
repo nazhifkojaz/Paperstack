@@ -1047,7 +1047,14 @@ CRITICAL:
 
         Uses the paper's title and abstract to produce category-specific search
         queries that match the paper's actual vocabulary, named entities, and
-        key phrases. Falls back to empty dict on any error.
+        key phrases.
+
+        Provider failures propagate. The one caller already falls back to the
+        canned queries on any exception, and swallowing them here left it
+        unable to tell a 429 from a call that answered with nothing usable —
+        so an outage was recorded as a successful call and charged for.
+        An empty dict still means "the call worked, its answer was unusable",
+        which is chargeable and must stay distinguishable.
         """
         cat_defs = "\n".join(
             f"- {k}: {CATEGORY_DEFINITIONS[k]}"
@@ -1073,22 +1080,14 @@ CRITICAL:
             f"and domain terms. Do not use generic placeholder terms."
         )
 
-        try:
-            raw = await self.call_llm(
-                provider,
-                system_prompt,
-                user_prompt,
-                api_key,
-                model=model,
-                reasoning_effort=_default_reasoning_effort(),
-            )
-        except ValueError:
-            logger.warning("Unknown provider for query generation: %s", provider)
-            return {}
-        except Exception:
-            logger.exception("Failed to generate paper-specific queries")
-            return {}
-
+        raw = await self.call_llm(
+            provider,
+            system_prompt,
+            user_prompt,
+            api_key,
+            model=model,
+            reasoning_effort=_default_reasoning_effort(),
+        )
         return _parse_queries_json(raw, categories)
 
     async def generate_paper_summary(

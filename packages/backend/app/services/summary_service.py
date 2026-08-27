@@ -284,7 +284,7 @@ async def run_bulk_generation(
     check entirely, matching the deduction side.
     """
     semaphore = asyncio.Semaphore(max(1, settings.SUMMARY_BULK_CONCURRENCY))
-    metered = (key_mode or "app") == "app"
+    metered = key_mode == "app"
     exhausted = False
 
     async def _has_credits() -> bool:
