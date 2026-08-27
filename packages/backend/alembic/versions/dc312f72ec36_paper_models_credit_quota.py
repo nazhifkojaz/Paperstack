@@ -101,6 +101,12 @@ _PREFERENCE_REMAP = {
     "glm-5.3": "paper-smart",
 }
 
+# OpenCode ids that leave the catalog without a Paper* successor. The live
+# catalog is read at upgrade time as well, to catch rows an admin added; this
+# list covers the installs whose llm_models table was never seeded, where
+# config_service serves the built-in catalog instead.
+_RETIRED_OPENCODE_MODELS = ("mimo-v2.5-pro", "ox-alpha-free", "kimi-k3")
+
 _PREFERENCE_COLUMNS = ("conversation_model", "analysis_model")
 
 
@@ -127,6 +133,17 @@ def upgrade() -> None:
     # Every OpenCode row goes, including any an admin added: the app-key
     # catalog is now exactly the three branded models. BYOK/OpenRouter rows
     # are untouched.
+    # Read the ids before deleting them: what a preference is dangling
+    # *against* is only knowable while the rows are still there.
+    retired_opencode = {
+        row[0]
+        for row in op.get_bind().execute(
+            sa.text("SELECT model_id FROM llm_models WHERE provider = 'opencode'")
+        )
+    }
+    retired_opencode.update(_RETIRED_OPENCODE_MODELS)
+    retired_opencode.difference_update(_PREFERENCE_REMAP)
+
     op.execute("DELETE FROM llm_models WHERE provider = 'opencode'")
     for (
         model_id,
@@ -169,15 +186,23 @@ def upgrade() -> None:
                     f"WHERE {column} = :old_id"
                 ).bindparams(new_id=new_id, old_id=old_id)
             )
-        # Anything else that pointed at an OpenCode model is now dangling.
-        # Null resolves to the provider default on the user's next request.
-        op.execute(
-            sa.text(
-                f"UPDATE user_llm_preferences SET {column} = NULL "
-                f"WHERE {column} IS NOT NULL "
-                f"AND {column} NOT IN (SELECT model_id FROM llm_models)"
+        # Anything else that pointed at a retired OpenCode model is now
+        # dangling. Null resolves to the provider default on the user's next
+        # request.
+        #
+        # Scoped to those ids rather than "not in llm_models": a preference
+        # can name a model with no catalog row and still be valid. An install
+        # whose llm_models table is empty is served the built-in catalog, and
+        # app/constants/models.py documents the OpenRouter `:free` slug as
+        # deliberately not a row — "not in the catalog" would null both, on a
+        # key the user pays for themselves.
+        for old_id in sorted(retired_opencode):
+            op.execute(
+                sa.text(
+                    f"UPDATE user_llm_preferences SET {column} = NULL "
+                    f"WHERE {column} = :old_id"
+                ).bindparams(old_id=old_id)
             )
-        )
 
     # --- Phase B: credit quota --------------------------------------------
     # One pool replaces the five per-feature counters. The old columns are
@@ -195,9 +220,16 @@ def upgrade() -> None:
         ),
     )
 
-    # Existing rows all take the free-tier seed above, so every user gets one
-    # fresh budget mid-day at deploy. Seeding per-tier would need a join
-    # against users for a value the next UTC rollover overwrites anyway.
+    # The server_default above back-fills every existing row with the *free*
+    # seed. Left at that, a paid user who had already used the app that day
+    # would sit at 200 of their 2000 credits until the next UTC rollover:
+    # both reset paths key on `reset_at < today`, so nothing tops the row up
+    # while it is dated today.
+    #
+    # Backdating reset_at marks every row stale instead, so the ordinary reset
+    # path seeds each user from their own tier's budget the first time they
+    # touch it — no join against users here, and no wrong number in between.
+    op.execute("UPDATE user_usage_quotas SET reset_at = DATE '1970-01-01'")
 
     # The five per-feature allowances are meaningless in credits — a request
     # count does not convert into a weighted-token budget — so they go rather
