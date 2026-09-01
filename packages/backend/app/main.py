@@ -17,6 +17,7 @@ from app.api.routes import (
     tags,
     annotations,
     citations,
+    profile,
     api_keys,
     summaries,
 )
@@ -97,6 +98,9 @@ app.include_router(
     tags=["collections"],
 )
 app.include_router(tags.router, prefix=f"{settings.API_V1_STR}/tags", tags=["tags"])
+app.include_router(
+    profile.router, prefix=f"{settings.API_V1_STR}/profile", tags=["profile"]
+)
 app.include_router(
     annotations.router,
     prefix=f"{settings.API_V1_STR}/annotations",

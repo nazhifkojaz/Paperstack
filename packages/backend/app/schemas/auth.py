@@ -20,9 +20,16 @@ class RefreshTokenRequest(BaseModel):
 class UserResponse(BaseModel):
     id: uuid.UUID
     email: Optional[str] = None
+    username: Optional[str] = None
     display_name: Optional[str] = None
     avatar_url: Optional[str] = None
+    affiliation: Optional[str] = None
+    research_interests: Optional[list[str]] = None
     storage_provider: str
+    # Drives the client-side signup gate. Advisory in exactly the same sense as
+    # `role` and `tier` below: the server re-checks on every write that
+    # requires setup to have happened.
+    profile_completed: bool = False
     # Exposed so the client can hide admin nav and render tier-aware UI. Both
     # are advisory client-side: every real check happens in require_admin and
     # the quota/model resolution paths.
