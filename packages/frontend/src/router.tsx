@@ -1,5 +1,4 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
-import { LoginPage } from '@/features/auth/LoginPage'
 import { OAuthCallbackPage } from '@/features/auth/OAuthCallbackPage'
 import { ProtectedLayout } from '@/layouts/ProtectedLayout'
 import { AppLayout } from '@/layouts/AppLayout'
@@ -7,12 +6,31 @@ import { CollectionOverviewRedirect } from '@/features/collections/CollectionOve
 
 export const router = createBrowserRouter(
     [
-        { path: '/login', element: <LoginPage /> },
+        {
+            // Lazy to keep the login screen and its typeface CSS out of the
+            // main bundle; the font files themselves were always fetched
+            // on-use, not on-import.
+            path: '/login',
+            lazy: () =>
+                import('@/features/auth/LoginPage').then((m) => ({
+                    Component: m.LoginPage,
+                })),
+        },
         { path: '/auth/callback', element: <OAuthCallbackPage /> },
         {
             path: '/',
             element: <ProtectedLayout />,
             children: [
+                {
+                    // Outside AppLayout: the signup screen has no sidebar and
+                    // no app chrome. Inside ProtectedLayout, so it still
+                    // requires a token.
+                    path: 'welcome',
+                    lazy: () =>
+                        import('@/features/signup/ProfileSetupPage').then((m) => ({
+                            Component: m.ProfileSetupPage,
+                        })),
+                },
                 {
                     element: <AppLayout />,
                     children: [

@@ -261,3 +261,117 @@
 .pdfTextLayer.selecting .endOfContent {
   top: 0;
 }
+
+/* ── Auth surfaces (/login, /welcome) ─────────────────────────────────────
+   Paperstack is a card catalogue for papers, so the signup form *is* a
+   catalogue card: the call number is your handle, the author heading your
+   name, the imprint line your affiliation, and the numbered subject tracings
+   your interests. Numbering appears in exactly one place because on a real
+   card that list genuinely is numbered — it is not texture.
+
+   These tokens are deliberately independent of the app's zinc palette and are
+   identical in light and dark. The brand moment is fixed; the tool interior
+   adapts. Nothing here is referenced outside /login and /welcome.
+
+   On colour: the obvious move for anything bookish is a cream page with a
+   high-contrast serif and a terracotta accent. That is the default, not a
+   choice. Here the ivory is contained to a 3x5 object and the page itself is
+   the deep green of a reading-room lamp shade and a catalogue drawer's felt,
+   with the accent taken from a date-due stamp and spent in three places only:
+   focus, the claimed handle, and the submit.                                */
+@layer base {
+  .auth-surface {
+    --field: #17352e;
+    --field-deep: #0f2621;
+    --stock: #f2f0e9;
+    --rule: #c3bfb2;
+    --ink: #23201b;
+    --ink-soft: #6b6558;
+    --stamp: #a8324a;
+
+    --font-display: 'Newsreader Variable', Georgia, 'Times New Roman', serif;
+    --font-card: 'Courier Prime', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    background:
+      radial-gradient(120% 90% at 50% 0%, var(--field) 0%, var(--field-deep) 100%);
+    color: var(--stock);
+    font-family: var(--font-display);
+  }
+}
+
+/* The card itself: ruled lines, typed entries. Fields sit *on* the rules the
+   way type sits on a catalogue card, so the borders are bottom-only. */
+.auth-card {
+  background: var(--stock);
+  color: var(--ink);
+  border-radius: 2px;
+  box-shadow:
+    0 1px 0 rgba(35, 32, 27, 0.18),
+    0 18px 40px -18px rgba(9, 24, 20, 0.75);
+}
+
+.auth-rule {
+  border-bottom: 1px solid var(--rule);
+}
+
+.auth-callno {
+  font-family: var(--font-card);
+  letter-spacing: 0.02em;
+}
+
+.auth-label {
+  font-family: var(--font-card);
+  font-size: 0.625rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+/* Inputs inherit the card, not the app: no chrome, no rounded box, just type
+   on a ruled line. */
+.auth-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--ink);
+  width: 100%;
+}
+
+.auth-input::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.65;
+}
+
+.auth-input:focus-visible {
+  outline: none;
+}
+
+/* Focus lands on the ruled line, so the card never grows a focus ring that
+   would break the illusion — but it stays clearly visible. */
+.auth-field:focus-within {
+  border-bottom-color: var(--stamp);
+  box-shadow: 0 1px 0 0 var(--stamp);
+}
+
+.auth-stamp {
+  color: var(--stamp);
+}
+
+/* The one orchestrated moment: the finished card joins the stack. */
+@keyframes auth-file-card {
+  0% { transform: translateY(0) scale(1); opacity: 1; }
+  55% { transform: translateY(-8px) scale(0.98) rotate(-1.5deg); opacity: 1; }
+  100% { transform: translateY(46px) scale(0.9) rotate(-1.5deg); opacity: 0; }
+}
+
+.auth-filing {
+  animation: auth-file-card 600ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-filing {
+    animation: none;
+    opacity: 0;
+    transition: opacity 120ms linear;
+  }
+}
