@@ -427,6 +427,20 @@ class Citation(Base):
 
 
 class Share(Base):
+    """DEPRECATED — annotation-set sharing, retired 2026-09-01.
+
+    An early experiment that did not prove useful enough to keep. The routes,
+    schemas, share dialog, and public viewer page were removed on the signup
+    branch; this model and the `shares` table are deliberately retained so the
+    data survives and a future revisit is a re-add rather than a rewrite. Both
+    original migrations (ba0db7f2ac83, f909f7eeb9e6) are untouched.
+
+    Nothing reads this table today. If you are here to build sharing again,
+    note the design flaw that helped kill it: recipients were resolved by
+    GitHub login, so Google-only users could never be shared with at all.
+    Resolve by `users.username` instead — that column exists now.
+    """
+
     __tablename__ = "shares"
 
     id: Mapped[uuid.UUID] = mapped_column(

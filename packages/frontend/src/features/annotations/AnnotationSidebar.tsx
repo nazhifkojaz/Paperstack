@@ -6,13 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-    Plus, Share2, Eye, EyeOff, ChevronRight, ChevronDown, Trash2,
+    Plus, Eye, EyeOff, ChevronRight, ChevronDown, Trash2,
     PanelLeft, PanelLeftOpen
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { ShareDialog } from '../sharing/ShareDialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useSharesForSet } from '@/api/sharing';
 import { SetAnnotationList } from './AnnotationList';
 import { AutoHighlightButton } from './AutoHighlightButton';
 
@@ -34,9 +32,6 @@ export const AnnotationSidebar = () => {
     const [newSetName, setNewSetName] = useState('');
     const [expandedSetIds, setExpandedSetIds] = useState<Set<string>>(new Set());
     const [deletingSetId, setDeletingSetId] = useState<string | null>(null);
-    const [sharingSetId, setSharingSetId] = useState<string | null>(null);
-    const sharingSet = annotationSets?.find((s: AnnotationSet) => s.id === sharingSetId);
-    const { data: existingShares = [] } = useSharesForSet(sharingSetId ?? '');
 
     const toggleExpanded = (setId: string) => {
         setExpandedSetIds(prev => {
@@ -237,18 +232,6 @@ export const AnnotationSidebar = () => {
                                                 >
                                                     {visible ? <Eye size={13} /> : <EyeOff size={13} />}
                                                 </button>
-                                                {!isAiSet && (
-                                                    <button
-                                                        className="p-0.5 rounded hover:bg-muted text-muted-foreground"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            setSharingSetId(set.id);
-                                                        }}
-                                                        title="Share this set"
-                                                    >
-                                                        <Share2 size={13} />
-                                                    </button>
-                                                )}
                                                 <button
                                                     className="p-0.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
                                                     onClick={(e) => {
@@ -281,18 +264,6 @@ export const AnnotationSidebar = () => {
                     )}
                 </ScrollArea>
             </div>
-
-            {sharingSetId && sharingSet && (
-                <ShareDialog
-                    open={true}
-                    onOpenChange={(open) => {
-                        if (!open) setSharingSetId(null);
-                    }}
-                    setId={sharingSetId}
-                    setName={sharingSet.name}
-                    existingShares={existingShares}
-                />
-            )}
 
             {/* Delete Confirmation Dialog */}
             <Dialog open={!!deletingSetId} onOpenChange={(open) => { if (!open) setDeletingSetId(null); }}>

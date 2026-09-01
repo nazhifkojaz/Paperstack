@@ -130,12 +130,5 @@ export const router = createBrowserRouter(
                 },
             ],
         },
-        {
-            path: '/shared/:token',
-            lazy: () =>
-                import('@/features/sharing/SharedViewerPage').then((m) => ({
-                    Component: m.SharedViewerPage,
-                })),
-        },
     ],
 )

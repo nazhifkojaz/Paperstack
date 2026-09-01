@@ -17,7 +17,6 @@ from app.api.routes import (
     tags,
     annotations,
     citations,
-    sharing,
     api_keys,
     summaries,
 )
@@ -110,10 +109,6 @@ app.include_router(
     citations.global_router,
     prefix=f"{settings.API_V1_STR}/citations",
     tags=["citations"],
-)
-app.include_router(sharing.router, prefix=f"{settings.API_V1_STR}", tags=["sharing"])
-app.include_router(
-    sharing.public_router, prefix=f"{settings.API_V1_STR}", tags=["sharing"]
 )
 app.include_router(
     settings_routes.router, prefix=f"{settings.API_V1_STR}/settings", tags=["settings"]
