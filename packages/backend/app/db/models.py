@@ -36,6 +36,12 @@ class User(Base):
     __table_args__ = (
         CheckConstraint("role IN ('user', 'admin')", name="ck_users_role"),
         CheckConstraint("tier IN ('free', 'paid')", name="ck_users_tier"),
+        # Case-insensitive uniqueness on the handle. Declared here as well as
+        # in migration 7c1a4b9e2d05 so the two agree: the test database is
+        # built by Base.metadata.create_all, not by Alembic, and without this
+        # the constraint that makes a concurrent claim fail would be absent
+        # from every test — the 409 path would pass for the wrong reason.
+        Index("uq_users_username_lower", text("lower(username)"), unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -61,12 +67,33 @@ class User(Base):
     )  # deprecated encrypted token
     repo_created: Mapped[bool] = mapped_column(Boolean, default=False)
     # Provider-agnostic fields
+    # The Paperstack handle — the identity the user picks at signup, and the
+    # only one that does not depend on which provider they arrived through.
+    # Lowercase-canonical (see app/core/username.py), with a unique index on
+    # lower(username) so casing can never fork one handle into two accounts.
+    # Optional in Python but NOT NULL in the database: keeping it Optional
+    # here avoids a typing error on a row loaded while the migration runs.
+    username: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     storage_provider: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default=text("'github'")
     )
     display_name: Mapped[Optional[str]] = mapped_column(String(255))
     avatar_url: Mapped[Optional[str]] = mapped_column(String)
+    affiliation: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    # list[str]. The schema layer caps it at 5 entries of 40 characters and
+    # de-duplicates rather than rejecting — a chip input produces stray
+    # duplicates through ordinary use, and failing a whole submit over one
+    # would be hostile.
+    research_interests: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    # The signup gate. Null means setup was never completed, which is true of a
+    # brand-new account *and* of a pre-existing one whose handle the migration
+    # assigned — both should see the setup screen exactly once. This is why the
+    # gate is a timestamp and not `username IS NULL`: after the backfill every
+    # user has a handle, so a null handle could no longer tell the two apart.
+    profile_completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     color_labels: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
@@ -74,6 +101,16 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
     )
+
+    @property
+    def profile_completed(self) -> bool:
+        """Whether the user has finished signup.
+
+        Exposed on UserResponse — Pydantic's `from_attributes` reads plain
+        properties — so the client gate can ask one boolean question instead of
+        reasoning about a timestamp.
+        """
+        return self.profile_completed_at is not None
 
 
 class LLMModelConfig(Base):
