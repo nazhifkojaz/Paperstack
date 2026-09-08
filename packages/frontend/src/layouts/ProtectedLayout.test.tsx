@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ProtectedLayout } from './ProtectedLayout'
@@ -133,6 +133,44 @@ describe('ProtectedLayout', () => {
             await waitFor(() => {
                 expect(useAuthStore.getState().user?.username).toBe('alice')
             })
+        })
+
+        it('lets the user out of welcome the moment the store says setup is done', async () => {
+            // The bug this pins: `data ?? user` preferred the cached /auth/me,
+            // which still reads `profile_completed: false` after setup, over
+            // the store ProfileSetupPage had just written. A user who finished
+            // signup was bounced back to /welcome, and submitting again only
+            // earned a 409 — a reload was the only way out.
+            useAuthStore.setState({ accessToken: 't', user: baseUser() })
+            vi.mocked(profileApi.fetchCurrentUser).mockResolvedValue(
+                baseUser({ profile_completed: false }),
+            )
+
+            renderAt('/library')
+            expect(await screen.findByText('WELCOME')).toBeInTheDocument()
+
+            act(() => {
+                useAuthStore
+                    .getState()
+                    .setUser(baseUser({ profile_completed: true, username: 'alice' }))
+            })
+
+            expect(await screen.findByText('LIBRARY')).toBeInTheDocument()
+        })
+
+        it('offers a retry rather than the signup screen when the server is unreachable', async () => {
+            // An established account with an unknown flag must not be dumped
+            // onto a signup form it cannot submit.
+            useAuthStore.setState({ accessToken: 't', user: baseUser() })
+            vi.mocked(profileApi.fetchCurrentUser).mockRejectedValue(new Error('offline'))
+
+            renderAt('/library')
+
+            expect(
+                await screen.findByRole('button', { name: /try again/i }, { timeout: 5000 }),
+            ).toBeInTheDocument()
+            expect(screen.queryByText('WELCOME')).not.toBeInTheDocument()
+            expect(screen.queryByText('LIBRARY')).not.toBeInTheDocument()
         })
 
         it('does not refetch once the flag is known', () => {

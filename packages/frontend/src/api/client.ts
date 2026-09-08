@@ -12,11 +12,37 @@ class ApiError extends Error {
     }
 }
 
+/**
+ * Collapse a FastAPI error body into one readable line.
+ *
+ * `detail` is a string for an HTTPException but a *list* of error objects for a
+ * Pydantic validation failure, and `new Error(list)` stringifies to
+ * "[object Object]" — which is what screens were putting in front of users,
+ * stamped under whichever field happened to be blamed. Name the field the
+ * server actually rejected instead.
+ */
+function normalizeDetail(detail: unknown): string {
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+        const first = detail[0] as { msg?: unknown; loc?: unknown } | undefined
+        const msg = typeof first?.msg === 'string' ? first.msg : null
+        if (!msg) return 'Request failed'
+        // `loc` is ["body", "affiliation"] — the tail is the field, and "body"
+        // is a wrapper the user has no idea about.
+        const loc = Array.isArray(first?.loc) ? first.loc : []
+        const field = [...loc]
+            .reverse()
+            .find((part): part is string => typeof part === 'string' && part !== 'body')
+        return field ? `${field}: ${msg}` : msg
+    }
+    return 'Request failed'
+}
+
 async function parseErrorBody(res: Response): Promise<{ detail: string; code: string }> {
     try {
         const err = await res.json()
         return {
-            detail: err.detail ?? 'Request failed',
+            detail: normalizeDetail(err.detail),
             code: err.code ?? 'unknown',
         }
     } catch {
