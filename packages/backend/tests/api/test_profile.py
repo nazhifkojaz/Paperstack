@@ -17,6 +17,23 @@ def _reset_rate_limit_storage():
     yield
 
 
+@pytest.fixture(autouse=True)
+async def _mid_signup(db_session: AsyncSession, test_user: User):
+    """Put the shared user back where this suite needs it: mid-signup.
+
+    conftest marks its users as established, because every other suite needs
+    them past deps.require_profile_completed. This one is about the step that
+    gets them there, so it has to undo that. The handle stays: the migration
+    backfills one for every existing row and a new account is minted one at
+    insert, so a user without a completed profile still has a handle — which
+    is exactly why profile_completed_at, not `username IS NULL`, is the gate.
+    """
+    test_user.profile_completed_at = None
+    db_session.add(test_user)
+    await db_session.commit()
+    yield
+
+
 class TestUsernameAvailable:
     """GET /v1/profile/username-available"""
 
@@ -393,3 +410,48 @@ class TestAuthMeShape:
         body = (await client.get("/v1/auth/me", headers=auth_headers)).json()
         for leaked in ("access_token", "github_id", "profile_completed_at"):
             assert leaked not in body
+
+
+class TestOnboardingGate:
+    """deps.require_profile_completed — the server half of the /welcome gate.
+
+    The client redirect is routing, not a boundary: a valid token works without
+    ever loading the SPA, so `profile_completed` on /auth/me is only advisory
+    if nothing re-checks it.
+    """
+
+    async def test_content_route_is_refused_before_setup(
+        self, client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = await client.get("/v1/tags", headers=auth_headers)
+        assert response.status_code == 403
+
+    async def test_setup_opens_the_rest_of_the_app(
+        self, client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        assert (await client.get("/v1/tags", headers=auth_headers)).status_code == 403
+
+        setup = await client.post(
+            "/v1/profile/setup", json={"username": "alice123"}, headers=auth_headers
+        )
+        assert setup.status_code == 200
+
+        assert (await client.get("/v1/tags", headers=auth_headers)).status_code == 200
+
+    async def test_the_signup_routes_stay_reachable(
+        self, client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        """Gating these would leave an unfinished account with no way to finish.
+
+        /auth/me is how the client reads the flag it is gated on, and
+        /profile is where the handle is claimed.
+        """
+        assert (
+            await client.get("/v1/auth/me", headers=auth_headers)
+        ).status_code == 200
+        assert (
+            await client.get(
+                "/v1/profile/username-available?username=freshhandle",
+                headers=auth_headers,
+            )
+        ).status_code == 200

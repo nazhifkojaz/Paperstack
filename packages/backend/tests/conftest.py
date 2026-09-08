@@ -183,6 +183,7 @@ async def concurrent_user(concurrent_session_factory) -> AsyncGenerator[User, No
         display_name="Concurrent User",
         avatar_url="https://example.com/concurrent.png",
         access_token=security.encrypt_token("gh_concurrent_token"),
+        profile_completed_at=datetime.now(timezone.utc),
     )
     async with concurrent_session_factory() as session:
         session.add(user)
@@ -211,6 +212,7 @@ async def admin_client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, 
         access_token=security.encrypt_token("gh_admin_token"),
         created_at=now,
         updated_at=now,
+        profile_completed_at=now,
     )
     db_session.add(admin_user)
     await db_session.commit()
@@ -250,6 +252,11 @@ async def test_user(db_session: AsyncSession) -> User:
         access_token=security.encrypt_token("gh_test_token"),
         created_at=now,
         updated_at=now,
+        # An established account, which is what almost every suite means by
+        # "a user": deps.require_profile_completed gates every router except
+        # /auth, /profile, and /admin, so a fixture left mid-signup would 403
+        # on the whole app. The signup suite overrides this back to None.
+        profile_completed_at=now,
     )
     db_session.add(user)
     await db_session.commit()
@@ -283,6 +290,7 @@ async def test_user_2(db_session: AsyncSession) -> User:
         access_token=security.encrypt_token("gh_test_token_2"),
         created_at=now,
         updated_at=now,
+        profile_completed_at=now,
     )
     db_session.add(user)
     await db_session.commit()

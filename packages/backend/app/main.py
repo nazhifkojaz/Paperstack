@@ -1,9 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 
+from app.api import deps
 from app.core.config import settings
 from app.core.http_client import HTTPClientState
 from app.db.engine import SessionLocal
@@ -85,19 +86,38 @@ async def health_check():
     return {"status": "ok", "version": settings.VERSION}
 
 
+# The onboarding gate, applied at the router rather than per route so that a
+# new endpoint is covered by existing rather than by remembering. /auth and
+# /profile are excluded — they are how an unfinished account reads itself and
+# claims a handle — and so is /admin, which sits behind require_admin already
+# and is the surface you need in order to unstick an account.
+setup_required = [Depends(deps.require_profile_completed)]
+
 app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth")
-app.include_router(pdfs.router, prefix=f"{settings.API_V1_STR}/pdfs", tags=["pdfs"])
+app.include_router(
+    pdfs.router,
+    prefix=f"{settings.API_V1_STR}/pdfs",
+    tags=["pdfs"],
+    dependencies=setup_required,
+)
 app.include_router(
     summaries.router,
     prefix=f"{settings.API_V1_STR}/pdfs",
     tags=["summaries"],
+    dependencies=setup_required,
 )
 app.include_router(
     collections.router,
     prefix=f"{settings.API_V1_STR}/collections",
     tags=["collections"],
+    dependencies=setup_required,
 )
-app.include_router(tags.router, prefix=f"{settings.API_V1_STR}/tags", tags=["tags"])
+app.include_router(
+    tags.router,
+    prefix=f"{settings.API_V1_STR}/tags",
+    tags=["tags"],
+    dependencies=setup_required,
+)
 app.include_router(
     profile.router, prefix=f"{settings.API_V1_STR}/profile", tags=["profile"]
 )
@@ -105,20 +125,31 @@ app.include_router(
     annotations.router,
     prefix=f"{settings.API_V1_STR}/annotations",
     tags=["annotations"],
+    dependencies=setup_required,
 )
 app.include_router(
-    citations.router, prefix=f"{settings.API_V1_STR}/pdfs", tags=["citations"]
+    citations.router,
+    prefix=f"{settings.API_V1_STR}/pdfs",
+    tags=["citations"],
+    dependencies=setup_required,
 )
 app.include_router(
     citations.global_router,
     prefix=f"{settings.API_V1_STR}/citations",
     tags=["citations"],
+    dependencies=setup_required,
 )
 app.include_router(
-    settings_routes.router, prefix=f"{settings.API_V1_STR}/settings", tags=["settings"]
+    settings_routes.router,
+    prefix=f"{settings.API_V1_STR}/settings",
+    tags=["settings"],
+    dependencies=setup_required,
 )
 app.include_router(
-    api_keys.router, prefix=f"{settings.API_V1_STR}/settings", tags=["settings"]
+    api_keys.router,
+    prefix=f"{settings.API_V1_STR}/settings",
+    tags=["settings"],
+    dependencies=setup_required,
 )
 
 # Admin console. Every route in these modules depends on require_admin; the
@@ -138,5 +169,11 @@ app.include_router(
     auto_highlight.router,
     prefix=f"{settings.API_V1_STR}/auto-highlight",
     tags=["auto-highlight"],
+    dependencies=setup_required,
 )
-app.include_router(chat.router, prefix=f"{settings.API_V1_STR}/chat", tags=["chat"])
+app.include_router(
+    chat.router,
+    prefix=f"{settings.API_V1_STR}/chat",
+    tags=["chat"],
+    dependencies=setup_required,
+)
