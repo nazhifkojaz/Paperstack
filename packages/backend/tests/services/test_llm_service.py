@@ -1,5 +1,7 @@
 """Tests for LLM service: call_openrouter, _parse_highlights_json."""
 
+import uuid
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 import httpx
@@ -13,6 +15,7 @@ from app.services.llm_service import (
     _parse_gaps_json,
     default_model_for,
     resolve_opencode_model,
+    OPENCODE_SESSION_HEADER,
 )
 from app.services.exceptions import LLMProviderError, LLMRateLimitError
 
@@ -255,6 +258,135 @@ class TestParseGapsJson:
 
 
 # --- call_opencode / call_llm dispatch + fallback ---
+
+
+class TestOpencodeSessionHeader:
+    """OpenCode requires x-opencode-session on every request.
+
+    From 2026-09-06 a request without it may be rejected, so these assert the
+    header reaches the wire on every OpenCode path — including the fallback
+    retry, where dropping it would break exactly the calls already in trouble.
+    """
+
+    async def test_non_streaming_call_sends_the_header(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_ok_response("hi"))
+
+        svc = LLMService(http_client=mock_client)
+        await svc.call_opencode("sys", "user", "oc-key", session_id="conv-1")
+
+        headers = mock_client.post.call_args[1]["headers"]
+        assert headers[OPENCODE_SESSION_HEADER] == "conv-1"
+
+    async def test_header_is_generated_when_no_session_is_given(self):
+        """Callers with no conversation must still send a header — the
+        parameter defaults rather than being required, so a forgotten thread
+        cannot turn into a provider error."""
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_ok_response("hi"))
+
+        svc = LLMService(http_client=mock_client)
+        await svc.call_opencode("sys", "user", "oc-key")
+
+        headers = mock_client.post.call_args[1]["headers"]
+        assert headers[OPENCODE_SESSION_HEADER]
+        uuid.UUID(headers[OPENCODE_SESSION_HEADER])  # a well-formed id
+
+    async def test_generated_ids_differ_between_one_shot_calls(self):
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_ok_response("hi"))
+        svc = LLMService(http_client=mock_client)
+
+        await svc.call_opencode("sys", "user", "oc-key")
+        first = mock_client.post.call_args[1]["headers"][OPENCODE_SESSION_HEADER]
+        await svc.call_opencode("sys", "user", "oc-key")
+        second = mock_client.post.call_args[1]["headers"][OPENCODE_SESSION_HEADER]
+
+        assert first != second
+
+    async def test_fallback_retry_reuses_the_session(self, monkeypatch):
+        """A fallback is a retry of one turn, not a new conversation."""
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "fallback-model")
+
+        rate_limited = httpx.HTTPStatusError(
+            "429", request=MagicMock(), response=MagicMock(status_code=429)
+        )
+        failing = MagicMock()
+        failing.status_code = 429
+        failing.raise_for_status = MagicMock(side_effect=rate_limited)
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(side_effect=[failing, _ok_response("recovered")])
+
+        svc = LLMService(http_client=mock_client)
+        result = await svc.call_llm(
+            "opencode", "sys", "user", "oc-key", session_id="conv-42"
+        )
+
+        assert result == "recovered"
+        assert mock_client.post.call_count == 2
+        sessions = [
+            c[1]["headers"][OPENCODE_SESSION_HEADER]
+            for c in mock_client.post.call_args_list
+        ]
+        assert sessions == ["conv-42", "conv-42"]
+
+    async def test_tool_round_sends_the_header(self):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status = MagicMock()
+        resp.json.return_value = {
+            "choices": [{"message": {"role": "assistant", "content": "done"}}]
+        }
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=resp)
+
+        svc = LLMService(http_client=mock_client)
+        await svc.call_llm_with_tools(
+            "opencode",
+            system_prompt="sys",
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            api_key="oc-key",
+            session_id="conv-7",
+        )
+
+        headers = mock_client.post.call_args[1]["headers"]
+        assert headers[OPENCODE_SESSION_HEADER] == "conv-7"
+
+    async def test_openrouter_never_sends_the_header(self):
+        """The header is an OpenCode protocol detail and has no meaning to
+        OpenRouter; sending it there would be noise on someone else's API."""
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=_ok_response("hi"))
+
+        svc = LLMService(http_client=mock_client)
+        await svc.call_openrouter("sys", "user", "or-key")
+
+        headers = mock_client.post.call_args[1]["headers"]
+        assert OPENCODE_SESSION_HEADER not in headers
+
+    async def test_openrouter_tool_round_never_sends_the_header(self):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status = MagicMock()
+        resp.json.return_value = {
+            "choices": [{"message": {"role": "assistant", "content": "done"}}]
+        }
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=resp)
+
+        svc = LLMService(http_client=mock_client)
+        await svc.call_llm_with_tools(
+            "openrouter",
+            system_prompt="sys",
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            api_key="or-key",
+        )
+
+        headers = mock_client.post.call_args[1]["headers"]
+        assert OPENCODE_SESSION_HEADER not in headers
 
 
 def _ok_response(content: str) -> MagicMock:

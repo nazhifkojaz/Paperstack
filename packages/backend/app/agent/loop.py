@@ -261,6 +261,7 @@ class AgentRunner:
         scope_label: str = "this chat",
         usage_callback: Optional[Callable] = None,
         budget_check: Optional[Callable] = None,
+        session_id: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         max_steps = settings.AGENT_MAX_STEPS
         max_tool_chars = settings.AGENT_MAX_TOOL_OUTPUT_CHARS
@@ -322,6 +323,10 @@ class AgentRunner:
                     tools=self._registry.openai_schemas(),
                     api_key=api_key,
                     model=model,
+                    # Every round of the loop is one conversation to the
+                    # provider, so the id is set once by the caller and reused
+                    # for all of them.
+                    session_id=session_id,
                 )
             except LLMRateLimitError:
                 # The caller surfaces the standard rate-limit SSE event; the

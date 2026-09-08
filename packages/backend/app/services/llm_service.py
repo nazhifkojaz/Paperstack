@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable, Optional
 
@@ -19,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENCODE_BASE_URL = "https://opencode.ai/zen/go/v1"
+
+# OpenCode Go requires `x-opencode-session` on every request. From 2026-09-06 a
+# request without it may be rejected outright, so this is a hard dependency and
+# not a nicety.
+OPENCODE_SESSION_HEADER = "x-opencode-session"
 
 
 def default_model_for(provider: str) -> str:
@@ -435,6 +441,34 @@ def _parse_gaps_json(raw_response: str | None, paper_count: int) -> dict[str, An
     }
 
 
+def _opencode_headers(api_key: str, session_id: str | None) -> dict[str, str]:
+    """Build the headers for one OpenCode Go request.
+
+    The provider asks for "one stable ID per conversation" so it can optimise
+    routing and caching. Callers that have a real conversation — chat and the
+    agent loop — pass their conversation id, so every turn and every tool round
+    of that conversation shares one value. A caller with no conversation, such
+    as a summary or a highlight pass, gets a fresh id, which is honest rather
+    than lazy: those calls genuinely are single-turn conversations, and pinning
+    them all to one shared id would describe the traffic falsely.
+
+    The id is generated here when absent rather than being a required argument.
+    That is deliberate: a missing header becomes a hard provider error, so no
+    call site should be able to drop it by forgetting to thread a parameter
+    through. Being wrong in the direction of "an extra session" is free; being
+    wrong in the direction of "no header" is an outage.
+
+    The conversation UUID is sent as-is. It carries no personal data, and the
+    provider already receives the prompt bodies, so hashing it would buy
+    nothing while making a support conversation about a specific session
+    impossible to trace back.
+    """
+    return {
+        "Authorization": f"Bearer {api_key}",
+        OPENCODE_SESSION_HEADER: session_id or str(uuid.uuid4()),
+    }
+
+
 class LLMService:
     """Service for calling LLM providers.
 
@@ -614,6 +648,7 @@ class LLMService:
         user_prompt: str,
         api_key: str,
         model: str | None = None,
+        session_id: str | None = None,
     ) -> str:
         """Call the OpenCode Go API (OpenAI-compatible) and return text content.
 
@@ -633,7 +668,7 @@ class LLMService:
         self.last_reasoning_trace = None
         result = await self._call_provider(
             url=f"{OPENCODE_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=_opencode_headers(api_key, session_id),
             json_body={
                 "model": upstream,
                 "messages": [
@@ -657,6 +692,7 @@ class LLMService:
         api_key: str,
         model: str | None = None,
         reasoning_effort: str | None = None,
+        session_id: str | None = None,
     ) -> str:
         """Provider dispatch for non-streaming calls.
 
@@ -678,7 +714,11 @@ class LLMService:
             primary, primary_upstream, _ = resolve_opencode_model(model)
             try:
                 return await self.call_opencode(
-                    system_prompt, user_prompt, api_key, model=primary
+                    system_prompt,
+                    user_prompt,
+                    api_key,
+                    model=primary,
+                    session_id=session_id,
                 )
             except (LLMRateLimitError, LLMProviderError) as exc:
                 fallback = settings.OPENCODE_FALLBACK_MODEL
@@ -695,8 +735,14 @@ class LLMService:
                     exc,
                     fallback,
                 )
+                # Same session id as the primary attempt: the fallback is a
+                # retry of one conversation turn, not a new conversation.
                 return await self.call_opencode(
-                    system_prompt, user_prompt, api_key, model=fallback
+                    system_prompt,
+                    user_prompt,
+                    api_key,
+                    model=fallback,
+                    session_id=session_id,
                 )
         raise ValueError(f"Unknown provider: {provider}")
 
@@ -713,6 +759,7 @@ class LLMService:
         api_key: str,
         model: str,
         model_alias: str | None = None,
+        session_id: str | None = None,
     ) -> ToolCallResponse:
         """One non-streaming OpenAI-compatible chat/completions call with tools.
 
@@ -728,7 +775,11 @@ class LLMService:
         self.last_model_alias = model_alias
         message = await self._call_provider(
             url=url,
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=(
+                _opencode_headers(api_key, session_id)
+                if provider_name == "opencode"
+                else {"Authorization": f"Bearer {api_key}"}
+            ),
             json_body={
                 "model": model,
                 "messages": [
@@ -758,6 +809,7 @@ class LLMService:
         tools: list[dict],
         api_key: str,
         model: str | None = None,
+        session_id: str | None = None,
     ) -> ToolCallResponse:
         """Provider dispatch for non-streaming tool-calling rounds.
 
@@ -788,6 +840,7 @@ class LLMService:
                     api_key=api_key,
                     model=primary_upstream,
                     model_alias=alias_used,
+                    session_id=session_id,
                 )
             except (LLMRateLimitError, LLMProviderError) as exc:
                 fallback = settings.OPENCODE_FALLBACK_MODEL
@@ -809,6 +862,9 @@ class LLMService:
                     tools=tools,
                     api_key=api_key,
                     model=fallback,
+                    # Same session id: a fallback round belongs to the same
+                    # agent conversation as the round it replaces.
+                    session_id=session_id,
                 )
         raise ValueError(f"Unknown provider: {provider}")
 
@@ -879,6 +935,7 @@ class LLMService:
         messages: list[ChatMessageDict],
         api_key: str,
         model: str | None = None,
+        session_id: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenCode Go (OpenAI-compatible SSE).
 
@@ -890,7 +947,7 @@ class LLMService:
         self.last_model_alias = alias_used
         return self._stream_openai_compatible(
             url=f"{OPENCODE_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers=_opencode_headers(api_key, session_id),
             payload={
                 "model": upstream,
                 "messages": [{"role": "system", "content": system_prompt}] + messages,
@@ -908,6 +965,7 @@ class LLMService:
         messages: list[ChatMessageDict],
         api_key: str,
         model: str | None = None,
+        session_id: str | None = None,
     ) -> AsyncIterator[str]:
         """Provider dispatch for streaming calls.
 
@@ -931,7 +989,9 @@ class LLMService:
             raise ValueError(f"Unknown provider: {provider}")
 
         primary, primary_upstream, _ = resolve_opencode_model(model)
-        stream = self.stream_opencode(system_prompt, messages, api_key, model=primary)
+        stream = self.stream_opencode(
+            system_prompt, messages, api_key, model=primary, session_id=session_id
+        )
         try:
             first = await anext(stream)
         except StopAsyncIteration:
@@ -949,8 +1009,9 @@ class LLMService:
                 exc,
                 fallback,
             )
+            # Same session id — the fallback continues the same conversation.
             stream = self.stream_opencode(
-                system_prompt, messages, api_key, model=fallback
+                system_prompt, messages, api_key, model=fallback, session_id=session_id
             )
         else:
             yield first

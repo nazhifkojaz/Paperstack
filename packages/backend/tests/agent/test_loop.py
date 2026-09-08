@@ -68,7 +68,15 @@ class ScriptedLLM:
         self.calls: list[dict] = []
 
     async def call_llm_with_tools(
-        self, provider, *, system_prompt, messages, tools, api_key, model=None
+        self,
+        provider,
+        *,
+        system_prompt,
+        messages,
+        tools,
+        api_key,
+        model=None,
+        session_id=None,
     ):
         import copy
 
@@ -78,6 +86,7 @@ class ScriptedLLM:
                 "messages": copy.deepcopy(messages),
                 "tools": tools,
                 "model": model,
+                "session_id": session_id,
             }
         )
         if not self.script:
@@ -177,6 +186,48 @@ def _kwargs(llm, registry, **overrides):
     )
     kwargs.update(overrides)
     return kwargs
+
+
+@pytest.mark.asyncio
+class TestSessionId:
+    """OpenCode needs one stable session id per conversation, and an agent turn
+    can make several provider calls — so every round of the loop must carry the
+    same id, not one each."""
+
+    async def test_every_round_carries_the_same_session_id(self):
+        tool = FakeTool(chunks=[_chunk("c1")])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(
+                    FakeToolCall("call-1", "fake_search", {"query": "method"})
+                ),
+                FakeResponse.text("Found the method section."),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool, session_id="conv-99"))
+
+        assert len(llm.calls) == 2
+        assert [c["session_id"] for c in llm.calls] == ["conv-99", "conv-99"]
+
+    async def test_absent_session_id_is_passed_through_as_none(self):
+        """The loop does not invent one — llm_service generates it, so there is
+        exactly one place that decides what an absent id becomes."""
+        tool = FakeTool(chunks=[_chunk("c1")])
+        llm = ScriptedLLM(
+            [
+                FakeResponse.tool(
+                    FakeToolCall("call-1", "fake_search", {"query": "method"})
+                ),
+                FakeResponse.text("Found it."),
+            ]
+        )
+        runner = AgentRunner(llm_service=llm, registry=ToolRegistry([tool]))
+
+        await _run(runner, **_kwargs(llm, tool))
+
+        assert all(c["session_id"] is None for c in llm.calls)
 
 
 @pytest.mark.asyncio
