@@ -27,8 +27,8 @@ class UserResponse(BaseModel):
     research_interests: Optional[list[str]] = None
     storage_provider: str
     # Drives the client-side signup gate. Advisory in exactly the same sense as
-    # `role` and `tier` below: the server re-checks on every write that
-    # requires setup to have happened.
+    # `role` and `tier` below: the real check is deps.require_profile_completed,
+    # applied in main.py to every router except /auth, /profile, and /admin.
     profile_completed: bool = False
     # Exposed so the client can hide admin nav and render tier-aware UI. Both
     # are advisory client-side: every real check happens in require_admin and
