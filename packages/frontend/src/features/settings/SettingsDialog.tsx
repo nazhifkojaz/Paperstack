@@ -18,6 +18,7 @@ import { useAutoHighlightQuota, useCreateApiKey, useDeleteApiKey } from '@/api/a
 import type { LLMModel, LLMPreferencesUpdate } from '@/api/settings'
 import { toast } from 'sonner'
 import { SettingsOnboardingModal } from '@/features/onboarding/SettingsOnboardingModal'
+import { ProfileSection } from './ProfileSection'
 import { creditBadgeLabel } from './creditCost'
 
 interface Props {
@@ -220,6 +221,10 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                 <DialogHeader>
                     <DialogTitle>Settings</DialogTitle>
                 </DialogHeader>
+
+                <ProfileSection />
+
+                <Separator />
 
                 {/* Storage section */}
                 <div className="space-y-3">

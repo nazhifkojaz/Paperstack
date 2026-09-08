@@ -60,6 +60,30 @@ async def require_admin(user: User = Depends(get_current_user)) -> User:
     return user
 
 
+async def require_profile_completed(user: User = Depends(get_current_user)) -> User:
+    """Single choke point for the onboarding gate.
+
+    The /welcome redirect in the client is routing, not a boundary: a valid
+    token works perfectly well without ever loading the SPA. This dependency is
+    what makes the claim on ``UserResponse.profile_completed`` true — every
+    surface other than signup itself refuses until setup has happened.
+
+    Deliberately not applied to /auth or /profile, which are how an unfinished
+    account reads itself and claims a handle, nor to /admin, which is already
+    behind require_admin and is the surface you need in order to unstick an
+    account.
+
+    403 rather than 401: the credentials are fine, the account is not finished.
+    A 401 would send the client into a token refresh that cannot help.
+    """
+    if not user.profile_completed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Finish setting up your profile first",
+        )
+    return user
+
+
 async def get_llm_http_client(
     request: Request,
 ) -> AsyncGenerator[httpx.AsyncClient, None]:

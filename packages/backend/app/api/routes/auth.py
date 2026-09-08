@@ -90,7 +90,11 @@ async def _upsert_oauth_user(
         user_stmt = select(User).where(User.id == oauth_account.user_id)
         user = (await db.execute(user_stmt)).scalar_one()
 
-        # Keep legacy columns in sync for GitHub users (used by sharing.py)
+        # Keep the deprecated User.github_* columns in sync. Their last
+        # production consumer was sharing.py, removed 2026-09-01; only test
+        # fixtures read them now. Left in place deliberately — dropping the
+        # sync and the columns is its own cleanup, not a side effect of
+        # retiring sharing. Storage reads UserOAuthAccount.extra_data.
         if provider == "github":
             user.github_id = int(provider_user_id)
             user.github_login = extra_data.get("github_login")
@@ -111,13 +115,16 @@ async def _upsert_oauth_user(
         user = (await db.execute(email_stmt)).scalar_one_or_none()
 
     if not user:
+        # No username: the column is NOT NULL, and the ORM default mints a
+        # placeholder handle at insert. The account is still unfinished —
+        # profile_completed_at stays null until the setup screen runs.
         user = User(
             email=provider_email,
             display_name=display_name,
             avatar_url=avatar_url,
             storage_provider=provider,
         )
-        # Populate legacy fields for GitHub so sharing.py works without changes
+        # Populate the deprecated User.github_* columns — see the note above.
         if provider == "github":
             user.github_id = int(provider_user_id)
             user.github_login = extra_data.get("github_login")

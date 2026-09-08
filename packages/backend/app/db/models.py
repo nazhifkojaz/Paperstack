@@ -2,6 +2,7 @@ from datetime import date, datetime
 from typing import Optional, Any
 import uuid
 
+from app.core.username import generate_placeholder_username
 from app.schemas.types import ContextChunkDict
 from sqlalchemy import (
     BigInteger,
@@ -36,6 +37,12 @@ class User(Base):
     __table_args__ = (
         CheckConstraint("role IN ('user', 'admin')", name="ck_users_role"),
         CheckConstraint("tier IN ('free', 'paid')", name="ck_users_tier"),
+        # Case-insensitive uniqueness on the handle. Declared here as well as
+        # in migration 7c1a4b9e2d05 so the two agree: the test database is
+        # built by Base.metadata.create_all, not by Alembic, and without this
+        # the constraint that makes a concurrent claim fail would be absent
+        # from every test — the 409 path would pass for the wrong reason.
+        Index("uq_users_username_lower", text("lower(username)"), unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -61,12 +68,43 @@ class User(Base):
     )  # deprecated encrypted token
     repo_created: Mapped[bool] = mapped_column(Boolean, default=False)
     # Provider-agnostic fields
+    # The Paperstack handle — the identity the user picks at signup, and the
+    # only one that does not depend on which provider they arrived through.
+    # Lowercase-canonical (see app/core/username.py), with a unique index on
+    # lower(username) so casing can never fork one handle into two accounts.
+    #
+    # NOT NULL here as well as in migration 7c1a4b9e2d05, and not merely for
+    # tidiness: the test database is built by Base.metadata.create_all, so a
+    # column left nullable in Python is nullable in every test while being NOT
+    # NULL in production — an insert that omits it then passes the whole suite
+    # and 500s on the first real signup. The Python-side default is what keeps
+    # the two agreeing: an account that has not chosen a handle still gets one.
+    # It is deliberately not a marker for "signup unfinished" — after the
+    # migration's backfill every row has a handle, so only
+    # profile_completed_at can tell a finished account from an unfinished one.
+    username: Mapped[str] = mapped_column(
+        String(30), nullable=False, default=generate_placeholder_username
+    )
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     storage_provider: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default=text("'github'")
     )
     display_name: Mapped[Optional[str]] = mapped_column(String(255))
     avatar_url: Mapped[Optional[str]] = mapped_column(String)
+    affiliation: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    # list[str]. The schema layer caps it at 5 entries of 40 characters and
+    # de-duplicates rather than rejecting — a chip input produces stray
+    # duplicates through ordinary use, and failing a whole submit over one
+    # would be hostile.
+    research_interests: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    # The signup gate. Null means setup was never completed, which is true of a
+    # brand-new account *and* of a pre-existing one whose handle the migration
+    # assigned — both should see the setup screen exactly once. This is why the
+    # gate is a timestamp and not `username IS NULL`: after the backfill every
+    # user has a handle, so a null handle could no longer tell the two apart.
+    profile_completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     color_labels: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
@@ -74,6 +112,16 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
     )
+
+    @property
+    def profile_completed(self) -> bool:
+        """Whether the user has finished signup.
+
+        Exposed on UserResponse — Pydantic's `from_attributes` reads plain
+        properties — so the client gate can ask one boolean question instead of
+        reasoning about a timestamp.
+        """
+        return self.profile_completed_at is not None
 
 
 class LLMModelConfig(Base):
@@ -427,6 +475,20 @@ class Citation(Base):
 
 
 class Share(Base):
+    """DEPRECATED — annotation-set sharing, retired 2026-09-01.
+
+    An early experiment that did not prove useful enough to keep. The routes,
+    schemas, share dialog, and public viewer page were removed on the signup
+    branch; this model and the `shares` table are deliberately retained so the
+    data survives and a future revisit is a re-add rather than a rewrite. Both
+    original migrations (ba0db7f2ac83, f909f7eeb9e6) are untouched.
+
+    Nothing reads this table today. If you are here to build sharing again,
+    note the design flaw that helped kill it: recipients were resolved by
+    GitHub login, so Google-only users could never be shared with at all.
+    Resolve by `users.username` instead — that column exists now.
+    """
+
     __tablename__ = "shares"
 
     id: Mapped[uuid.UUID] = mapped_column(

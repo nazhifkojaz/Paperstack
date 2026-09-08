@@ -48,6 +48,37 @@ class TestGitHubCallback:
         assert "access_token" in location
         assert "refresh_token" in location
 
+    async def test_callback_gives_a_new_user_a_handle(
+        self, client: AsyncClient, db_session, mock_github_api
+    ) -> None:
+        """`users.username` is NOT NULL, so a signup that omits it 500s.
+
+        This asserts the stored value rather than the redirect because the
+        redirect was never the part that broke: the ORM column was nullable
+        while the migration made it NOT NULL, so the test database disagreed
+        with production and the whole suite passed on a schema no deploy has.
+        """
+        from sqlalchemy import select
+        from app.core.username import validate_username
+        from app.db.models import User
+
+        response = await client.get(
+            "/v1/auth/github/callback",
+            params={"code": "test_code"},
+            follow_redirects=False,
+        )
+        assert response.status_code in (307, 302)
+
+        user = (
+            await db_session.execute(select(User).where(User.github_id == 123456))
+        ).scalar_one()
+        assert user.username is not None
+        ok, reason = validate_username(user.username)
+        assert ok, reason
+        # Having a handle is not the same as having chosen one — the setup
+        # screen must still run for this account.
+        assert user.profile_completed is False
+
     async def test_callback_updates_existing_user(
         self, client: AsyncClient, db_session, mock_github_api
     ) -> None:

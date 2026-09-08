@@ -201,6 +201,47 @@ describe('apiFetch', () => {
       }
     })
 
+    it('names the field in a Pydantic validation error', async () => {
+      // FastAPI answers a 422 with a *list* of error objects, and
+      // `new Error(list)` stringifies to "[object Object]" — which is what
+      // screens were showing, stamped under whichever field they blame.
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          detail: [
+            {
+              type: 'string_too_long',
+              loc: ['body', 'affiliation'],
+              msg: 'String should have at most 200 characters',
+            },
+          ],
+        }),
+      } as unknown as Response)
+
+      let caughtError: unknown = null
+      try {
+        await apiFetch('/test')
+      } catch (e) {
+        caughtError = e
+      }
+
+      expect(caughtError).toBeInstanceOf(ApiError)
+      expect((caughtError as ApiError).message).toBe(
+        'affiliation: String should have at most 200 characters',
+      )
+    })
+
+    it('falls back to the message alone when the error names no field', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({ detail: [{ loc: ['body'], msg: 'Input is invalid' }] }),
+      } as unknown as Response)
+
+      await expect(apiFetch('/test')).rejects.toThrow('Input is invalid')
+    })
+
     it('handles non-JSON error responses', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
