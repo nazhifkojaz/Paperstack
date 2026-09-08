@@ -636,6 +636,9 @@ class ChatOrchestrator:
                     provider,
                     api_key,
                     model=model,
+                    # One stable OpenCode session per conversation, so every
+                    # turn of this chat is recognisably the same session.
+                    session_id=str(conversation_id),
                 ):
                     full_reply.append(token)
                     yield {"token": token}
@@ -981,6 +984,7 @@ class ChatOrchestrator:
                 scope_label=scope.scope_label,
                 usage_callback=_usage_callback,
                 budget_check=_budget_check,
+                session_id=str(conversation_id),
             ):
                 yield event
         except LLMRateLimitError:

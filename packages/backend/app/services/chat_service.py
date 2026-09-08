@@ -246,12 +246,19 @@ class ChatService:
         provider: str,
         api_key: str,
         model: str | None = None,
+        session_id: str | None = None,
     ) -> AsyncIterator[str]:
+        """Stream a reply.
+
+        ``session_id`` is the conversation id, forwarded so OpenCode sees one
+        stable session across every turn of the same chat.
+        """
         async for token in self._llm_service.stream_llm(
             provider,
             system_prompt=system_prompt,
             messages=messages,
             api_key=api_key,
             model=model,
+            session_id=session_id,
         ):
             yield token
