@@ -115,6 +115,9 @@ async def _upsert_oauth_user(
         user = (await db.execute(email_stmt)).scalar_one_or_none()
 
     if not user:
+        # No username: the column is NOT NULL, and the ORM default mints a
+        # placeholder handle at insert. The account is still unfinished —
+        # profile_completed_at stays null until the setup screen runs.
         user = User(
             email=provider_email,
             display_name=display_name,

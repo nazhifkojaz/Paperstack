@@ -8,6 +8,7 @@ from app.core.username import (
     MAX_LENGTH,
     MIN_LENGTH,
     RESERVED_USERNAMES,
+    generate_placeholder_username,
     normalize_username,
     validate_username,
 )
@@ -100,3 +101,31 @@ class TestMigrationParity:
         for name in RESERVED_USERNAMES:
             ok, _ = validate_username(name)
             assert not ok
+
+
+class TestPlaceholder:
+    """A brand-new account is minted a handle, because `username` is NOT NULL.
+
+    An insert that omits it fails against the real schema, so the generator
+    has to produce something the validator would also accept — otherwise the
+    account exists but its own handle is unusable on the setup screen.
+    """
+
+    def test_placeholder_passes_validation(self) -> None:
+        ok, reason = validate_username(generate_placeholder_username())
+        assert ok, reason
+
+    def test_placeholder_is_already_canonical(self) -> None:
+        name = generate_placeholder_username()
+        assert normalize_username(name) == name
+
+    def test_placeholders_do_not_repeat(self) -> None:
+        assert len({generate_placeholder_username() for _ in range(1000)}) == 1000
+
+    def test_shape_matches_the_migration_fallback(self) -> None:
+        """The migration hands undeducible rows `'user-' || left(hex, 12)`.
+
+        Same shape here, so "assigned rather than chosen" stays one rule for
+        the client to recognise on the setup screen.
+        """
+        assert re.fullmatch(r"user-[0-9a-f]{12}", generate_placeholder_username())

@@ -242,7 +242,7 @@ class TestSetupProfile:
         # session here instead would fight the savepoint fixture, because the
         # route rolled the transaction back underneath it.
         me = (await client.get("/v1/auth/me", headers=auth_headers)).json()
-        assert me["username"] is None
+        assert me["username"] != "contested"
         assert me["profile_completed"] is False
 
     async def test_interests_are_capped_deduped_and_trimmed(
@@ -373,7 +373,9 @@ class TestAuthMeShape:
     ) -> None:
         body = (await client.get("/v1/auth/me", headers=auth_headers)).json()
         assert body["profile_completed"] is False
-        assert body["username"] is None
+        # Not null: `username` is NOT NULL, so an account that has not chosen a
+        # handle still carries the placeholder it was minted with.
+        assert body["username"] is not None
 
     async def test_me_reports_complete_after_setup(
         self, client: AsyncClient, auth_headers: dict[str, str]

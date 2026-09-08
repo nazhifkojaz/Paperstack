@@ -2,6 +2,7 @@ from datetime import date, datetime
 from typing import Optional, Any
 import uuid
 
+from app.core.username import generate_placeholder_username
 from app.schemas.types import ContextChunkDict
 from sqlalchemy import (
     BigInteger,
@@ -71,9 +72,19 @@ class User(Base):
     # only one that does not depend on which provider they arrived through.
     # Lowercase-canonical (see app/core/username.py), with a unique index on
     # lower(username) so casing can never fork one handle into two accounts.
-    # Optional in Python but NOT NULL in the database: keeping it Optional
-    # here avoids a typing error on a row loaded while the migration runs.
-    username: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    #
+    # NOT NULL here as well as in migration 7c1a4b9e2d05, and not merely for
+    # tidiness: the test database is built by Base.metadata.create_all, so a
+    # column left nullable in Python is nullable in every test while being NOT
+    # NULL in production — an insert that omits it then passes the whole suite
+    # and 500s on the first real signup. The Python-side default is what keeps
+    # the two agreeing: an account that has not chosen a handle still gets one.
+    # It is deliberately not a marker for "signup unfinished" — after the
+    # migration's backfill every row has a handle, so only
+    # profile_completed_at can tell a finished account from an unfinished one.
+    username: Mapped[str] = mapped_column(
+        String(30), nullable=False, default=generate_placeholder_username
+    )
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     storage_provider: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default=text("'github'")

@@ -11,6 +11,7 @@ follow. `display_name` carries the human-readable identity; this is a key.
 """
 
 import re
+import secrets
 
 # Kept in lockstep with the RESERVED tuple in migration 7c1a4b9e2d05. Anything
 # that is, or could plausibly become, a top-level route belongs here — a handle
@@ -51,6 +52,30 @@ MAX_LENGTH = 30
 # Letters, digits, hyphen, underscore. Must start and end on a letter or digit,
 # so a handle can never be mistaken for a flag, a path fragment, or padding.
 _PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$")
+
+# The shape of a machine-assigned handle. Migration 7c1a4b9e2d05 hands this to
+# any existing row it cannot derive a name from, and a brand-new account gets
+# one at insert. Both are the same shape on purpose: "assigned, not chosen" is
+# then a single rule, which is what lets the setup screen leave the field empty
+# rather than proposing a random string as if it were a suggestion.
+PLACEHOLDER_PREFIX = "user-"
+_PLACEHOLDER_HEX = 12
+
+
+def generate_placeholder_username() -> str:
+    """Mint a handle for an account whose owner has not chosen one yet.
+
+    ``username`` is NOT NULL and uniquely indexed — it is the account's
+    identity, and the migration leaves no existing row without one — so an
+    insert cannot defer the column until setup. The gate for "has this user
+    finished signup" is ``profile_completed_at``, never the presence of a
+    handle; see the note on User.profile_completed_at.
+
+    48 bits of randomness. At any plausible user count a collision is far
+    rarer than the failures account creation already has to survive, and the
+    unique index turns one into a clean retry rather than a duplicate.
+    """
+    return f"{PLACEHOLDER_PREFIX}{secrets.token_hex(_PLACEHOLDER_HEX // 2)}"
 
 
 def normalize_username(raw: str | None) -> str:
