@@ -7,7 +7,7 @@ edit afterwards.
 from datetime import datetime, timezone
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,9 +16,10 @@ from app.api import deps
 from app.core.config import settings
 from app.core.username import normalize_username, validate_username
 from app.db.models import User
-from app.middleware.rate_limit import limiter
+from app.middleware.rate_limit import limiter, user_or_ip
 from app.schemas.auth import UserResponse
 from app.schemas.profile import (
+    MAX_USERNAME_SUBMITTED_LENGTH,
     ProfileSetupRequest,
     ProfileUpdateRequest,
     UsernameAvailability,
@@ -29,6 +30,30 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _TAKEN = "That handle is taken. Try another."
+
+# The one constraint on `users` that means "this handle is spoken for".
+_USERNAME_INDEX = "uq_users_username_lower"
+
+
+def _is_handle_conflict(exc: IntegrityError) -> bool:
+    """Whether this IntegrityError is the handle's unique index and nothing else.
+
+    ``db.commit()`` flushes the whole session, so every constraint on `users`
+    surfaces through the same except clause — ck_users_role, ck_users_tier, or
+    anything added later. Reporting one of those as a taken handle sends the
+    user off retrying names that were never the problem, and leaves the log
+    line pointing at a race that did not happen.
+
+    Drivers disagree on where the constraint name lives, and some do not report
+    one, so walk the chain and fall back to the message text.
+    """
+    seen: BaseException | None = exc
+    while seen is not None:
+        name = getattr(seen, "constraint_name", None)
+        if name:
+            return name == _USERNAME_INDEX
+        seen = seen.__cause__ if seen.__cause__ is not seen else None
+    return _USERNAME_INDEX in str(getattr(exc, "orig", None) or exc)
 
 
 def _apply_optional_fields(
@@ -49,10 +74,10 @@ def _apply_optional_fields(
 
 
 @router.get("/username-available", response_model=UsernameAvailability)
-@limiter.limit(settings.RATE_LIMIT_PROFILE_USERNAME)
+@limiter.limit(settings.RATE_LIMIT_PROFILE_USERNAME, key_func=user_or_ip)
 async def username_available(
     request: Request,
-    username: str,
+    username: str = Query(max_length=MAX_USERNAME_SUBMITTED_LENGTH),
     db: AsyncSession = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> UsernameAvailability:
@@ -84,7 +109,7 @@ async def username_available(
 
 
 @router.post("/setup", response_model=UserResponse)
-@limiter.limit(settings.RATE_LIMIT_PROFILE_SETUP)
+@limiter.limit(settings.RATE_LIMIT_PROFILE_SETUP, key_func=user_or_ip)
 async def setup_profile(
     request: Request,
     body: ProfileSetupRequest,
@@ -109,10 +134,12 @@ async def setup_profile(
     db.add(current_user)
     try:
         await db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
+        await db.rollback()
+        if not _is_handle_conflict(exc):
+            raise
         # Lost the race on lower(username): the advisory check said yes and the
         # index said no. The index wins.
-        await db.rollback()
         logger.info("Handle %r lost a concurrent claim", name)
         raise HTTPException(status_code=409, detail=_TAKEN)
 
@@ -121,7 +148,7 @@ async def setup_profile(
 
 
 @router.patch("", response_model=UserResponse)
-@limiter.limit(settings.RATE_LIMIT_PROFILE_UPDATE)
+@limiter.limit(settings.RATE_LIMIT_PROFILE_UPDATE, key_func=user_or_ip)
 async def update_profile(
     request: Request,
     body: ProfileUpdateRequest,

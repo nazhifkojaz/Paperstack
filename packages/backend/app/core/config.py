@@ -44,8 +44,12 @@ class Settings(BaseSettings):
     RATE_LIMIT_AUTH_REFRESH: str = "20/minute"
     RATE_LIMIT_AUTH_ME: str = "60/minute"
     RATE_LIMIT_AUTH_LOGOUT: str = "30/minute"
-    # Signup. The username check is called on a 400ms debounce while the user
-    # types, so it needs more headroom than the writes beside it.
+    # Signup. Keyed per user rather than per IP (see user_or_ip in
+    # app/middleware/rate_limit.py): these are authenticated routes, and every
+    # account must call /setup exactly once, so an IP budget would throttle a
+    # lab, a department, or a mobile carrier's NAT — precisely the burst a
+    # launch produces. The username check is called on a 400ms debounce while
+    # the user types, so it needs more headroom than the writes beside it.
     RATE_LIMIT_PROFILE_USERNAME: str = "30/minute"
     RATE_LIMIT_PROFILE_SETUP: str = "10/minute"
     RATE_LIMIT_PROFILE_UPDATE: str = "20/minute"

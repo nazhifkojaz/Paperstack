@@ -8,14 +8,39 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from app.core import security
+
 logger = logging.getLogger(__name__)
 
 
 def get_identifier(request: Request) -> str:
     """Get client identifier for rate limiting.
 
-    Uses IP address. Could be extended to use user ID for authenticated routes.
+    Uses IP address. Authenticated routes where per-IP is the wrong unit should
+    pass ``key_func=user_or_ip`` on the decorator instead.
     """
+    return get_remote_address(request)
+
+
+def user_or_ip(request: Request) -> str:
+    """Rate-limit key that prefers the authenticated user over their address.
+
+    Per-IP is the right default for anonymous traffic, but it is actively wrong
+    for a route every account must call once: a lab, a department, or any
+    CGNAT mobile carrier puts dozens of unrelated users behind one address, so
+    a per-IP budget on signup throttles exactly the burst a launch produces.
+
+    Reads the bearer token directly rather than depending on
+    ``get_current_user``, because slowapi resolves the key before dependencies
+    run. Falls back to the address when there is no usable token, so an
+    unauthenticated caller is still limited.
+    """
+    header = request.headers.get("authorization") or ""
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() == "bearer" and token:
+        user_id = security.verify_access_token(token.strip())
+        if user_id:
+            return f"user:{user_id}"
     return get_remote_address(request)
 
 
