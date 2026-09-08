@@ -58,7 +58,17 @@ export function LoginPage() {
                         >
                             Paperstack
                         </h1>
-                        <p className="auth-label">A catalogue for your papers</p>
+                        {/* .auth-label colours itself with --ink-soft, which is a
+                            colour for text *on the card*. On the dark field it
+                            measured 2.29:1 — below AA, and this is 10px uppercase
+                            which needs more contrast than body text, not less.
+                            Same treatment as the explainer below. */}
+                        <p
+                            className="auth-label"
+                            style={{ color: 'rgba(242, 240, 233, 0.72)' }}
+                        >
+                            A catalogue for your papers
+                        </p>
                     </div>
                 </div>
 
