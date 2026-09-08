@@ -16,6 +16,7 @@ vi.mock('react-router-dom', async () => ({
 vi.mock('@/api/profile', () => ({
     checkUsername: vi.fn(),
     setupProfile: vi.fn(),
+    fetchCurrentUser: vi.fn(),
 }))
 
 const baseUser = (overrides: Partial<User> = {}): User => ({
@@ -58,6 +59,20 @@ describe('ProfileSetupPage', () => {
             available: true,
             reason: null,
         })
+        // The default 409 is a lost race, not a finished profile.
+        vi.mocked(profileApi.fetchCurrentUser).mockResolvedValue(
+            baseUser({ profile_completed: false }),
+        )
+    })
+
+    it('does not prefill a machine-assigned handle', () => {
+        // The migration hands `user-<hex12>` to a row it cannot derive a name
+        // from, and a new account is minted one at insert. Neither is a
+        // suggestion, so proposing it as though the user had picked it is
+        // worse than an empty field.
+        useAuthStore.setState({ user: baseUser({ username: 'user-3f9a2b1c8e4d' }) })
+        renderPage()
+        expect(screen.getByLabelText('Handle')).toHaveValue('')
     })
 
     it('prefills the handle the migration assigned', () => {
@@ -132,6 +147,39 @@ describe('ProfileSetupPage', () => {
         expect(screen.getByLabelText('Name')).toHaveValue('Alice Smith')
         expect(screen.getByLabelText('Affiliation')).toHaveValue('Institute of Papers')
         expect(screen.getByLabelText('Handle')).toHaveValue('contested')
+    })
+
+    it('does not vouch for a handle it has not checked yet', async () => {
+        renderPage()
+
+        typeInto(screen.getByLabelText('Handle'), 'alice')
+        expect(await screen.findByText('Available')).toBeInTheDocument()
+
+        // `availability` is keyed on the debounced value, so it still holds
+        // alice's answer for 400ms after this keystroke. It must not be
+        // presented as an answer about alicexyz.
+        typeInto(screen.getByLabelText('Handle'), 'alicexyz')
+        expect(screen.queryByText('Available')).not.toBeInTheDocument()
+        expect(screen.getByText('Checking…')).toBeInTheDocument()
+    })
+
+    it('leaves for the library when the account turns out to be set up already', async () => {
+        // The other 409. Without this the screen is a dead end: the message
+        // lands under the handle field and every retry earns the same status.
+        vi.mocked(profileApi.setupProfile).mockRejectedValue(
+            new ApiError(409, 'conflict', 'Profile is already set up'),
+        )
+        const finished = baseUser({ username: 'alice', profile_completed: true })
+        vi.mocked(profileApi.fetchCurrentUser).mockResolvedValue(finished)
+        renderPage()
+
+        typeInto(screen.getByLabelText('Handle'), 'alice')
+        fireEvent.click(screen.getByRole('button', { name: /save card/i }))
+
+        await waitFor(() => {
+            expect(navigate).toHaveBeenCalledWith('/library', { replace: true })
+        })
+        expect(useAuthStore.getState().user?.profile_completed).toBe(true)
     })
 
     describe('subjects', () => {

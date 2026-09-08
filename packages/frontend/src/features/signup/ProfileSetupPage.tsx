@@ -3,17 +3,24 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useAuthStore } from '@/stores/authStore'
-import { checkUsername, setupProfile } from '@/api/profile'
+import { checkUsername, fetchCurrentUser, setupProfile } from '@/api/profile'
 import { ApiError } from '@/api/client'
+import { SubjectsInput } from '@/components/SubjectsInput'
 
-const MAX_INTERESTS = 5
-const MAX_INTEREST_LENGTH = 40
+const MAX_NAME_LENGTH = 255
+const MAX_AFFILIATION_LENGTH = 200
 const DEBOUNCE_MS = 400
 const FILE_ANIMATION_MS = 600
 
 /** Mirrors app/core/username.py. The server is authoritative; this only lets
  *  the field say something useful before a round-trip. */
 const HANDLE_PATTERN = /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/
+
+/** Mirrors generate_placeholder_username in app/core/username.py, and the
+ *  fallback migration 7c1a4b9e2d05 hands a row it cannot derive a name from.
+ *  Both mean the same thing: this handle was assigned, not chosen. Prefilling
+ *  one would present a random string as though it were a suggestion. */
+const ASSIGNED_HANDLE = /^user-[0-9a-f]{12}$/
 
 function localHandleError(name: string): string | null {
     if (name.length < 3) return 'Handles are at least 3 characters.'
@@ -29,13 +36,16 @@ export function ProfileSetupPage() {
     const user = useAuthStore((s) => s.user)
     const setUser = useAuthStore((s) => s.setUser)
 
-    // Prefill matters for existing accounts: the migration assigned them a
-    // handle, and accepting it should cost one click.
-    const [handle, setHandle] = useState(user?.username ?? '')
+    // Prefill matters for existing accounts: the migration derived a handle
+    // from their identity, and accepting it should cost one click. A
+    // machine-assigned one is not a suggestion, so it starts empty instead.
+    const [handle, setHandle] = useState(() => {
+        const assigned = user?.username ?? ''
+        return ASSIGNED_HANDLE.test(assigned) ? '' : assigned
+    })
     const [displayName, setDisplayName] = useState(user?.display_name ?? '')
     const [affiliation, setAffiliation] = useState(user?.affiliation ?? '')
     const [interests, setInterests] = useState<string[]>(user?.research_interests ?? [])
-    const [interestDraft, setInterestDraft] = useState('')
     const [serverError, setServerError] = useState<string | null>(null)
     const [filing, setFiling] = useState(false)
 
@@ -60,18 +70,45 @@ export function ProfileSetupPage() {
 
     const handleRef = useRef<HTMLInputElement>(null)
 
+    // The filing animation outlives the render that started it, so the timer
+    // has to be cancellable: if the user leaves within those 600ms it would
+    // otherwise still fire setUser and navigate, overriding wherever they
+    // actually went.
+    const filingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useEffect(
+        () => () => {
+            if (filingTimer.current) clearTimeout(filingTimer.current)
+        },
+        [],
+    )
+
     const { mutate: submit, isPending } = useMutation({
         mutationFn: setupProfile,
         onSuccess: (updated) => {
             // File the card into the stack, then route. The delay is the one
             // orchestrated moment on these screens.
             setFiling(true)
-            setTimeout(() => {
+            filingTimer.current = setTimeout(() => {
                 setUser(updated)
                 navigate('/library', { replace: true })
             }, FILE_ANIMATION_MS)
         },
-        onError: (err) => {
+        onError: async (err) => {
+            if (err instanceof ApiError && err.status === 409) {
+                // Two unrelated conflicts share this status: someone else just
+                // took the handle, or this account finished setup elsewhere —
+                // another tab, or a redirect that raced the store. Ask the
+                // server which, rather than matching on the message text.
+                // Without this the second case is a dead end: the form reports
+                // "Profile is already set up" under the handle field and every
+                // retry earns the same 409.
+                const current = await fetchCurrentUser().catch(() => null)
+                if (current?.profile_completed) {
+                    setUser(current)
+                    navigate('/library', { replace: true })
+                    return
+                }
+            }
             // A lost race, or a handle taken between the check and the submit.
             // Every other field stays intact — losing a filled-in form to a
             // race is the worst outcome available here.
@@ -81,18 +118,6 @@ export function ProfileSetupPage() {
             handleRef.current?.focus()
         },
     })
-
-    const commitInterest = () => {
-        const value = interestDraft.trim().slice(0, MAX_INTEREST_LENGTH)
-        if (!value) return
-        if (interests.some((i) => i.toLowerCase() === value.toLowerCase())) {
-            setInterestDraft('')
-            return
-        }
-        if (interests.length >= MAX_INTERESTS) return
-        setInterests([...interests, value])
-        setInterestDraft('')
-    }
 
     const onSubmit = (e: React.FormEvent) => {
         e.preventDefault()
@@ -110,14 +135,22 @@ export function ProfileSetupPage() {
     // rule the client can decide on its own does.
     const canSubmit = !localError && !isPending && !filing
 
+    // `availability` is keyed on the debounced handle, so for the 400ms after
+    // each keystroke it still holds the previous value's answer. Letting it
+    // speak in that window means the line under the field reads "Available"
+    // about a handle that has never been checked.
+    const checkPending = debounced !== handle
+
     let handleStatus: string | null = null
     let handleStatusTone = 'muted'
     if (serverError) {
         handleStatus = serverError
         handleStatusTone = 'stamp'
-    } else if (localError && handle.length > 0) {
+    } else if (handle.length === 0) {
+        handleStatus = null
+    } else if (localError) {
         handleStatus = localError
-    } else if (isChecking) {
+    } else if (isChecking || checkPending) {
         handleStatus = 'Checking…'
     } else if (availability && !availability.available) {
         handleStatus = availability.reason
@@ -198,6 +231,7 @@ export function ProfileSetupPage() {
                         <input
                             id="display-name"
                             value={displayName}
+                            maxLength={MAX_NAME_LENGTH}
                             onChange={(e) => setDisplayName(e.target.value)}
                             className="auth-input text-base"
                             style={{ fontFamily: 'var(--font-display)' }}
@@ -213,6 +247,10 @@ export function ProfileSetupPage() {
                             id="affiliation"
                             value={affiliation}
                             placeholder="University, lab, or company"
+                            // Matches app/schemas/profile.py. Without it the
+                            // server answers 422 for a long lab address and the
+                            // message lands under the handle, which was fine.
+                            maxLength={MAX_AFFILIATION_LENGTH}
                             onChange={(e) => setAffiliation(e.target.value)}
                             className="auth-input text-sm"
                         />
@@ -224,59 +262,12 @@ export function ProfileSetupPage() {
                         <label htmlFor="interests" className="auth-label">
                             Subjects
                         </label>
-                        {interests.length > 0 && (
-                            <ol className="flex flex-wrap gap-x-4 gap-y-1">
-                                {interests.map((interest, i) => (
-                                    <li
-                                        key={interest}
-                                        className="auth-callno text-xs flex items-center gap-1.5"
-                                    >
-                                        <span style={{ color: 'var(--ink-soft)' }}>
-                                            {i + 1}.
-                                        </span>
-                                        {interest}
-                                        <button
-                                            type="button"
-                                            aria-label={`Remove ${interest}`}
-                                            onClick={() =>
-                                                setInterests(
-                                                    interests.filter((x) => x !== interest),
-                                                )
-                                            }
-                                            style={{ color: 'var(--ink-soft)' }}
-                                            className="hover:opacity-70"
-                                        >
-                                            ×
-                                        </button>
-                                    </li>
-                                ))}
-                            </ol>
-                        )}
-                        {interests.length < MAX_INTERESTS && (
-                            <div className="auth-field auth-rule pb-1">
-                                <input
-                                    id="interests"
-                                    value={interestDraft}
-                                    placeholder="Add a subject"
-                                    maxLength={MAX_INTEREST_LENGTH}
-                                    onChange={(e) => setInterestDraft(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ',') {
-                                            e.preventDefault()
-                                            commitInterest()
-                                        } else if (
-                                            e.key === 'Backspace' &&
-                                            !interestDraft &&
-                                            interests.length
-                                        ) {
-                                            setInterests(interests.slice(0, -1))
-                                        }
-                                    }}
-                                    onBlur={commitInterest}
-                                    className="auth-input auth-callno text-xs"
-                                />
-                            </div>
-                        )}
+                        <SubjectsInput
+                            variant="card"
+                            inputId="interests"
+                            value={interests}
+                            onChange={setInterests}
+                        />
                     </div>
 
                     <button

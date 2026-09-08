@@ -3,12 +3,14 @@ import { useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/authStore'
 import { updateProfile } from '@/api/profile'
+import { ApiError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { SubjectsInput } from '@/components/SubjectsInput'
 
-const MAX_INTERESTS = 5
-const MAX_INTEREST_LENGTH = 40
+const MAX_NAME_LENGTH = 255
+const MAX_AFFILIATION_LENGTH = 200
 
 export function ProfileSection() {
     const user = useAuthStore((s) => s.user)
@@ -17,7 +19,6 @@ export function ProfileSection() {
     const [displayName, setDisplayName] = useState(user?.display_name ?? '')
     const [affiliation, setAffiliation] = useState(user?.affiliation ?? '')
     const [interests, setInterests] = useState<string[]>(user?.research_interests ?? [])
-    const [draft, setDraft] = useState('')
 
     const { mutate: save, isPending } = useMutation({
         mutationFn: updateProfile,
@@ -25,20 +26,16 @@ export function ProfileSection() {
             setUser(updated)
             toast.success('Profile saved')
         },
-        onError: () => toast.error('Could not save your profile. Try again.'),
+        // Show what the server actually objected to. A generic message here
+        // left a rejected field impossible to identify — see normalizeDetail
+        // in api/client.ts, which is what makes a 422 body readable.
+        onError: (err) =>
+            toast.error(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Could not save your profile. Try again.',
+            ),
     })
-
-    const commitInterest = () => {
-        const value = draft.trim().slice(0, MAX_INTEREST_LENGTH)
-        if (!value) return
-        if (interests.some((i) => i.toLowerCase() === value.toLowerCase())) {
-            setDraft('')
-            return
-        }
-        if (interests.length >= MAX_INTERESTS) return
-        setInterests([...interests, value])
-        setDraft('')
-    }
 
     return (
         <div className="space-y-3">
@@ -61,6 +58,7 @@ export function ProfileSection() {
                 <Input
                     id="profile-name"
                     value={displayName}
+                    maxLength={MAX_NAME_LENGTH}
                     onChange={(e) => setDisplayName(e.target.value)}
                 />
             </div>
@@ -76,6 +74,7 @@ export function ProfileSection() {
                     id="profile-affiliation"
                     value={affiliation}
                     placeholder="University, lab, or company"
+                    maxLength={MAX_AFFILIATION_LENGTH}
                     onChange={(e) => setAffiliation(e.target.value)}
                 />
             </div>
@@ -87,47 +86,12 @@ export function ProfileSection() {
                 >
                     Subjects
                 </Label>
-                {interests.length > 0 && (
-                    <ol className="flex flex-wrap gap-2 mb-1">
-                        {interests.map((interest, i) => (
-                            <li
-                                key={interest}
-                                className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-xs"
-                            >
-                                <span className="text-muted-foreground">{i + 1}.</span>
-                                {interest}
-                                <button
-                                    type="button"
-                                    aria-label={`Remove ${interest}`}
-                                    onClick={() =>
-                                        setInterests(interests.filter((x) => x !== interest))
-                                    }
-                                    className="text-muted-foreground hover:text-foreground"
-                                >
-                                    ×
-                                </button>
-                            </li>
-                        ))}
-                    </ol>
-                )}
-                {interests.length < MAX_INTERESTS && (
-                    <Input
-                        id="profile-interests"
-                        value={draft}
-                        placeholder="Add a subject"
-                        maxLength={MAX_INTEREST_LENGTH}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ',') {
-                                e.preventDefault()
-                                commitInterest()
-                            } else if (e.key === 'Backspace' && !draft && interests.length) {
-                                setInterests(interests.slice(0, -1))
-                            }
-                        }}
-                        onBlur={commitInterest}
-                    />
-                )}
+                <SubjectsInput
+                    variant="settings"
+                    inputId="profile-interests"
+                    value={interests}
+                    onChange={setInterests}
+                />
             </div>
 
             <Button

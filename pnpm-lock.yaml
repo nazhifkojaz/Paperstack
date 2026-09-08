@@ -23,9 +23,6 @@ importers:
       '@fontsource/courier-prime':
         specifier: ^5.3.0
         version: 5.3.0
-      '@fontsource/newsreader':
-        specifier: ^5.3.0
-        version: 5.3.0
       '@radix-ui/react-avatar':
         specifier: ^1.1.11
         version: 1.1.11(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -561,9 +558,6 @@ packages:
 
   '@fontsource/courier-prime@5.3.0':
     resolution: {integrity: sha512-KIi1k4VG1Wv+/CGpb1AUpLkUuOAQA6zmvthqxOZGN0AV8BEgQgbK7qAtquv14zsBJAY1bb5BHIEbWVFLgENh0w==}
-
-  '@fontsource/newsreader@5.3.0':
-    resolution: {integrity: sha512-AFR6ZKY89GNL+9qBI2P2+66NhD5bhOj/v6fsLnFYLM4E0JnMB1yKb+Ro8cA64i1hwAWoBfTq5CHJGWH1toLDkw==}
 
   '@humanfs/core@0.19.1':
     resolution: {integrity: sha512-5DyQ4+1JEUzejeK1JGICcideyfUbGixgS9jNgex5nqkW+cY7WZhxBigmieN5Qnw9ZosSNVC9KQKyb+GUaGyKUA==}
@@ -3367,8 +3361,6 @@ snapshots:
   '@fontsource-variable/newsreader@5.3.0': {}
 
   '@fontsource/courier-prime@5.3.0': {}
-
-  '@fontsource/newsreader@5.3.0': {}
 
   '@humanfs/core@0.19.1': {}
 
