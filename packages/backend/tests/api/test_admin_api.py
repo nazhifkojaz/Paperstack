@@ -94,6 +94,7 @@ class TestAuthorization:
         for method, path in [
             ("get", "/v1/admin/models"),
             ("post", "/v1/admin/models"),
+            ("get", "/v1/admin/upstream-models/opencode"),
             ("get", "/v1/admin/tiers"),
             ("patch", "/v1/admin/tiers"),
             ("get", "/v1/admin/users"),
@@ -980,3 +981,67 @@ class TestClaudeRepoint:
         }
         assert listed["paper-fast-x"] is False
         assert listed["paper-new-default"] is True
+
+
+@pytest.mark.asyncio
+class TestUpstreamModels:
+    """The provider listings behind the console's model pickers."""
+
+    @pytest.fixture
+    def listing(self, monkeypatch):
+        from app.api import deps
+        from app.services.upstream_models_service import UpstreamListing, UpstreamModel
+
+        seen = []
+
+        async def fake_list(provider, client):
+            seen.append(provider)
+            if provider == "anthropic":
+                return UpstreamListing([], "ANTHROPIC_API_KEY isn't set on the server.")
+            return UpstreamListing(
+                [UpstreamModel("glm-5.3"), UpstreamModel("old", "Old", deprecated=True)]
+            )
+
+        async def no_client():
+            yield None
+
+        monkeypatch.setattr(
+            "app.api.routes.admin_models.list_upstream_models", fake_list
+        )
+        app.dependency_overrides[deps.get_llm_http_client] = no_client
+        return seen
+
+    async def test_opencode_listing_names_the_global_fallback(
+        self, admin_api, listing, monkeypatch
+    ):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "deepseek-v4-flash")
+        resp = await admin_api.get("/v1/admin/upstream-models/opencode")
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "provider": "opencode",
+            "models": [
+                {"id": "glm-5.3", "name": None, "deprecated": False},
+                {"id": "old", "name": "Old", "deprecated": True},
+            ],
+            "error": None,
+            "global_fallback": "deepseek-v4-flash",
+        }
+
+    async def test_a_provider_error_is_a_200_with_the_reason(self, admin_api, listing):
+        resp = await admin_api.get("/v1/admin/upstream-models/anthropic")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["models"] == []
+        assert body["error"] == "ANTHROPIC_API_KEY isn't set on the server."
+        # The global fallback is an OpenCode model; it means nothing here.
+        assert body["global_fallback"] is None
+
+    async def test_unknown_provider_is_rejected(self, admin_api, listing):
+        resp = await admin_api.get("/v1/admin/upstream-models/bedrock")
+
+        assert resp.status_code == 422
+        assert listing == []

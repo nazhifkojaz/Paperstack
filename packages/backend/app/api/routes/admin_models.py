@@ -13,13 +13,15 @@ up in the console while the running app keeps serving the previous catalog.
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, require_admin
+from app.api.deps import get_db, get_llm_http_client, require_admin
 from app.core.config import settings
 from app.db.models import LLMModelConfig, User, UserLLMPreferences
 from app.middleware.rate_limit import limiter
@@ -29,6 +31,8 @@ from app.schemas.admin import (
     AdminModelReorder,
     AdminModelResponse,
     AdminModelUpdate,
+    UpstreamModelEntry,
+    UpstreamModelListResponse,
 )
 from app.services.audit_service import model_snapshot, record_admin_action
 from app.services.config_service import (
@@ -36,6 +40,7 @@ from app.services.config_service import (
     config_service,
     pool_providers,
 )
+from app.services.upstream_models_service import list_upstream_models
 
 router = APIRouter()
 
@@ -149,6 +154,34 @@ async def list_models(
     )
     return AdminModelListResponse(
         models=[AdminModelResponse.model_validate(r) for r in rows]
+    )
+
+
+@router.get("/upstream-models/{provider}", response_model=UpstreamModelListResponse)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def list_upstream(
+    request: Request,
+    provider: Literal["opencode", "anthropic", "openrouter"],
+    # Before the client, so a non-admin is refused before anything else runs.
+    _: User = Depends(require_admin),
+    http_client: httpx.AsyncClient = Depends(get_llm_http_client),
+):
+    """The models a provider says it serves, for the console's pickers.
+
+    A provider that can't be reached yields an empty list and an ``error``,
+    never a failed request: the console still lets the operator type an id.
+    """
+    listing = await list_upstream_models(provider, http_client)
+    return UpstreamModelListResponse(
+        provider=provider,
+        models=[
+            UpstreamModelEntry(id=m.id, name=m.name, deprecated=m.deprecated)
+            for m in listing.models
+        ],
+        error=listing.error,
+        global_fallback=settings.OPENCODE_FALLBACK_MODEL
+        if provider == "opencode"
+        else None,
     )
 
 

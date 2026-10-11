@@ -40,6 +40,22 @@ class AdminModelListResponse(BaseModel):
     models: list[AdminModelResponse]
 
 
+class UpstreamModelEntry(BaseModel):
+    id: str
+    name: Optional[str] = None
+    deprecated: bool = False
+
+
+class UpstreamModelListResponse(BaseModel):
+    provider: Literal["opencode", "anthropic", "openrouter"]
+    models: list[UpstreamModelEntry]
+    # Why the list is empty, when it is. The console still accepts a typed id.
+    error: Optional[str] = None
+    # OpenCode only: the model every row without its own fallback_model
+    # retries on (settings.OPENCODE_FALLBACK_MODEL).
+    global_fallback: Optional[str] = None
+
+
 # The credit_multiplier column is Numeric(6, 2) with a `> 0` check, so the
 # usable range is 0.01 to 9999.99. A bare `gt=0` lets 0.001 through, where
 # Postgres rounds it to 0.00 and trips the check, and lets 10000 through into
