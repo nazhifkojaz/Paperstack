@@ -37,6 +37,9 @@ def _model_entry(
         # Provider-side id to actually send. None means ``id`` is already the
         # provider's own spelling.
         "upstream_model": upstream_model,
+        # OpenCode model to retry on when this one's provider fails; None means
+        # settings.OPENCODE_FALLBACK_MODEL. Only the database sets it today.
+        "fallback_model": None,
         # Weight on (input + output) tokens when charging the credit budget.
         "credit_multiplier": credit_multiplier,
     }

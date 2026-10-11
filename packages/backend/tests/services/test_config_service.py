@@ -45,6 +45,7 @@ async def _add_model(db, **overrides):
         is_provider_default=overrides.get("is_provider_default", False),
         supports_tools=overrides.get("supports_tools", False),
         upstream_model=overrides.get("upstream_model"),
+        fallback_model=overrides.get("fallback_model"),
         credit_multiplier=overrides.get("credit_multiplier", 1.0),
     )
     db.add(row)
@@ -199,6 +200,43 @@ class TestProviderDefaults:
         await config_service.refresh(db_session)
 
         assert config_service.default_model_for("opencode") == "vendor/still-on"
+
+
+@pytest.mark.asyncio
+class TestAppKeyPool:
+    """OpenCode and Claude rows are one pool: re-pointing a row between them
+    must not move the default or orphan anyone's preference."""
+
+    async def test_default_moved_to_claude_is_still_the_app_key_default(
+        self, config_service, db_session
+    ):
+        await db_session.execute(delete(LLMModelConfig))
+        # Inserting provider='anthropic' at all exercises the ORM CHECK the
+        # test schema is built from (create_all), not just the migration's.
+        await _add_model(
+            db_session,
+            model_id="paper-fast",
+            provider="anthropic",
+            upstream_model="claude-haiku-5-5",
+            fallback_model="deepseek-v4-flash",
+            is_provider_default=True,
+        )
+        await _add_model(db_session, model_id="paper-balanced", provider="opencode")
+        await config_service.refresh(db_session)
+
+        assert config_service.default_model_for("opencode") == "paper-fast"
+        assert config_service.app_model_ids() == {"paper-fast", "paper-balanced"}
+        assert config_service.opencode_model_ids() == {"paper-balanced"}
+        assert config_service.provider_for("paper-fast") == "anthropic"
+        assert config_service.fallback_model_for("paper-fast") == "deepseek-v4-flash"
+        assert config_service.fallback_model_for("paper-balanced") is None
+
+    async def test_unknown_ids_have_no_provider_or_fallback(self, config_service):
+        assert config_service.provider_for("ox-alpha-free") is None
+        assert config_service.fallback_model_for(None) is None
+
+    async def test_byok_rows_stay_out_of_the_app_pool(self, config_service):
+        assert not (config_service.app_model_ids() & config_service.byok_model_ids())
 
 
 @pytest.mark.asyncio

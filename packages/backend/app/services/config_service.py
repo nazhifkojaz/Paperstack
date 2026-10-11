@@ -56,6 +56,21 @@ CACHE_TTL_SECONDS = 60.0
 # plus the fields only the database carries.
 _FALLBACK_PROVIDER_FOR_BYOK = {False: "opencode", True: "openrouter"}
 
+# Providers served on our own keys. They form one pool: a user in app-key mode
+# may hold a preference for any of them, and the app-key default is chosen
+# from all of them. That is what lets an admin move PaperFast from OpenCode to
+# Claude without the default, the one-default rule, or any saved preference
+# noticing — the same promise a branded alias already makes for re-pointing
+# between models of one provider.
+APP_KEY_PROVIDERS = frozenset({"opencode", "anthropic"})
+
+
+def pool_providers(provider: str) -> frozenset[str]:
+    """Every provider in the same key pool as ``provider``."""
+    if provider in APP_KEY_PROVIDERS:
+        return APP_KEY_PROVIDERS
+    return frozenset({provider})
+
 
 def _fallback_catalog() -> list[ModelEntry]:
     """Built-in catalog in the same shape a database row produces."""
@@ -90,6 +105,7 @@ def _row_to_entry(row: LLMModelConfig) -> ModelEntry:
         "requires_byok": row.requires_byok,
         "supports_tools": row.supports_tools,
         "upstream_model": row.upstream_model,
+        "fallback_model": row.fallback_model,
         # Numeric(6,2) arrives as Decimal; the charge path wants a plain float.
         "credit_multiplier": float(row.credit_multiplier),
         "provider": row.provider,
@@ -298,6 +314,14 @@ class ConfigService:
     def openrouter_model_ids(self) -> frozenset[str]:
         return self.model_ids_for_provider("openrouter")
 
+    def app_model_ids(self) -> frozenset[str]:
+        """Models served on our keys, whichever provider currently serves them."""
+        return frozenset(
+            str(m["id"])
+            for m in self.models()
+            if m.get("provider") in APP_KEY_PROVIDERS
+        )
+
     def byok_model_ids(self) -> frozenset[str]:
         """Models that can only be served with the user's own key."""
         return frozenset(str(m["id"]) for m in self.models() if m.get("requires_byok"))
@@ -347,6 +371,20 @@ class ConfigService:
         upstream = self._entry(model_id, "upstream_model")
         return str(upstream) if upstream else model_id
 
+    def provider_for(self, model_id: str | None) -> str | None:
+        """Which provider serves a catalog id; None for ids with no row.
+
+        Disabled rows are included for the same reason as upstream_model_for:
+        a call already in flight must still reach the right provider.
+        """
+        provider = self._entry(model_id, "provider")
+        return str(provider) if provider else None
+
+    def fallback_model_for(self, model_id: str | None) -> str | None:
+        """OpenCode upstream to retry a catalog id on, or None for the global one."""
+        fallback = self._entry(model_id, "fallback_model")
+        return str(fallback) if fallback else None
+
     def credit_multiplier_for(self, model_id: str | None) -> float:
         """Credit weight for a model id; 1.0 when the catalog has no opinion.
 
@@ -375,15 +413,20 @@ class ConfigService:
         held *out* of the selectable catalog. Ranking the catalog first would
         silently promote the first BYOK entry — a paid frontier model — to the
         default for every BYOK user who never picked one.
+
+        Candidates come from the provider's whole key pool: once PaperFast is
+        served by Claude it is still the app-key default, asked for as
+        ``default_model_for("opencode")`` by every call site.
         """
-        candidates = [m for m in self.models() if m.get("provider") == provider]
+        pool = pool_providers(provider)
+        candidates = [m for m in self.models() if m.get("provider") in pool]
         for model in candidates:
             if model.get("is_provider_default"):
                 return str(model["id"])
 
         builtin = (
             FALLBACK_DEFAULT_OPENCODE_MODEL
-            if provider == "opencode"
+            if provider in APP_KEY_PROVIDERS
             else FALLBACK_DEFAULT_OPENROUTER_MODEL
         )
         if provider == "openrouter" or any(str(m["id"]) == builtin for m in candidates):

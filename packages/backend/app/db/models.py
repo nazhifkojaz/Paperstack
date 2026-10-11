@@ -135,7 +135,7 @@ class LLMModelConfig(Base):
     __tablename__ = "llm_models"
     __table_args__ = (
         CheckConstraint(
-            "provider IN ('opencode', 'openrouter')",
+            "provider IN ('opencode', 'openrouter', 'anthropic')",
             name="ck_llm_models_provider",
         ),
         CheckConstraint("min_tier IN ('free', 'paid')", name="ck_llm_models_min_tier"),
@@ -153,6 +153,12 @@ class LLMModelConfig(Base):
     # sent upstream as-is; a value makes model_id a branded alias (the Paper*
     # models), re-pointable from /admin without touching user preferences.
     upstream_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # App-key rows only: the OpenCode upstream to retry on when this row's own
+    # provider can't answer — Claude's monthly pool running dry, an outage, a
+    # refusal. Null means settings.OPENCODE_FALLBACK_MODEL.
+    fallback_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # 'opencode' and 'anthropic' are served on our keys (the app-key pool);
+    # 'openrouter' is the user's own key. See config_service.APP_KEY_PROVIDERS.
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(
