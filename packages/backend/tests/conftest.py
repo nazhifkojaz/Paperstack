@@ -537,3 +537,42 @@ def set_test_env_vars(monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", None)
     monkeypatch.setattr(settings, "OPENCODE_API_KEY", None)
+    # A key in a developer's local .env would otherwise reach the process-wide
+    # Claude client; tests that exercise Claude inject a stub client instead.
+    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", None)
+    from app.core import anthropic_client
+
+    monkeypatch.setattr(anthropic_client, "_client", None)
+
+
+@pytest.fixture
+def claude_catalog(monkeypatch):
+    """The Claude rollout catalog, cached on the process-wide config_service.
+
+    PaperFast served by Haiku 5.5 (every tier), PaperSmart by Sonnet 5.5
+    (paid tier only), each falling back to the OpenCode model it used to be.
+    Returns the entries so a test can tweak one in place.
+    """
+    from app.core.config import settings
+    from app.services.config_service import _fallback_catalog, config_service
+
+    entries = []
+    for entry in _fallback_catalog():
+        entry = dict(entry)
+        if entry["id"] == "paper-fast":
+            entry.update(
+                provider="anthropic",
+                upstream_model="claude-haiku-5-5",
+                fallback_model="deepseek-v4-flash",
+            )
+        elif entry["id"] == "paper-smart":
+            entry.update(
+                provider="anthropic",
+                upstream_model="claude-sonnet-5-5",
+                fallback_model="glm-5.3",
+                min_tier="paid",
+            )
+        entries.append(entry)
+    monkeypatch.setattr(config_service, "_models", entries)
+    monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "ox-alpha-free")
+    return entries

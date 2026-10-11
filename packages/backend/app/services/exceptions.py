@@ -20,6 +20,27 @@ class LLMProviderError(Exception):
         )
 
 
+class LLMRefusalError(LLMProviderError):
+    """The model declined the request (``stop_reason: "refusal"``).
+
+    An HTTP 200 carrying no answer, so it is recorded with status 200. Claude's
+    safety classifiers decline in categories such as ``frontier_llm`` — which a
+    paper about training language models can trip — so a refusal is something
+    to fall back from, not a bug.
+    """
+
+    def __init__(self, provider: str, category: str | None = None):
+        self.category = category
+        super().__init__(provider, 200, f"refused ({category or 'uncategorised'})")
+
+
+class AnthropicUnavailableError(LLMProviderError):
+    """A catalog row routes to Claude but no ANTHROPIC_API_KEY is configured."""
+
+    def __init__(self) -> None:
+        super().__init__("anthropic", 0, "ANTHROPIC_API_KEY is not configured")
+
+
 class EmbeddingError(Exception):
     def __init__(self, message: str):
         self.message = message

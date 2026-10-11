@@ -9,11 +9,19 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable, Optional
 
+import anthropic
 import httpx
 
+from app.core.anthropic_client import get_anthropic_client
 from app.schemas.types import ChatMessageDict, HighlightDict
-from app.services.config_service import config_service
-from app.services.exceptions import LLMRateLimitError, LLMProviderError
+from app.services import anthropic_adapter
+from app.services.config_service import APP_KEY_PROVIDERS, config_service
+from app.services.exceptions import (
+    AnthropicUnavailableError,
+    LLMProviderError,
+    LLMRateLimitError,
+    LLMRefusalError,
+)
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -54,6 +62,146 @@ def resolve_opencode_model(model: str | None) -> tuple[str, str, str | None]:
     alias = model or default_model_for("opencode")
     upstream = config_service.upstream_model_for(alias)
     return alias, upstream, (alias if alias != upstream else None)
+
+
+@dataclass(frozen=True)
+class AppModelRoute:
+    """Where an app-key model id is served, and where it falls back to."""
+
+    alias: str
+    # 'opencode' or 'anthropic' — whichever provider the catalog row names.
+    provider: str
+    upstream: str
+    # The branded id when it differs from the upstream (telemetry, pricing).
+    alias_used: str | None
+    # OpenCode upstream to retry on when ``provider`` can't answer. None means
+    # settings.OPENCODE_FALLBACK_MODEL.
+    fallback: str | None
+
+
+def resolve_app_model(model: str | None) -> AppModelRoute:
+    """Resolve an app-key model id to its provider, upstream, and fallback.
+
+    Extends ``resolve_opencode_model`` from "which model" to "which provider":
+    the catalog row decides both, so moving PaperFast from OpenCode to Claude
+    is an /admin edit, like moving it between two OpenCode models already is.
+    Ids with no catalog row — the raw fallback targets — are OpenCode's.
+    """
+    alias, upstream, alias_used = resolve_opencode_model(model)
+    provider = config_service.provider_for(alias)
+    if provider not in APP_KEY_PROVIDERS:
+        provider = "opencode"
+    return AppModelRoute(
+        alias=alias,
+        provider=provider,
+        upstream=upstream,
+        alias_used=alias_used,
+        fallback=config_service.fallback_model_for(alias),
+    )
+
+
+def _ladder_fallback(route: AppModelRoute) -> str | None:
+    """The model the OpenCode ladder retries on when its first attempt fails.
+
+    An OpenCode row's own ``fallback_model`` wins over the global one. After a
+    Claude hop the first OpenCode attempt already *was* the row's fallback, so
+    the next step down is the global ``OPENCODE_FALLBACK_MODEL``.
+    """
+    if route.provider == "opencode" and route.fallback:
+        return route.fallback
+    return settings.OPENCODE_FALLBACK_MODEL
+
+
+# --- Claude request shape -------------------------------------------------
+#
+# The Claude path targets the 5.x models: adaptive thinking (on by default),
+# effort as the depth control, and no sampling params — Haiku 5.5 and Sonnet
+# 5.5 return 400 on a non-default temperature, which every other path sends.
+
+# Room for adaptive thinking as well as the reply; thinking counts toward it.
+_ANTHROPIC_MAX_TOKENS = 16_000
+
+# Lets a tool round replay thinking blocks after the agent loop has blanked an
+# old tool output. Accounts created on or after 2026-08-31 — any Console org
+# made to claim the plan's credits — otherwise get a 400 for that history edit;
+# with "drop_block" the API drops the invalidated reasoning instead.
+_THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+
+# Server-side refusal rescue: a decline in a covered category (frontier_llm,
+# cyber) is retried on another Claude model inside the same call, before our
+# own OpenCode fallback is needed. Haiku 5.5 has none, and rejects the field.
+_SERVER_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+_SERVER_FALLBACK_MODELS = frozenset(
+    {"claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1"}
+)
+
+
+def _anthropic_options(
+    upstream: str, *, tool_round: bool
+) -> tuple[list[str], dict[str, Any]]:
+    """Beta flags and extra params for one Claude request."""
+    betas: list[str] = []
+    extras: dict[str, Any] = {}
+    if tool_round:
+        betas.append(_THINKING_BINDING_BETA)
+        extras["thinking"] = {
+            "type": "adaptive",
+            "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+        }
+    if upstream in _SERVER_FALLBACK_MODELS:
+        betas.append(_SERVER_FALLBACK_BETA)
+        extras["fallbacks"] = "default"
+    return betas, extras
+
+
+def _anthropic_error(exc: anthropic.APIError) -> LLMProviderError | LLMRateLimitError:
+    """Translate an SDK error into the domain exceptions every caller handles."""
+    if isinstance(exc, anthropic.APIStatusError):
+        if exc.status_code == 429:
+            return LLMRateLimitError("anthropic")
+        kind = getattr(exc, "type", None) or "error"
+        return LLMProviderError(
+            "anthropic", exc.status_code, f"{kind}: {exc.message}"[:300]
+        )
+    return LLMProviderError("anthropic", 0, str(exc)[:300])
+
+
+def _raise_on_refusal(message: Any) -> None:
+    if getattr(message, "stop_reason", None) == "refusal":
+        details = getattr(message, "stop_details", None)
+        raise LLMRefusalError("anthropic", getattr(details, "category", None))
+
+
+def _anthropic_usage(usage: Any) -> TokenUsage | None:
+    if usage is None:
+        return None
+    return TokenUsage(*anthropic_adapter.usage_counts(usage))
+
+
+_POOL_EXHAUSTED_MARKERS = ("billing_error", "credit balance", "usage limit")
+
+
+def _describe_anthropic_failure(exc: Exception) -> tuple[int, str]:
+    """(log level, reason) for leaving Claude.
+
+    The fallback is silent to users, so the log is the only place a broken
+    Claude path shows up: anything that looks like our own request being wrong
+    is an ERROR, while the pool running dry and transient outages are expected
+    weather.
+    """
+    if isinstance(exc, AnthropicUnavailableError):
+        return logging.WARNING, "ANTHROPIC_API_KEY is not configured"
+    if isinstance(exc, LLMRefusalError):
+        return logging.WARNING, f"Claude declined ({exc.category or 'uncategorised'})"
+    if isinstance(exc, LLMRateLimitError):
+        return logging.WARNING, "Claude rate limit"
+    status = getattr(exc, "status_code", 0)
+    text = str(exc).lower()
+    if status == 402 or any(marker in text for marker in _POOL_EXHAUSTED_MARKERS):
+        return logging.WARNING, "Claude credit pool exhausted or spend limit reached"
+    if status == 0 or status >= 500:
+        return logging.WARNING, "Claude unavailable"
+    return logging.ERROR, "Claude rejected the request (payload or configuration bug?)"
 
 
 CATEGORY_DEFINITIONS = {
@@ -475,8 +623,16 @@ class LLMService:
     Requires a shared httpx.AsyncClient for connection pooling.
     """
 
-    def __init__(self, http_client: Optional[httpx.AsyncClient] = None):
+    def __init__(
+        self,
+        http_client: Optional[httpx.AsyncClient] = None,
+        anthropic_client: Optional[anthropic.AsyncAnthropic] = None,
+    ):
         self._client = http_client
+        # Claude has its own client: the SDK runs on httpx2 and cannot share
+        # the pooled httpx client above. None means the process-wide one from
+        # app.core.anthropic_client; tests pass a stub.
+        self._anthropic_client = anthropic_client
         self.last_reasoning_trace: str | None = None
         # Token usage from the last non-streaming / streaming call, mirroring
         # the last_reasoning_trace pattern: set on success, cleared on
@@ -494,11 +650,48 @@ class LLMService:
         # what went on the wire. None for unaliased models and for the
         # fallback retry, whose target has no catalog row.
         self.last_model_alias: str | None = None
+        # Provider that actually answered the last call. Call sites pass the
+        # key path they resolved ('opencode' for our key), but an app-key alias
+        # may be served by Claude — or by OpenCode after Claude fell back — so
+        # telemetry reads this instead. See usage_service.effective_provider.
+        self.last_provider: str | None = None
 
     def _require_client(self) -> httpx.AsyncClient:
         if self._client is None:
             raise RuntimeError("LLMService requires a shared HTTP client")
         return self._client
+
+    def _require_anthropic(self) -> anthropic.AsyncAnthropic:
+        client = self._anthropic_client or get_anthropic_client()
+        if client is None:
+            raise AnthropicUnavailableError()
+        return client
+
+    def _reset_last_call(self) -> None:
+        self.last_model = None
+        self.last_model_alias = None
+        self.last_provider = None
+
+    def _leave_anthropic(self, route: AppModelRoute, exc: Exception, what: str) -> str:
+        """Log why Claude couldn't serve ``route`` and name the OpenCode target.
+
+        Raises the original failure when there is nowhere to fall back to.
+        """
+        level, reason = _describe_anthropic_failure(exc)
+        target = route.fallback or settings.OPENCODE_FALLBACK_MODEL
+        logger.log(
+            level,
+            "Leaving Claude for %s on %s (%s): %s — %s; serving fallback %s",
+            what,
+            route.alias,
+            route.upstream,
+            reason,
+            exc,
+            target or "none",
+        )
+        if not target:
+            raise exc
+        return target
 
     def _handle_http_error(self, exc: httpx.HTTPStatusError, provider: str) -> None:
         """Translate httpx HTTP errors into domain exceptions."""
@@ -565,6 +758,7 @@ class LLMService:
         model = model or default_model_for("openrouter")
         self.last_model = model
         self.last_model_alias = None
+        self.last_provider = "openrouter"
         logger.info(
             "Calling OpenRouter %s (prompt: %d chars, reasoning: %s)",
             model,
@@ -660,6 +854,7 @@ class LLMService:
         alias, upstream, alias_used = resolve_opencode_model(model)
         self.last_model = upstream
         self.last_model_alias = alias_used
+        self.last_provider = "opencode"
         logger.info(
             "Calling OpenCode %s (prompt: %d chars)",
             f"{alias} -> {upstream}" if alias_used else upstream,
@@ -684,6 +879,144 @@ class LLMService:
         logger.info("OpenCode responded successfully")
         return result
 
+    # --- Claude (app-key aliases whose catalog row says 'anthropic') ---
+
+    def _start_anthropic(self, route: AppModelRoute) -> anthropic.AsyncAnthropic:
+        """Attribute the call to Claude up front, then hand back the client.
+
+        Attribution comes first so a failure is still recorded against the
+        model that failed; a successful call overwrites ``last_model`` with
+        the id the response names (a server-side rescue answers as another
+        Claude model).
+        """
+        self.last_model = route.upstream
+        self.last_model_alias = route.alias_used
+        self.last_provider = "anthropic"
+        self.last_reasoning_trace = None
+        return self._require_anthropic()
+
+    async def call_anthropic(
+        self, system_prompt: str, user_prompt: str, route: AppModelRoute
+    ) -> str:
+        """One-shot Claude call; returns the reply text."""
+        self.last_usage = None
+        client = self._start_anthropic(route)
+        betas, extras = _anthropic_options(route.upstream, tool_round=False)
+        params: dict[str, Any] = {
+            "model": route.upstream,
+            "max_tokens": _ANTHROPIC_MAX_TOKENS,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+            "output_config": {"effort": settings.ANTHROPIC_EFFORT},
+            **extras,
+        }
+        logger.info(
+            "Calling Claude %s -> %s (prompt: %d chars)",
+            route.alias,
+            route.upstream,
+            len(user_prompt),
+        )
+        try:
+            if betas:
+                response = await client.beta.messages.create(betas=betas, **params)
+            else:
+                response = await client.messages.create(**params)
+        except anthropic.APIError as exc:
+            raise _anthropic_error(exc) from exc
+        _raise_on_refusal(response)
+        self.last_model = response.model or route.upstream
+        self.last_usage = _anthropic_usage(response.usage)
+        return anthropic_adapter.response_text(response.content)
+
+    async def _call_anthropic_with_tools(
+        self,
+        *,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        tools: list[dict],
+        route: AppModelRoute,
+    ) -> ToolCallResponse:
+        """One agent round on Claude, translated to the shared response shape.
+
+        The returned ``raw_message`` carries Claude's native blocks, thinking
+        included, so the loop's verbatim echo replays them on the next round.
+        Prompt caching is on: system and tools are identical every round, so
+        from round two the prefix is read from cache at a tenth of the price.
+        """
+        self.last_usage = None
+        client = self._start_anthropic(route)
+        betas, extras = _anthropic_options(route.upstream, tool_round=True)
+        try:
+            response = await client.beta.messages.create(
+                betas=betas,
+                model=route.upstream,
+                max_tokens=_ANTHROPIC_MAX_TOKENS,
+                system=system_prompt,
+                messages=anthropic_adapter.to_anthropic_messages(messages),
+                tools=anthropic_adapter.to_anthropic_tools(tools),
+                tool_choice={"type": "auto"},
+                output_config={"effort": settings.ANTHROPIC_AGENT_EFFORT},
+                cache_control={"type": "ephemeral"},
+                **extras,
+            )
+        except anthropic.APIError as exc:
+            raise _anthropic_error(exc) from exc
+        _raise_on_refusal(response)
+        self.last_model = response.model or route.upstream
+        self.last_usage = _anthropic_usage(response.usage)
+        parsed = anthropic_adapter.parse_tool_round(response.content)
+        return ToolCallResponse(
+            content=parsed.text,
+            tool_calls=[
+                ToolCall(id=call_id, name=name, arguments=arguments)
+                for call_id, name, arguments in parsed.tool_calls
+            ],
+            raw_message=parsed.raw_message,
+        )
+
+    async def stream_anthropic(
+        self,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        route: AppModelRoute,
+    ) -> AsyncIterator[str]:
+        """Stream a Claude reply as text deltas.
+
+        A refusal that arrives before any text raises LLMRefusalError at the
+        first ``anext`` — the point where the dispatcher can still fall back.
+        After text has been sent, a refusal just ends the stream.
+        """
+        self.last_stream_usage = None
+        client = self._start_anthropic(route)
+        betas, extras = _anthropic_options(route.upstream, tool_round=False)
+        params: dict[str, Any] = {
+            "model": route.upstream,
+            "max_tokens": _ANTHROPIC_MAX_TOKENS,
+            "system": system_prompt,
+            "messages": anthropic_adapter.to_anthropic_messages(messages),
+            "output_config": {"effort": settings.ANTHROPIC_EFFORT},
+            **extras,
+        }
+        manager = (
+            client.beta.messages.stream(betas=betas, **params)
+            if betas
+            else client.messages.stream(**params)
+        )
+        sent_text = False
+        try:
+            async with manager as stream:
+                async for text in stream.text_stream:
+                    if text:
+                        sent_text = True
+                        yield text
+                final = await stream.get_final_message()
+        except anthropic.APIError as exc:
+            raise _anthropic_error(exc) from exc
+        self.last_model = final.model or route.upstream
+        self.last_stream_usage = _anthropic_usage(final.usage)
+        if not sent_text:
+            _raise_on_refusal(final)
+
     async def call_llm(
         self,
         provider: str,
@@ -699,9 +1032,14 @@ class LLMService:
         reasoning_effort only applies on the OpenRouter path. OpenCode calls
         retry once on settings.OPENCODE_FALLBACK_MODEL when rate-limited,
         timed out, or 5xxed.
+
+        ``provider == "opencode"`` is the in-house key path, not the wire: an
+        alias whose catalog row says 'anthropic' is served by Claude, and any
+        Claude failure — an outage, a refusal, the monthly pool running dry —
+        moves the call to the alias's OpenCode fallback and on into the usual
+        OpenCode ladder. Users always get an answer; the log says why.
         """
-        self.last_model = None
-        self.last_model_alias = None
+        self._reset_last_call()
         if provider == "openrouter":
             return await self.call_openrouter(
                 system_prompt,
@@ -711,6 +1049,12 @@ class LLMService:
                 reasoning_effort=reasoning_effort,
             )
         if provider == "opencode":
+            route = resolve_app_model(model)
+            if route.provider == "anthropic":
+                try:
+                    return await self.call_anthropic(system_prompt, user_prompt, route)
+                except (LLMRateLimitError, LLMProviderError) as exc:
+                    model = self._leave_anthropic(route, exc, "call")
             primary, primary_upstream, _ = resolve_opencode_model(model)
             try:
                 return await self.call_opencode(
@@ -721,7 +1065,7 @@ class LLMService:
                     session_id=session_id,
                 )
             except (LLMRateLimitError, LLMProviderError) as exc:
-                fallback = settings.OPENCODE_FALLBACK_MODEL
+                fallback = _ladder_fallback(route)
                 # Compared against the *upstream* id: an alias that already
                 # resolves to the fallback target would otherwise retry the
                 # identical request.
@@ -773,6 +1117,7 @@ class LLMService:
         """
         self.last_model = model
         self.last_model_alias = model_alias
+        self.last_provider = provider_name
         message = await self._call_provider(
             url=url,
             headers=(
@@ -784,7 +1129,9 @@ class LLMService:
                 "model": model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    *messages,
+                    # A round that fell back from Claude mid-loop still carries
+                    # Claude's native blocks on earlier assistant turns.
+                    *anthropic_adapter.strip_private_keys(messages),
                 ],
                 "temperature": 0.2,
                 "tools": tools,
@@ -814,10 +1161,13 @@ class LLMService:
         """Provider dispatch for non-streaming tool-calling rounds.
 
         OpenCode rounds retry once on settings.OPENCODE_FALLBACK_MODEL when
-        rate-limited, timed out, or 5xxed — same ladder as call_llm.
+        rate-limited, timed out, or 5xxed — same ladder as call_llm, including
+        the Claude hop in front of it for Claude-served aliases. A round that
+        falls back mid-loop leaves Claude's earlier turns in the history; the
+        OpenCode request strips their native blocks, and the next round tries
+        Claude again with them intact.
         """
-        self.last_model = None
-        self.last_model_alias = None
+        self._reset_last_call()
         if provider == "openrouter":
             return await self._call_chat_with_tools(
                 url=f"{OPENROUTER_BASE_URL}/chat/completions",
@@ -829,6 +1179,17 @@ class LLMService:
                 model=model or default_model_for("openrouter"),
             )
         if provider == "opencode":
+            route = resolve_app_model(model)
+            if route.provider == "anthropic":
+                try:
+                    return await self._call_anthropic_with_tools(
+                        system_prompt=system_prompt,
+                        messages=messages,
+                        tools=tools,
+                        route=route,
+                    )
+                except (LLMRateLimitError, LLMProviderError) as exc:
+                    model = self._leave_anthropic(route, exc, "tool round")
             primary, primary_upstream, alias_used = resolve_opencode_model(model)
             try:
                 return await self._call_chat_with_tools(
@@ -843,7 +1204,7 @@ class LLMService:
                     session_id=session_id,
                 )
             except (LLMRateLimitError, LLMProviderError) as exc:
-                fallback = settings.OPENCODE_FALLBACK_MODEL
+                fallback = _ladder_fallback(route)
                 if not (
                     fallback and fallback != primary_upstream and _should_fall_back(exc)
                 ):
@@ -915,12 +1276,14 @@ class LLMService:
         """Stream tokens from OpenRouter (OpenAI-compatible SSE)."""
         self.last_model = model or default_model_for("openrouter")
         self.last_model_alias = None
+        self.last_provider = "openrouter"
         async for token in self._stream_openai_compatible(
             url=f"{OPENROUTER_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             payload={
                 "model": model or default_model_for("openrouter"),
-                "messages": [{"role": "system", "content": system_prompt}] + messages,
+                "messages": [{"role": "system", "content": system_prompt}]
+                + anthropic_adapter.strip_private_keys(messages),
                 "temperature": 0.3,
                 "stream": True,
                 "stream_options": {"include_usage": True},
@@ -945,12 +1308,14 @@ class LLMService:
         _, upstream, alias_used = resolve_opencode_model(model)
         self.last_model = upstream
         self.last_model_alias = alias_used
+        self.last_provider = "opencode"
         return self._stream_openai_compatible(
             url=f"{OPENCODE_BASE_URL}/chat/completions",
             headers=_opencode_headers(api_key, session_id),
             payload={
                 "model": upstream,
-                "messages": [{"role": "system", "content": system_prompt}] + messages,
+                "messages": [{"role": "system", "content": system_prompt}]
+                + anthropic_adapter.strip_private_keys(messages),
                 "temperature": 0.3,
                 "stream": True,
                 "stream_options": {"include_usage": True},
@@ -972,10 +1337,11 @@ class LLMService:
         OpenCode streams that fail before the first token (rate limit,
         timeout, 5xx) are retried once on settings.OPENCODE_FALLBACK_MODEL.
         Mid-stream failures are not retried — tokens already reached the
-        client.
+        client. Claude-served aliases get the same rule one step earlier: a
+        failure before Claude's first token moves to the alias's OpenCode
+        fallback, and from there into the OpenCode ladder.
         """
-        self.last_model = None
-        self.last_model_alias = None
+        self._reset_last_call()
         if provider == "openrouter":
             async for token in self.stream_openrouter(
                 system_prompt,
@@ -988,6 +1354,21 @@ class LLMService:
         if provider != "opencode":
             raise ValueError(f"Unknown provider: {provider}")
 
+        route = resolve_app_model(model)
+        if route.provider == "anthropic":
+            claude = self.stream_anthropic(system_prompt, messages, route)
+            try:
+                first = await anext(claude)
+            except StopAsyncIteration:
+                return
+            except (LLMRateLimitError, LLMProviderError) as exc:
+                model = self._leave_anthropic(route, exc, "stream")
+            else:
+                yield first
+                async for token in claude:
+                    yield token
+                return
+
         primary, primary_upstream, _ = resolve_opencode_model(model)
         stream = self.stream_opencode(
             system_prompt, messages, api_key, model=primary, session_id=session_id
@@ -997,7 +1378,7 @@ class LLMService:
         except StopAsyncIteration:
             return
         except (LLMRateLimitError, LLMProviderError) as exc:
-            fallback = settings.OPENCODE_FALLBACK_MODEL
+            fallback = _ladder_fallback(route)
             if not (
                 fallback and fallback != primary_upstream and _should_fall_back(exc)
             ):

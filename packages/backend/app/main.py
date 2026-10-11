@@ -6,6 +6,7 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api import deps
 from app.core.config import settings
+from app.core.anthropic_client import close_anthropic_client
 from app.core.http_client import HTTPClientState
 from app.db.engine import SessionLocal
 from app.services.config_service import config_service, refresh_config_periodically
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await refresh_task
         await HTTPClientState.close_http_clients(app)
+        await close_anthropic_client()
 
 
 app = FastAPI(

@@ -63,6 +63,16 @@ class Settings(BaseSettings):
     # times out, or 5xxes. Ox Alpha is free on the Go plan, so it survives
     # dollar-cap exhaustion. None disables the fallback.
     OPENCODE_FALLBACK_MODEL: str | None = "ox-alpha-free"
+    # Claude, funded by the Max plan's monthly API credits. Serves any app-key
+    # catalog row whose provider is 'anthropic'; unset, those rows fall back to
+    # their OpenCode model. The spend ceiling is the Console workspace limit,
+    # not anything in this app.
+    ANTHROPIC_API_KEY: str | None = None
+    # Thinking depth for Claude: one-shot calls (chat replies, summaries,
+    # highlights) and agent tool rounds. Effort is the cost/latency lever on
+    # the 5.x models, which reject the sampling params the other paths send.
+    ANTHROPIC_EFFORT: str = "low"
+    ANTHROPIC_AGENT_EFFORT: str = "medium"
 
     # Auto-highlight rate limits
     RATE_LIMIT_AUTO_HIGHLIGHT_QUOTA: str = "30/minute"

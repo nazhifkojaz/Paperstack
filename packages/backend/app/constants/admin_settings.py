@@ -227,6 +227,21 @@ _SPECS: tuple[SettingSpec, ...] = (
         "Reasoning depth for OpenRouter calls.",
         choices=("low", "medium", "high"),
     ),
+    SettingSpec(
+        "ANTHROPIC_EFFORT",
+        "str",
+        "Claude effort",
+        "Thinking depth for one-shot Claude calls: chat replies, summaries, "
+        "highlights. Higher costs more credits and adds latency.",
+        choices=("low", "medium", "high"),
+    ),
+    SettingSpec(
+        "ANTHROPIC_AGENT_EFFORT",
+        "str",
+        "Claude agent effort",
+        "Thinking depth for Claude's agent tool rounds.",
+        choices=("low", "medium", "high"),
+    ),
     # --- Agent chat harness ---
     SettingSpec(
         "AGENT_CHAT_ENABLED",
