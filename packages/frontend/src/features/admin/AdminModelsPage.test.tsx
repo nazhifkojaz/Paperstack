@@ -1,18 +1,19 @@
 /**
  * Tests for the model catalog console.
  *
- * Pinned here: the table reads (each in-house row shows its serving chain and
- * flags ids the provider doesn't list) and the panel writes, as one PATCH of
+ * Pinned here: the table reads (each row shows its serving chain and flags ids
+ * the provider doesn't list, or refused) and the panel writes, as one PATCH of
  * only what changed. Picking a model from the other provider's group is the
  * provider move, carrying the old model over as the fallback; an id no list
- * has can still be typed; and new models are added from the same panel, an
- * OpenRouter one from OpenRouter's own catalog.
+ * has can still be typed; a refused model can't be picked until it's allowed
+ * again; and new models are added from the same panel. There is no OpenRouter
+ * section: users pick those from OpenRouter's own list.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { AdminModel, ModelProvider, UpstreamModelList } from '@/api/admin'
+import type { AdminModel, ListingProvider, UpstreamModel, UpstreamModelList } from '@/api/admin'
 
 vi.mock('@/api/admin', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/admin')>()),
@@ -20,6 +21,7 @@ vi.mock('@/api/admin', async (importOriginal) => ({
     fetchUpstreamModels: vi.fn(),
     updateAdminModel: vi.fn(),
     createAdminModel: vi.fn(),
+    allowUnsupportedModel: vi.fn(),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -33,7 +35,6 @@ function model(overrides: Partial<AdminModel> & Pick<AdminModel, 'id' | 'model_i
         provider: 'opencode',
         label: overrides.model_id,
         description: '',
-        requires_byok: false,
         enabled: true,
         min_tier: 'free',
         sort_order: 0,
@@ -65,22 +66,21 @@ const CATALOG: AdminModel[] = [
         credit_multiplier: 2,
         sort_order: 1,
     }),
-    model({
-        id: 'byok',
-        model_id: 'anthropic/claude-fable-5',
-        label: 'Claude Fable 5',
-        provider: 'openrouter',
-        requires_byok: true,
-    }),
 ]
 
-const LISTS: Record<ModelProvider, UpstreamModelList> = {
+function listed(id: string, extra: Partial<UpstreamModel> = {}): UpstreamModel {
+    return { id, name: null, deprecated: false, tools: null, unsupported: false, ...extra }
+}
+
+const LISTS: Partial<Record<ListingProvider, UpstreamModelList>> = {
     opencode: {
         provider: 'opencode',
         models: [
-            { id: 'deepseek-v4-flash', name: null, deprecated: false },
-            { id: 'deepseek-v4-pro', name: null, deprecated: false },
-            { id: 'glm-5.3', name: null, deprecated: false },
+            listed('deepseek-v4-flash'),
+            listed('deepseek-v4-pro'),
+            listed('glm-5.3'),
+            // OpenCode refused it over chat on our key.
+            listed('gpt-6-luna', { unsupported: true }),
         ],
         error: null,
         // Deliberately absent from the list above: the provider retired it.
@@ -89,18 +89,8 @@ const LISTS: Record<ModelProvider, UpstreamModelList> = {
     anthropic: {
         provider: 'anthropic',
         models: [
-            { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', deprecated: false },
-            { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', deprecated: false },
-        ],
-        error: null,
-        global_fallback: null,
-    },
-    openrouter: {
-        provider: 'openrouter',
-        models: [
-            { id: 'anthropic/claude-fable-5', name: 'Anthropic: Claude Fable 5', deprecated: false },
-            { id: 'openai/gpt-5.5', name: 'OpenAI: GPT-5.5', deprecated: false },
-            { id: 'qwen/qwen3.7-plus', name: 'Qwen: Qwen3.7 Plus', deprecated: false },
+            listed('claude-haiku-5-5', { name: 'Claude Haiku 5.5' }),
+            listed('claude-sonnet-5-5', { name: 'Claude Sonnet 5.5' }),
         ],
         error: null,
         global_fallback: null,
@@ -121,7 +111,7 @@ function renderPage() {
 /** Opens the panel for a row once the provider lists have loaded. */
 async function edit(label: string) {
     renderPage()
-    await screen.findByText('Not listed')
+    await screen.findAllByText('Not listed')
     fireEvent.click(screen.getByRole('button', { name: `Edit ${label}` }))
     return screen.getByRole('dialog', { name: `Edit ${label}` })
 }
@@ -137,7 +127,9 @@ function save(panel: HTMLElement, name = 'Save changes') {
 
 beforeEach(() => {
     vi.mocked(admin.fetchAdminModels).mockResolvedValue(CATALOG)
-    vi.mocked(admin.fetchUpstreamModels).mockImplementation(async (p) => LISTS[p])
+    vi.mocked(admin.fetchUpstreamModels).mockImplementation(async (p) => LISTS[p]!)
+    vi.mocked(admin.allowUnsupportedModel).mockReset()
+    vi.mocked(admin.allowUnsupportedModel).mockResolvedValue(undefined)
     vi.mocked(admin.updateAdminModel).mockReset()
     vi.mocked(admin.updateAdminModel).mockImplementation(
         async (id, patch) => ({ ...CATALOG.find((m) => m.id === id)!, ...patch }) as AdminModel,
@@ -153,7 +145,7 @@ describe('AdminModelsPage table', () => {
         renderPage()
         await screen.findByText('Not listed')
 
-        const [inHouse, openrouter] = screen.getAllByRole('table')
+        const [inHouse] = screen.getAllByRole('table')
         const fast = within(inHouse).getByText('PaperFast').closest('tr')!
         expect(within(fast).getByText('Claude')).toBeInTheDocument()
         expect(within(fast).getByText('claude-haiku-5-5')).toBeInTheDocument()
@@ -166,21 +158,20 @@ describe('AdminModelsPage table', () => {
         expect(within(balanced).getByText('global')).toBeInTheDocument()
         expect(within(balanced).getByText('Not listed')).toBeInTheDocument()
 
-        // BYOK rows have no serving chain: the user's own key answers or nothing does.
-        expect(within(openrouter).getByText('anthropic/claude-fable-5')).toBeInTheDocument()
-        expect(within(openrouter).queryByText('Fallback')).toBeNull()
+        // One catalog: models on people's own keys aren't catalogued at all.
+        expect(screen.getAllByRole('table')).toHaveLength(1)
+        expect(screen.getByText(/pick those from the provider’s own list/)).toBeInTheDocument()
     })
 
-    it('flags a BYOK model OpenRouter no longer lists', async () => {
-        vi.mocked(admin.fetchUpstreamModels).mockImplementation(async (p) =>
-            p === 'openrouter'
-                ? { ...LISTS.openrouter, models: LISTS.openrouter.models.slice(1) }
-                : LISTS[p],
-        )
+    it('flags a model OpenCode refused over chat', async () => {
+        vi.mocked(admin.fetchAdminModels).mockResolvedValue([
+            ...CATALOG,
+            model({ id: 'luna', model_id: 'paper-luna', label: 'PaperLuna', upstream_model: 'gpt-6-luna', sort_order: 2 }),
+        ])
         renderPage()
 
-        const [, openrouter] = await screen.findAllByRole('table')
-        expect(await within(openrouter).findByText('Not listed')).toBeInTheDocument()
+        const row = (await screen.findByText('PaperLuna')).closest('tr')!
+        expect(await within(row).findByText('Refused')).toBeInTheDocument()
     })
 })
 
@@ -320,11 +311,60 @@ describe('AdminModelsPage edit panel', () => {
     })
 })
 
+describe('AdminModelsPage refused models', () => {
+    it('can’t be picked, and can be allowed again from the panel', async () => {
+        vi.mocked(admin.fetchAdminModels).mockResolvedValue([
+            ...CATALOG,
+            model({
+                id: 'luna',
+                model_id: 'paper-luna',
+                label: 'PaperLuna',
+                upstream_model: 'gpt-6-luna',
+                sort_order: 2,
+            }),
+        ])
+        const panel = await edit('PaperBalanced')
+
+        fireEvent.click(within(panel).getByRole('combobox', { name: 'Answered by' }))
+        const refused = screen.getByRole('option', { name: /^gpt-6-luna/ })
+        expect(refused).toHaveAttribute('aria-disabled', 'true')
+        expect(refused).toHaveTextContent('Doesn’t work over chat yet')
+        fireEvent.click(refused)
+        // Nothing picked, and the list stays open (so the panel behind it is
+        // hidden from the accessibility tree, as a modal picker should be).
+        expect(screen.getByRole('listbox')).toBeInTheDocument()
+        expect(
+            within(panel).getByRole('combobox', { name: 'Answered by', hidden: true }),
+        ).toHaveTextContent('deepseek-v4-pro')
+    })
+
+    it('explains a refused model in the panel and allows it again', async () => {
+        vi.mocked(admin.fetchAdminModels).mockResolvedValue([
+            ...CATALOG,
+            model({
+                id: 'luna',
+                model_id: 'paper-luna',
+                label: 'PaperLuna',
+                upstream_model: 'gpt-6-luna',
+                sort_order: 2,
+            }),
+        ])
+        const panel = await edit('PaperLuna')
+
+        expect(within(panel).getByText(/OpenCode refused/)).toBeInTheDocument()
+        fireEvent.click(within(panel).getByRole('button', { name: 'Allow again' }))
+
+        await waitFor(() =>
+            expect(admin.allowUnsupportedModel).toHaveBeenCalledWith('opencode-go', 'gpt-6-luna'),
+        )
+    })
+})
+
 describe('AdminModelsPage add', () => {
-    it('adds an in-house model', async () => {
+    it('adds a model', async () => {
         renderPage()
         await screen.findByText('Not listed')
-        fireEvent.click(screen.getByRole('button', { name: 'Add an in-house model' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Add a model' }))
         const panel = screen.getByRole('dialog', { name: 'Add an in-house model' })
 
         fireEvent.change(within(panel).getByLabelText('Model id'), {
@@ -342,7 +382,6 @@ describe('AdminModelsPage add', () => {
                 provider: 'anthropic',
                 upstream_model: 'claude-sonnet-5-5',
                 fallback_model: null,
-                requires_byok: false,
                 label: 'PaperUltra',
                 description: '',
                 credit_multiplier: 1,
@@ -350,33 +389,5 @@ describe('AdminModelsPage add', () => {
                 supports_tools: false,
             }),
         )
-    })
-
-    it('adds an OpenRouter model from its catalog, named from the listing', async () => {
-        renderPage()
-        await screen.findByText('Not listed')
-        fireEvent.click(screen.getByRole('button', { name: 'Add an OpenRouter model' }))
-        const panel = screen.getByRole('dialog', { name: 'Add an OpenRouter model' })
-
-        fireEvent.click(await within(panel).findByRole('combobox', { name: 'Model' }))
-        fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), {
-            target: { value: 'gpt' },
-        })
-        fireEvent.click(await screen.findByRole('option', { name: /^openai\/gpt-5\.5/ }))
-
-        expect(within(panel).getByLabelText('Name')).toHaveValue('GPT-5.5')
-        save(panel, 'Add model')
-
-        await waitFor(() =>
-            expect(admin.createAdminModel).toHaveBeenCalledWith({
-                model_id: 'openai/gpt-5.5',
-                provider: 'openrouter',
-                requires_byok: true,
-                label: 'GPT-5.5',
-                description: '',
-                supports_tools: false,
-            }),
-        )
-        expect(admin.fetchUpstreamModels).toHaveBeenCalledWith('openrouter')
     })
 })

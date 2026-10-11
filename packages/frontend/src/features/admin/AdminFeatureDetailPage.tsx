@@ -9,6 +9,7 @@ import {
 import {
     ChartCard,
     Chip,
+    KeyChip,
     Empty,
     ErrorNote,
     Grid,
@@ -144,7 +145,7 @@ export function AdminFeatureDetailPage() {
 
                     <Section
                         title="Models"
-                        lede="What this feature runs on, split by key mode. App-key usage is spend the deployment pays for; BYOK is the user's own key."
+                        lede="What this feature runs on, split by key mode. App-key usage is spend the deployment pays for; the rest is people’s own keys, named by provider."
                     >
                         {d.models.length === 0 ? (
                             <Empty>No model usage recorded for this feature yet.</Empty>
@@ -190,11 +191,7 @@ export function AdminFeatureDetailPage() {
                                                     </Mono>
                                                 </Td>
                                                 <Td>
-                                                    {m.key_mode === 'app' ? (
-                                                        <Chip tone="signal">app key</Chip>
-                                                    ) : (
-                                                        <Chip tone="muted">BYOK</Chip>
-                                                    )}
+                                                    <KeyChip keyMode={m.key_mode} provider={m.provider} />
                                                 </Td>
                                                 <Td>
                                                     <Mono>{num(m.requests)}</Mono>

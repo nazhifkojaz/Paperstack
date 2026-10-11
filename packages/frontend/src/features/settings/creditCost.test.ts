@@ -20,13 +20,12 @@ describe('formatCreditMultiplier', () => {
 })
 
 describe('creditBadgeLabel', () => {
-    it('prices app-key models', () => {
-        expect(creditBadgeLabel({ requires_byok: false, credit_multiplier: 3 })).toBe(
-            '3× credits',
-        )
+    it('prices Paperstack models', () => {
+        expect(creditBadgeLabel(3)).toBe('3× credits')
     })
 
-    it('says nothing for BYOK models — they spend the user’s own key', () => {
-        expect(creditBadgeLabel({ requires_byok: true, credit_multiplier: 1 })).toBeNull()
+    it('says nothing for models on your own key — they spend that key', () => {
+        expect(creditBadgeLabel(null)).toBeNull()
+        expect(creditBadgeLabel(undefined)).toBeNull()
     })
 })

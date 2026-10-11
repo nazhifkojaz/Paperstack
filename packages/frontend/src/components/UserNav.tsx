@@ -89,7 +89,10 @@ export function UserNav() {
                         )}
                     </div>
                 </DropdownMenuLabel>
-                {quota && !(quota.has_own_key && quota.openrouter_key_mode === 'byok') && (
+                {/* Credits only matter while some pick is on Paperstack. */}
+                {quota &&
+                    (quota.conversation_source === 'paperstack' ||
+                        quota.analysis_source === 'paperstack') && (
                     <>
                         <DropdownMenuSeparator />
                         <DropdownMenuLabel className="font-normal">

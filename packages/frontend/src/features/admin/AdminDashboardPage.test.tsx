@@ -204,12 +204,12 @@ describe('AdminDashboardPage', () => {
         expect(await screen.findByText('feature-detail-stub')).toBeInTheDocument()
     })
 
-    it('marks app-key usage as the spend marker and BYOK as muted', async () => {
+    it('marks app-key usage as the spend marker and names the key a user paid with', async () => {
         wrapper(<AdminDashboardPage />)
 
         const model = await screen.findByText('nemotron-3-super-120b-a12b:free')
         expect(screen.getByText('app key')).toBeInTheDocument()
-        expect(screen.getByText('BYOK')).toBeInTheDocument()
+        expect(screen.getByText('OpenRouter key')).toBeInTheDocument()
         // Unreported tokens and latency render as em dashes, not zeros.
         expect(screen.getAllByText('—').length).toBeGreaterThan(0)
         // Errors surface as a count, not swallowed. Scoped to the table —

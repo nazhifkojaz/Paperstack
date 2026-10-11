@@ -120,7 +120,7 @@ describe('AdminUserDetailPage', () => {
         expect(screen.getByText('Chat')).toBeInTheDocument()
         expect(screen.getByText('Summaries')).toBeInTheDocument()
         expect(screen.getByText('openai/gpt-4o')).toBeInTheDocument()
-        expect(screen.getByText('BYOK')).toBeInTheDocument()
+        expect(screen.getByText('OpenRouter key')).toBeInTheDocument()
     })
 
     it('renders the system sentinel as "System / background"', async () => {

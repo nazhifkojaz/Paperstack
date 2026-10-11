@@ -18,28 +18,61 @@ export async function fetchConnectedAccounts(): Promise<ConnectedAccount[]> {
     return res.accounts
 }
 
-// --- LLM model preferences ---
+// --- Models: who pays for each pick ---
 
-export interface LLMModel {
-    id: string
-    label: string
-    description: string
-    requires_byok: boolean
-    /** Credits charged per weighted token — what makes one model cost more than another. */
-    credit_multiplier: number
+/**
+ * Who pays for a pick. 'paperstack' is our keys and the user's daily
+ * credits; the rest are the user's own keys, billed by that provider.
+ */
+export type ModelSource = 'paperstack' | 'openrouter' | 'opencode-go' | 'opencode-zen'
+
+/** One pick. For 'paperstack' a null model means the default. */
+export interface ModelChoice {
+    source: ModelSource
+    model: string | null
 }
 
 export interface LLMPreferences {
-    conversation_model: string | null
-    analysis_model: string | null
-    openrouter_key_mode: 'app' | 'byok'
+    /** Chat and explain. */
+    conversation: ModelChoice
+    /** Highlights and summaries. */
+    analysis: ModelChoice
 }
 
-export type LLMPreferencesUpdate = Partial<Record<keyof LLMPreferences, string | null>>
+/** Absent leaves a pick alone; null sends it back to the Paperstack default. */
+export type LLMPreferencesUpdate = Partial<Record<keyof LLMPreferences, ModelChoice | null>>
 
-export async function fetchLLMModels(): Promise<LLMModel[]> {
-    const res = await apiFetch<{ models: LLMModel[] }>('/settings/llm-models')
-    return res.models
+export interface SourceModel {
+    id: string
+    /** Paperstack: the name people see. Others: the provider's display name. */
+    label: string | null
+    /** Paperstack only. */
+    description: string | null
+    /** Paperstack only: weight on tokens against the daily credits. */
+    credit_multiplier: number | null
+    /** Paperstack only: needs the paid tier. */
+    paid_only: boolean
+    /** Whether the provider says it takes tools; null when it doesn't say. */
+    tools: boolean | null
+    /** Known not to work here (OpenCode refused it over chat). */
+    unsupported: boolean
+    deprecated: boolean
+}
+
+export interface SourceGroup {
+    source: ModelSource
+    /** Pickable now: always for Paperstack, otherwise a key that reaches it. */
+    connected: boolean
+    /** Empty when not connected. */
+    models: SourceModel[]
+    /** The size of the provider's list, to invite with when not connected. */
+    model_count: number
+    error: string | null
+}
+
+export async function fetchModelSources(): Promise<SourceGroup[]> {
+    const res = await apiFetch<{ sources: SourceGroup[] }>('/settings/model-sources')
+    return res.sources
 }
 
 export async function fetchLLMPreferences(): Promise<LLMPreferences> {
@@ -52,3 +85,55 @@ export async function updateLLMPreferences(data: LLMPreferencesUpdate): Promise<
         body: JSON.stringify(data),
     })
 }
+
+// --- Your own keys ---
+
+export type KeyProvider = 'openrouter' | 'opencode'
+
+/** One connected key. Never the key itself. */
+export interface ApiKeyInfo {
+    provider: KeyProvider
+    key_preview: string
+    created_at: string
+    verified_at: string | null
+    /** OpenCode: the plans the key reaches, 'go' and/or 'zen'. */
+    plans: string[] | null
+    /** OpenRouter, from a live check only (connect or check again). */
+    is_free_tier: boolean | null
+    /** Dollars left under the key's limit; null when there's no limit. */
+    limit_remaining: number | null
+}
+
+export async function fetchApiKeys(): Promise<ApiKeyInfo[]> {
+    const res = await apiFetch<{ keys: ApiKeyInfo[] }>('/settings/api-keys')
+    return res.keys
+}
+
+/** Checks the key with its provider, and stores it only if it's accepted. */
+export async function connectApiKey(provider: KeyProvider, apiKey: string): Promise<ApiKeyInfo> {
+    return apiFetch<ApiKeyInfo>('/settings/api-keys', {
+        method: 'POST',
+        body: JSON.stringify({ provider, api_key: apiKey }),
+    })
+}
+
+export async function recheckApiKey(provider: KeyProvider): Promise<ApiKeyInfo> {
+    return apiFetch<ApiKeyInfo>(`/settings/api-keys/${provider}/check`, { method: 'POST' })
+}
+
+/** Removes the key; any pick it paid for goes back to Paperstack. */
+export async function deleteApiKey(provider: KeyProvider): Promise<void> {
+    await apiFetch<void>(`/settings/api-keys/${provider}`, { method: 'DELETE' })
+}
+
+/**
+ * Everything that reads keys, picks or sources. A key change can move picks
+ * back to Paperstack and changes which sources are open, so all of it
+ * refetches together.
+ */
+export const MODEL_SETTINGS_QUERY_KEYS = [
+    ['api-keys'],
+    ['model-sources'],
+    ['llm-preferences'],
+    ['auto-highlight-quota'],
+] as const

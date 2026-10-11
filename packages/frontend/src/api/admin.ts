@@ -3,9 +3,14 @@ import type { UserRole, UserTier } from '@/types/user'
 
 // --- models ---------------------------------------------------------------
 
-export type ModelProvider = 'opencode' | 'anthropic' | 'openrouter'
-/** Served on our keys. A row can move between these from the console. */
-export type AppKeyProvider = Exclude<ModelProvider, 'openrouter'>
+/**
+ * Who serves a catalog model, on our keys. The catalog is only these: a
+ * user's own key reaches its provider's models directly, uncatalogued.
+ */
+export type ModelProvider = 'opencode' | 'anthropic'
+export type AppKeyProvider = ModelProvider
+/** Every provider whose model list the console can read. */
+export type ListingProvider = 'opencode' | 'opencode-zen' | 'anthropic' | 'openrouter'
 
 export interface AdminModel {
     id: string
@@ -15,13 +20,11 @@ export interface AdminModel {
     /**
      * OpenCode model that answers when this one's provider can't (Claude's
      * monthly credits running out, an outage). Null means the global fallback.
-     * App-key rows only.
      */
     fallback_model: string | null
     provider: ModelProvider
     label: string
     description: string
-    requires_byok: boolean
     enabled: boolean
     min_tier: UserTier
     sort_order: number
@@ -32,10 +35,7 @@ export interface AdminModel {
 }
 
 export type AdminModelCreate = Omit<AdminModel, 'id'>
-export type AdminModelUpdate = Partial<Omit<AdminModel, 'id' | 'model_id' | 'provider'>> & {
-    /** Only within the app-key pool; the API refuses moves to or from OpenRouter. */
-    provider?: AppKeyProvider
-}
+export type AdminModelUpdate = Partial<Omit<AdminModel, 'id' | 'model_id'>>
 
 export async function fetchAdminModels(): Promise<AdminModel[]> {
     const res = await apiFetch<{ models: AdminModel[] }>('/admin/models')
@@ -63,10 +63,14 @@ export interface UpstreamModel {
     name: string | null
     /** The provider has announced a retirement date. */
     deprecated: boolean
+    /** OpenRouter only: whether it takes tools. Null where the provider is silent. */
+    tools: boolean | null
+    /** OpenCode refused it over /chat/completions; it can't be picked. */
+    unsupported: boolean
 }
 
 export interface UpstreamModelList {
-    provider: ModelProvider
+    provider: ListingProvider
     models: UpstreamModel[]
     /** Why `models` is empty, when it is. Typed ids still work. */
     error: string | null
@@ -78,8 +82,22 @@ export interface UpstreamModelList {
  * What a provider lists, for the model pickers. A list of what exists, not
  * of what our key may call: tool support is still proven by the smoke script.
  */
-export async function fetchUpstreamModels(provider: ModelProvider): Promise<UpstreamModelList> {
+export async function fetchUpstreamModels(provider: ListingProvider): Promise<UpstreamModelList> {
     return apiFetch<UpstreamModelList>(`/admin/upstream-models/${provider}`)
+}
+
+/**
+ * Clear a model OpenCode once refused over /chat/completions, so pickers
+ * offer it again. If it still can't be served, the next call learns that.
+ */
+export async function allowUnsupportedModel(
+    source: 'opencode-go' | 'opencode-zen',
+    modelId: string,
+): Promise<void> {
+    await apiFetch<void>(
+        `/admin/unsupported-models/${source}/${modelId.split('/').map(encodeURIComponent).join('/')}`,
+        { method: 'DELETE' },
+    )
 }
 
 export async function deleteAdminModel(id: string): Promise<void> {

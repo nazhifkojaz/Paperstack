@@ -2,12 +2,12 @@ import { useId, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+    allowUnsupportedModel,
     createAdminModel,
     updateAdminModel,
     type AdminModel,
     type AdminModelCreate,
     type AdminModelUpdate,
-    type AppKeyProvider,
 } from '@/api/admin';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,9 +32,7 @@ import {
 } from '../upstreamModels';
 import { UpstreamPicker } from './UpstreamPicker';
 
-export type EditorTarget =
-    | { mode: 'edit'; model: AdminModel }
-    | { mode: 'add'; section: 'in-house' | 'openrouter' };
+export type EditorTarget = { mode: 'edit'; model: AdminModel } | { mode: 'add' };
 
 /**
  * The one place a model is edited or added.
@@ -88,11 +86,6 @@ export function ModelEditor({
 
 const MULTIPLIER_MIN = 0.01;
 const MULTIPLIER_MAX = 9999.99;
-
-/** OpenRouter names models "Vendor: Model"; the vendor is already in the id. */
-function suggestedLabel(name: string | null | undefined): string {
-    return name ? name.replace(/^[^:]+:\s*/, '') : '';
-}
 
 function Hint({ children }: { children: React.ReactNode }) {
     return <p className="text-xs text-[hsl(var(--admin-quiet))]">{children}</p>;
@@ -153,31 +146,20 @@ function EditorForm({
 }) {
     const queryClient = useQueryClient();
     const model = target.mode === 'edit' ? target.model : null;
-    const byok =
-        target.mode === 'edit'
-            ? target.model.provider === 'openrouter'
-            : target.section === 'openrouter';
     const base = useId();
     const fid = (name: string) => `${base}-${name}`;
 
-    const opencode = useUpstreamModels('opencode', !byok);
-    const claude = useUpstreamModels('anthropic', !byok);
-    // Only an add needs OpenRouter's catalog: a BYOK row's id never changes.
-    const openrouter = useUpstreamModels('openrouter', byok && !model);
+    const opencode = useUpstreamModels('opencode');
+    const claude = useUpstreamModels('anthropic');
     const servingGroups = [toGroup('anthropic', claude), toGroup('opencode', opencode)];
     const fallbackGroup = toGroup('opencode', opencode);
-    const openrouterGroup = toGroup('openrouter', openrouter);
     const globalFallback = opencode.data?.global_fallback ?? null;
 
     const [modelId, setModelId] = useState('');
-    const [byokPick, setByokPick] = useState<PickedModel | null>(null);
     const [label, setLabel] = useState(model?.label ?? '');
-    const [autoLabel, setAutoLabel] = useState('');
     const [description, setDescription] = useState(model?.description ?? '');
     const [primary, setPrimary] = useState<PickedModel | null>(
-        model && !byok
-            ? { provider: model.provider, id: model.upstream_model ?? model.model_id }
-            : null,
+        model ? { provider: model.provider, id: model.upstream_model ?? model.model_id } : null,
     );
     const [fallback, setFallback] = useState<string | null>(model?.fallback_model ?? null);
     const [prefilled, setPrefilled] = useState(false);
@@ -187,11 +169,10 @@ function EditorForm({
 
     const multiplier = Number(credits);
     const creditsError =
-        !byok &&
-        (credits.trim() === '' ||
+        credits.trim() === '' ||
             !Number.isFinite(multiplier) ||
             multiplier < MULTIPLIER_MIN ||
-            multiplier > MULTIPLIER_MAX)
+            multiplier > MULTIPLIER_MAX
             ? `Use a number from ${MULTIPLIER_MIN} to ${MULTIPLIER_MAX}.`
             : null;
 
@@ -209,24 +190,14 @@ function EditorForm({
         setPrimary(next);
     }
 
-    function chooseByok(next: PickedModel | null) {
-        setByokPick(next);
-        const name = next && openrouterGroup.models.find((m) => m.id === next.id)?.name;
-        const suggested = suggestedLabel(name) || next?.id || '';
-        if (!label.trim() || label === autoLabel) {
-            setLabel(suggested);
-            setAutoLabel(suggested);
-        }
-    }
-
     function buildPatch(m: AdminModel): AdminModelUpdate {
         const patch: AdminModelUpdate = {};
         if (label.trim() !== m.label) patch.label = label.trim();
         if (description.trim() !== m.description) patch.description = description.trim();
-        if (!byok && primary) {
+        if (primary) {
             const servedId = m.upstream_model ?? m.model_id;
             if (primary.provider !== m.provider) {
-                patch.provider = primary.provider as AppKeyProvider;
+                patch.provider = primary.provider;
                 patch.upstream_model = primary.id;
                 patch.fallback_model = fallback;
             } else if (primary.id !== servedId) {
@@ -242,23 +213,11 @@ function EditorForm({
     }
 
     function buildCreate(): Partial<AdminModelCreate> {
-        if (byok) {
-            const id = byokPick?.id ?? '';
-            return {
-                model_id: id,
-                provider: 'openrouter',
-                requires_byok: true,
-                label: label.trim() || id,
-                description: description.trim(),
-                supports_tools: tools,
-            };
-        }
         return {
             model_id: modelId.trim(),
             provider: primary?.provider,
             upstream_model: primary?.id ?? null,
             fallback_model: fallback,
-            requires_byok: false,
             label: label.trim() || modelId.trim(),
             description: description.trim(),
             credit_multiplier: multiplier,
@@ -271,8 +230,8 @@ function EditorForm({
     const complete =
         label.trim() !== '' &&
         !creditsError &&
-        (byok ? model !== null || byokPick !== null : primary !== null) &&
-        (model !== null || byok || modelId.trim() !== '');
+        primary !== null &&
+        (model !== null || modelId.trim() !== '');
     const canSave = complete && (patch === null || Object.keys(patch).length > 0);
 
     const save = useMutation({
@@ -302,11 +261,35 @@ function EditorForm({
     const fallbackState = fallback ? listing(fallbackGroup, fallback) : 'unknown';
     const globalState = globalFallback ? listing(fallbackGroup, globalFallback) : 'unknown';
 
-    const title = model
-        ? `Edit ${model.label}`
-        : byok
-          ? 'Add an OpenRouter model'
-          : 'Add an in-house model';
+    // "Allow again": clear a model OpenCode refused over chat, then re-read
+    // the list so the picker and this panel stop flagging it.
+    const allow = useMutation({
+        mutationFn: (id: string) => allowUnsupportedModel('opencode-go', id),
+        onSuccess: (_void, id) => {
+            queryClient.invalidateQueries({ queryKey: ['upstream-models'] });
+            toast.success(`${id} allowed again`);
+        },
+        onError: (err: Error) => toast.error(err.message),
+    });
+
+    function refused(id: string) {
+        return (
+            <Caution>
+                OpenCode refused <Mono className="text-xs">{id}</Mono> over chat, so it can’t
+                answer here.{' '}
+                <button
+                    type="button"
+                    disabled={allow.isPending}
+                    onClick={() => allow.mutate(id)}
+                    className="underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                    Allow again
+                </button>
+            </Caution>
+        );
+    }
+
+    const title = model ? `Edit ${model.label}` : 'Add an in-house model';
 
     return (
         <>
@@ -318,8 +301,6 @@ function EditorForm({
                             <Mono className="text-xs text-foreground">{model.model_id}</Mono> is what
                             people’s saved choice stores, so it stays fixed.
                         </>
-                    ) : byok ? (
-                        'People pay for it with their own OpenRouter key. It’s selectable as soon as you add it.'
                     ) : (
                         'Served on our keys and charged to people’s credits. It’s selectable as soon as you add it.'
                     )}
@@ -335,7 +316,7 @@ function EditorForm({
                 }}
             >
                 <Section title="What people see">
-                    {!model && !byok && (
+                    {!model && (
                         <div className="space-y-1.5">
                             <Label htmlFor={fid('model-id')}>Model id</Label>
                             <Input
@@ -350,29 +331,13 @@ function EditorForm({
                             <Hint>What people’s saved choice stores. It can’t change later.</Hint>
                         </div>
                     )}
-                    {!model && byok && (
-                        <div className="space-y-1.5">
-                            <Label id={fid('byok-label')} htmlFor={fid('byok')}>
-                                Model
-                            </Label>
-                            <UpstreamPicker
-                                id={fid('byok')}
-                                labelId={fid('byok-label')}
-                                groups={[openrouterGroup]}
-                                value={byokPick}
-                                onChange={chooseByok}
-                                placeholder="Pick an OpenRouter model"
-                            />
-                            <Hint>Sent to OpenRouter as written. It can’t change later.</Hint>
-                        </div>
-                    )}
                     <div className="space-y-1.5">
                         <Label htmlFor={fid('label')}>Name</Label>
                         <Input
                             id={fid('label')}
                             value={label}
                             onChange={(e) => setLabel(e.target.value)}
-                            placeholder={byok ? 'GPT-5.5' : 'PaperUltra'}
+                            placeholder="PaperUltra"
                         />
                     </div>
                     <div className="space-y-1.5">
@@ -389,8 +354,7 @@ function EditorForm({
                     </div>
                 </Section>
 
-                {!byok && (
-                    <Section title="What answers">
+                <Section title="What answers">
                         <div className="space-y-1.5">
                             <Label id={fid('primary-label')} htmlFor={fid('primary')}>
                                 Answered by
@@ -417,6 +381,7 @@ function EditorForm({
                             {primaryState === 'retiring' && (
                                 <Caution>{servedBy} has announced this model’s retirement.</Caution>
                             )}
+                            {primaryState === 'unsupported' && primary && refused(primary.id)}
                         </div>
 
                         <div className="space-y-1.5">
@@ -457,6 +422,7 @@ function EditorForm({
                                     needed.
                                 </Caution>
                             )}
+                            {fallbackState === 'unsupported' && fallback && refused(fallback)}
                             {fallback === null && globalState === 'unlisted' && (
                                 <Caution>
                                     OpenCode doesn’t list the global fallback,{' '}
@@ -467,10 +433,8 @@ function EditorForm({
                             )}
                         </div>
                     </Section>
-                )}
 
-                <Section title={byok ? 'Capabilities' : 'Cost and access'}>
-                    {!byok && (
+                <Section title="Cost and access">
                         <div className="space-y-1.5">
                             <Label htmlFor={fid('credits')}>Credits</Label>
                             <div className="flex items-center gap-2">
@@ -501,8 +465,6 @@ function EditorForm({
                                 </Hint>
                             )}
                         </div>
-                    )}
-                    {!byok && (
                         <ToggleRow
                             id={fid('paid')}
                             label="Paid only"
@@ -510,7 +472,6 @@ function EditorForm({
                             checked={paidOnly}
                             onCheckedChange={setPaidOnly}
                         />
-                    )}
                     <ToggleRow
                         id={fid('tools')}
                         label="Tool calling"

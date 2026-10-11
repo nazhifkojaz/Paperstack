@@ -43,29 +43,6 @@ import {
     type PickerGroup,
 } from './upstreamModels';
 
-/**
- * The catalog is grouped by who pays for a request, not by vendor. OpenCode
- * and Claude rows are both served on our keys and charged against users'
- * credits, share one default, and are offered in one order, so they sit in
- * one table where a row can move from one provider to the other.
- */
-const SECTIONS = [
-    {
-        key: 'in-house',
-        providers: ['opencode', 'anthropic'] as ModelProvider[],
-        title: 'In-house',
-        blurb: 'Served on our keys, from the OpenCode Go plan or the Claude API credits, and charged to people’s credits. Each row shows the model that answers and the one that takes over when it can’t.',
-        empty: 'No in-house models yet. Add one to make it selectable.',
-    },
-    {
-        key: 'openrouter',
-        providers: ['openrouter'] as ModelProvider[],
-        title: 'OpenRouter',
-        blurb: 'Served with each user’s own key. Never counts against credits.',
-        empty: 'No OpenRouter models yet. Add one to make it selectable.',
-    },
-] as const;
-
 function useModelMutation(onDone: () => void) {
     const queryClient = useQueryClient();
     return (label: string) => ({
@@ -93,6 +70,13 @@ function ListingFlag({ state, provider }: { state: ReturnType<typeof listing>; p
         return (
             <span title={`${provider} has announced this model’s retirement.`}>
                 <Chip tone="signal">Retiring</Chip>
+            </span>
+        );
+    }
+    if (state === 'unsupported') {
+        return (
+            <span title={`${provider} refused this model over chat, so it can’t answer here.`}>
+                <Chip tone="signal">Refused</Chip>
             </span>
         );
     }
@@ -159,12 +143,10 @@ export function AdminModelsPage() {
     });
     const opencode = useUpstreamModels('opencode');
     const claude = useUpstreamModels('anthropic');
-    const openrouter = useUpstreamModels('openrouter');
     const upstream = {
         opencode: toGroup('opencode', opencode),
         anthropic: toGroup('anthropic', claude),
     };
-    const openrouterGroup = toGroup('openrouter', openrouter);
     const globalFallback = opencode.data?.global_fallback ?? null;
 
     const update = useMutation({
@@ -189,12 +171,9 @@ export function AdminModelsPage() {
     const countOf = (p: ModelProvider) => models.filter((m) => m.provider === p).length;
     // Rows that moved between OpenCode and Claude can share a sort_order;
     // the model id breaks the tie so the order never shuffles on refetch.
-    const inSection = (providers: readonly ModelProvider[]) =>
-        models
-            .filter((m) => providers.includes(m.provider))
-            .sort(
-                (a, b) => a.sort_order - b.sort_order || a.model_id.localeCompare(b.model_id),
-            );
+    const list = [...models].sort(
+        (a, b) => a.sort_order - b.sort_order || a.model_id.localeCompare(b.model_id),
+    );
 
     function move(list: AdminModel[], index: number, direction: -1 | 1) {
         const next = [...list];
@@ -208,46 +187,31 @@ export function AdminModelsPage() {
         <div className="space-y-8">
             <PageHead
                 title="Models"
-                lede="The catalog people choose from. Changes take effect on the next request — there is no deploy step."
+                lede="The Paperstack models people choose from: served on our keys, from the OpenCode Go plan or the Claude API credits, and charged to their credits. Changes take effect on the next request — there is no deploy step."
                 count={
                     models.length
-                        ? `${models.length} in catalog · ${countOf('opencode')} OpenCode · ${countOf('anthropic')} Claude · ${countOf('openrouter')} OpenRouter`
+                        ? `${models.length} in catalog · ${countOf('opencode')} OpenCode · ${countOf('anthropic')} Claude`
                         : undefined
+                }
+                actions={
+                    <Button
+                        size="sm"
+                        aria-label="Add a model"
+                        onClick={() => openEditor({ mode: 'add' })}
+                    >
+                        <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                        Add model
+                    </Button>
                 }
             />
 
             {isError && <ErrorNote message="Couldn't load the catalog." onRetry={refetch} />}
             {isPending && <LoadingRows rows={6} />}
 
-            {!isPending &&
-                !isError &&
-                SECTIONS.map((section) => {
-                    const list = inSection(section.providers);
-                    const inHouse = section.key === 'in-house';
-                    return (
-                        <section key={section.key} className="space-y-3">
-                            <div className="flex items-end justify-between gap-4">
-                                <div className="flex min-w-0 items-baseline gap-3">
-                                    <h2 className="admin-eyebrow shrink-0 text-foreground">
-                                        {section.title}
-                                    </h2>
-                                    <p className="max-w-3xl text-xs text-[hsl(var(--admin-quiet))]">
-                                        {section.blurb}
-                                    </p>
-                                </div>
-                                <Button
-                                    variant="outline"
-                                    className="h-8 shrink-0 px-3 text-xs"
-                                    aria-label={`Add ${inHouse ? 'an in-house' : 'an OpenRouter'} model`}
-                                    onClick={() => openEditor({ mode: 'add', section: section.key })}
-                                >
-                                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Add model
-                                </Button>
-                            </div>
-
+            {!isPending && !isError && (
+                        <section className="space-y-3">
                             {list.length === 0 ? (
-                                <Empty>{section.empty}</Empty>
+                                <Empty>No models yet. Add one to make it selectable.</Empty>
                             ) : (
                                 <Grid>
                                     <table className="w-full border-collapse text-sm">
@@ -255,17 +219,11 @@ export function AdminModelsPage() {
                                             <tr>
                                                 <Th className="w-16">Order</Th>
                                                 <Th className="min-w-56">Model</Th>
-                                                {inHouse && (
-                                                    <>
-                                                        <Th className="whitespace-nowrap">
-                                                            Answered by
-                                                        </Th>
-                                                        <Th className="w-20">Credits</Th>
-                                                        <Th className="w-28 whitespace-nowrap">
-                                                            Available to
-                                                        </Th>
-                                                    </>
-                                                )}
+                                                <Th className="whitespace-nowrap">Answered by</Th>
+                                                <Th className="w-20">Credits</Th>
+                                                <Th className="w-28 whitespace-nowrap">
+                                                    Available to
+                                                </Th>
                                                 <Th className="w-20">Enabled</Th>
                                                 <Th className="w-28">Default</Th>
                                                 <Th className="w-16">
@@ -311,16 +269,6 @@ export function AdminModelsPage() {
                                                             <Mono className="text-xs text-[hsl(var(--admin-quiet))]">
                                                                 {model.model_id}
                                                             </Mono>
-                                                            {/* A BYOK id is what goes upstream, so it is checked here. */}
-                                                            {!inHouse && (
-                                                                <ListingFlag
-                                                                    state={listing(
-                                                                        openrouterGroup,
-                                                                        model.model_id,
-                                                                    )}
-                                                                    provider="OpenRouter"
-                                                                />
-                                                            )}
                                                         </div>
                                                         {model.description && (
                                                             <p
@@ -331,8 +279,6 @@ export function AdminModelsPage() {
                                                             </p>
                                                         )}
                                                     </Td>
-                                                    {inHouse && (
-                                                        <>
                                                             <Td>
                                                                 <ServingChain
                                                                     model={model}
@@ -354,8 +300,6 @@ export function AdminModelsPage() {
                                                                     </span>
                                                                 )}
                                                             </Td>
-                                                        </>
-                                                    )}
                                                     <Td>
                                                         <Switch
                                                             checked={model.enabled}
@@ -367,14 +311,7 @@ export function AdminModelsPage() {
                                                     </Td>
                                                     <Td>
                                                         {model.is_provider_default ? (
-                                                            <Chip
-                                                                tone={
-                                                                    model.provider === 'openrouter' &&
-                                                                    !model.model_id.endsWith(':free')
-                                                                        ? 'signal'
-                                                                        : 'neutral'
-                                                                }
-                                                            >
+                                                            <Chip tone="neutral">
                                                                 <Star
                                                                     className="h-2.5 w-2.5 fill-current"
                                                                     aria-hidden="true"
@@ -415,16 +352,13 @@ export function AdminModelsPage() {
                                 </Grid>
                             )}
 
-                            {section.key === 'openrouter' && (
-                                <p className="text-xs text-[hsl(var(--admin-quiet))]">
-                                    With no default flagged, OpenRouter falls back to a{' '}
-                                    <Mono>:free</Mono> slug that isn’t in this list. Flagging a
-                                    metered model here bills BYOK users who haven’t picked one.
-                                </p>
-                            )}
+                            <p className="text-xs text-[hsl(var(--admin-quiet))]">
+                                Models on people’s own OpenRouter or OpenCode keys aren’t listed
+                                here: they pick those from the provider’s own list in Settings.
+                                Their usage shows on the dashboard under each provider.
+                            </p>
                         </section>
-                    );
-                })}
+            )}
 
             <ModelEditor
                 open={editor.open}

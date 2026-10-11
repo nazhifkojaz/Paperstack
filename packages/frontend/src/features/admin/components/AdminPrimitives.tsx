@@ -77,6 +77,22 @@ export function Chip({
     );
 }
 
+// A user's own key, by the provider that billed it.
+const OWN_KEY_NAMES: Record<string, string> = {
+    openrouter: 'OpenRouter key',
+    'opencode-go': 'OpenCode Go key',
+    'opencode-zen': 'OpenCode Zen key',
+};
+
+/**
+ * Who paid for a call. Our key is the spend marker; a user's own key is
+ * named by its provider, so BYOK usage stays traceable per source.
+ */
+export function KeyChip({ keyMode, provider }: { keyMode: string; provider?: string }) {
+    if (keyMode === 'app') return <Chip tone="signal">app key</Chip>;
+    return <Chip tone="muted">{(provider && OWN_KEY_NAMES[provider]) || 'BYOK'}</Chip>;
+}
+
 /** Page header. `count` is the one number worth stating; anything else belongs in the table. */
 export function PageHead({
     title,

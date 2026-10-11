@@ -32,7 +32,7 @@ const TOUR_STEPS: TourStep[] = [
   {
     target: '[data-tour="topbar-settings"]',
     title: 'Settings & AI',
-    description: 'Choose your storage provider (Google Drive or GitHub), pick AI models, and manage your OpenRouter API key here.',
+    description: 'Choose your storage provider (Google Drive or GitHub), pick AI models, and connect your own OpenRouter or OpenCode key here.',
     placement: 'bottom',
   },
 ];

@@ -84,7 +84,7 @@ export function AdminTiersPage() {
         <div className="space-y-6">
             <PageHead
                 title="Tiers"
-                lede="The daily credit budget each tier gets on the in-house key. A call costs (input + output tokens) × the model's credit multiplier, so heavier models drain a budget faster. Users who bring their own OpenRouter key are never charged, on any tier."
+                lede="The daily credit budget each tier gets on the in-house key. A call costs (input + output tokens) × the model's credit multiplier, so heavier models drain a budget faster. A pick on someone's own OpenRouter or OpenCode key is never charged, on any tier."
                 actions={
                     <Button size="sm" disabled={changed.length === 0 || save.isPending} onClick={submit}>
                         {save.isPending

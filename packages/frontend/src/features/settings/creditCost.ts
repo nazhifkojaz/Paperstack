@@ -13,13 +13,10 @@ export function formatCreditMultiplier(multiplier: number): string {
 }
 
 /**
- * Label for the cost badge next to a model, or null when there is nothing
- * worth saying — BYOK models spend the user's own key, not their credits.
+ * Label for the cost badge next to a Paperstack model. Models on the user's
+ * own keys get none: they spend that key, not credits.
  */
-export function creditBadgeLabel(model: {
-    requires_byok: boolean
-    credit_multiplier: number
-}): string | null {
-    if (model.requires_byok) return null
-    return `${formatCreditMultiplier(model.credit_multiplier)} credits`
+export function creditBadgeLabel(multiplier: number | null | undefined): string | null {
+    if (multiplier == null) return null
+    return `${formatCreditMultiplier(multiplier)} credits`
 }
