@@ -4,11 +4,31 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.services.api_key_service import ApiKeyService
-from app.services.exceptions import ApiKeyNotFoundError
+from app.services.exceptions import (
+    ApiKeyNotFoundError,
+    KeyNotConnectedError,
+    ModelUnavailableForUser,
+)
 
 
-class TestResolveApiKeyOpenRouter:
-    """Tests for _resolve_api_key provider behavior."""
+def _db_with_key(key: str | None, plans=None):
+    """A session double whose one lookup finds the user's key row (or none)."""
+    from app.core.security import encrypt_token
+
+    row = None
+    if key is not None:
+        row = MagicMock()
+        row.encrypted_key = encrypt_token(key)
+        row.plans = plans
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = row
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=result)
+    return db
+
+
+class TestResolveBySource:
+    """Each pick names who pays; the resolver follows it."""
 
     @pytest.fixture
     def svc(self):
@@ -18,193 +38,123 @@ class TestResolveApiKeyOpenRouter:
     def mock_user(self):
         user = MagicMock()
         user.id = "test-user-id"
+        user.tier = "free"
         return user
 
-    @pytest.fixture
-    def mock_db(self):
-        db = AsyncMock()
-        # Default: no user keys stored
-        mock_result = MagicMock()
-        mock_result.scalars.return_value.all.return_value = []
-        db.execute = AsyncMock(return_value=mock_result)
-        return db
-
     @pytest.mark.asyncio
-    async def test_app_mode_uses_in_house_key_even_when_user_key_exists(
-        self, svc, mock_user, mock_db
+    async def test_paperstack_uses_our_key_even_when_the_user_has_one(
+        self, svc, mock_user
     ):
-        """App-key mode uses the OpenCode key, not the user's OpenRouter key."""
-        from app.core.security import encrypt_token
-
-        mock_key_row = MagicMock()
-        mock_key_row.provider = "openrouter"
-        mock_key_row.encrypted_key = encrypt_token("user-own-key")
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = mock_key_row
-        mock_db.execute = AsyncMock(return_value=mock_result)
-
+        db = _db_with_key("user-own-key")
         with patch("app.services.api_key_service.settings") as mock_settings:
             mock_settings.OPENCODE_API_KEY = "opencode-key"
-
-            result = await svc.resolve_for_chat(mock_user, mock_db)
-
-        assert result.provider == "opencode"
-        assert result.api_key == "opencode-key"
-        assert result.is_in_house is True
-
-    @pytest.mark.asyncio
-    async def test_byok_mode_uses_user_openrouter_key(self, svc, mock_user, mock_db):
-        """BYOK mode uses the user's OpenRouter key for all models."""
-        from app.core.security import encrypt_token
-
-        mock_key_row = MagicMock()
-        mock_key_row.provider = "openrouter"
-        mock_key_row.encrypted_key = encrypt_token("user-own-key")
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = mock_key_row
-        mock_db.execute = AsyncMock(return_value=mock_result)
-
-        result = await svc.resolve_for_chat(
-            mock_user,
-            mock_db,
-            preferred_model="nvidia/nemotron-3.5-lightning:free",
-            openrouter_key_mode="byok",
-        )
-
-        assert result.provider == "openrouter"
-        assert result.api_key == "user-own-key"
-        assert result.is_in_house is False
-        assert result.model == "nvidia/nemotron-3.5-lightning:free"
-
-    @pytest.mark.asyncio
-    async def test_free_preferred_model_uses_in_house_key(
-        self, svc, mock_user, mock_db
-    ):
-        """Free/OpenCode model preferences do not require BYOK."""
-        with patch("app.services.api_key_service.settings") as mock_settings:
-            mock_settings.OPENCODE_API_KEY = "opencode-key"
-
             result = await svc.resolve_for_chat(
-                mock_user,
-                mock_db,
-                preferred_model="paper-fast",
+                mock_user, db, preferred_model="paper-fast", source="paperstack"
             )
 
         assert result.provider == "opencode"
         assert result.api_key == "opencode-key"
         assert result.is_in_house is True
         assert result.model == "paper-fast"
+        db.execute.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_legacy_free_model_pref_coerced_to_default(
-        self, svc, mock_user, mock_db
-    ):
-        """Retired OpenRouter :free preferences self-heal to the default model."""
+    async def test_a_retired_id_self_heals_to_the_default(self, svc, mock_user):
         with patch("app.services.api_key_service.settings") as mock_settings:
             mock_settings.OPENCODE_API_KEY = "opencode-key"
-
             result = await svc.resolve_for_chat(
                 mock_user,
-                mock_db,
+                AsyncMock(),
                 preferred_model="nvidia/nemotron-3.5-lightning:free",
             )
 
         assert result.provider == "opencode"
-        assert result.is_in_house is True
         assert result.model is None
 
     @pytest.mark.asyncio
-    async def test_byok_preferred_model_uses_user_openrouter_key(
-        self, svc, mock_user, mock_db
+    @pytest.mark.parametrize(
+        "source, stored_as",
+        [
+            ("openrouter", "openrouter"),
+            ("opencode-go", "opencode"),
+            ("opencode-zen", "opencode"),
+        ],
+    )
+    async def test_an_own_key_source_uses_the_users_key_and_model(
+        self, svc, mock_user, source, stored_as
     ):
-        """BYOK-only model preferences use the user's OpenRouter key."""
-        from app.core.security import encrypt_token
+        db = _db_with_key("user-own-key", plans=["go", "zen"])
+        lookup = AsyncMock(wraps=svc.get_user_key)
+        svc.get_user_key = lookup
 
-        mock_key_row = MagicMock()
-        mock_key_row.provider = "openrouter"
-        mock_key_row.encrypted_key = encrypt_token("user-openrouter-key")
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = mock_key_row
-        mock_db.execute = AsyncMock(return_value=mock_result)
-
-        result = await svc.resolve_for_chat(
-            mock_user,
-            mock_db,
-            preferred_model="anthropic/claude-fable-5",
-            openrouter_key_mode="byok",
+        result = await svc.resolve_for_explain(
+            mock_user, db, preferred_model="vendor/anything", source=source
         )
 
-        assert result.provider == "openrouter"
-        assert result.api_key == "user-openrouter-key"
+        assert result.provider == source
+        assert result.api_key == "user-own-key"
         assert result.is_in_house is False
-        assert result.model == "anthropic/claude-fable-5"
+        # Any id: the user picked it from the provider's own list.
+        assert result.model == "vendor/anything"
+        # One OpenCode key pays for both of its plans.
+        assert lookup.await_args.args[1] == stored_as
 
     @pytest.mark.asyncio
-    async def test_byok_preferred_model_without_user_key_raises(
-        self, svc, mock_user, mock_db
+    async def test_an_own_key_source_without_the_key_says_connect_it(
+        self, svc, mock_user
     ):
-        """BYOK-only model preferences are not allowed in app-key mode."""
-        with pytest.raises(ApiKeyNotFoundError):
+        with pytest.raises(KeyNotConnectedError) as exc:
             await svc.resolve_for_chat(
                 mock_user,
-                mock_db,
-                preferred_model="anthropic/claude-fable-5",
+                _db_with_key(None),
+                preferred_model="openai/gpt-5.5",
+                source="openrouter",
             )
 
-    @pytest.mark.asyncio
-    async def test_byok_mode_without_user_key_raises(self, svc, mock_user, mock_db):
-        """BYOK mode requires a stored OpenRouter key."""
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_db.execute = AsyncMock(return_value=mock_result)
+        # Still an ApiKeyNotFoundError, so the route's 402 mapping holds.
+        assert isinstance(exc.value, ApiKeyNotFoundError)
+        assert "no OpenRouter key is connected" in str(exc.value)
 
-        with pytest.raises(ApiKeyNotFoundError):
-            await svc.resolve_for_chat(
-                mock_user,
-                mock_db,
-                openrouter_key_mode="byok",
+    @pytest.mark.asyncio
+    async def test_a_model_known_not_to_work_is_refused_before_calling(
+        self, svc, mock_user
+    ):
+        from app.services.unsupported_models import unsupported_models
+
+        unsupported_models.reset()
+        unsupported_models.record("opencode-zen", "gpt-6-luna")
+        try:
+            with pytest.raises(ModelUnavailableForUser):
+                await svc.resolve_for_chat(
+                    mock_user,
+                    _db_with_key("user-own-key", plans=["zen"]),
+                    preferred_model="gpt-6-luna",
+                    source="opencode-zen",
+                )
+        finally:
+            unsupported_models.reset()
+
+    @pytest.mark.asyncio
+    async def test_an_own_key_source_with_no_model_serves_the_default(
+        self, svc, mock_user
+    ):
+        # The schema forbids it; a row that got here anyway still gets an answer.
+        with patch("app.services.api_key_service.settings") as mock_settings:
+            mock_settings.OPENCODE_API_KEY = "opencode-key"
+            result = await svc.resolve_for_chat(
+                mock_user, AsyncMock(), preferred_model=None, source="openrouter"
             )
 
+        assert result.provider == "opencode"
+        assert result.model is None
+
     @pytest.mark.asyncio
-    async def test_no_opencode_key_raises_not_found(self, svc, mock_user, mock_db):
-        """When OPENCODE_API_KEY is not set, should raise ApiKeyNotFoundError."""
+    async def test_no_opencode_key_on_the_server_raises_not_found(self, svc, mock_user):
         with patch("app.services.api_key_service.settings") as mock_settings:
             mock_settings.OPENCODE_API_KEY = None
 
             with pytest.raises(ApiKeyNotFoundError):
-                await svc.resolve_for_chat(mock_user, mock_db)
-
-    @pytest.mark.asyncio
-    async def test_embedding_key_not_returned_in_app_mode(
-        self, svc, mock_user, mock_db
-    ):
-        """Stored keys are not used for embeddings unless BYOK mode is active."""
-        mode_result = MagicMock()
-        mode_result.scalar_one_or_none.return_value = "app"
-        mock_db.execute = AsyncMock(return_value=mode_result)
-
-        result = await svc.get_user_openrouter_key_for_embeddings(mock_user, mock_db)
-
-        assert result is None
-        mock_db.execute.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_embedding_key_returned_in_byok_mode(self, svc, mock_user, mock_db):
-        """BYOK mode allows embeddings to use the user's stored OpenRouter key."""
-        from app.core.security import encrypt_token
-
-        mode_result = MagicMock()
-        mode_result.scalar_one_or_none.return_value = "byok"
-        mock_key_row = MagicMock()
-        mock_key_row.encrypted_key = encrypt_token("user-embedding-key")
-        key_result = MagicMock()
-        key_result.scalar_one_or_none.return_value = mock_key_row
-        mock_db.execute = AsyncMock(side_effect=[mode_result, key_result])
-
-        result = await svc.get_user_openrouter_key_for_embeddings(mock_user, mock_db)
-
-        assert result == "user-embedding-key"
-        assert mock_db.execute.await_count == 2
+                await svc.resolve_for_chat(mock_user, AsyncMock())
 
 
 class TestAppPoolAndTierAtRequestTime:

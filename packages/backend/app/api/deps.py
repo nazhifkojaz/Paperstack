@@ -108,12 +108,14 @@ async def get_embedding_http_client(
     yield client
 
 
+# Which pick a feature uses: chat-like work reads the conversation pick,
+# background analysis the analysis pick. Each is a (source, model) pair.
 _PREFERENCE_MAP = {
-    "chat": "conversation_model",
-    "explain_paraphrase": "conversation_model",
-    "auto_highlight_quick": "analysis_model",
-    "auto_highlight_thorough": "analysis_model",
-    "summary": "analysis_model",
+    "chat": "conversation",
+    "explain_paraphrase": "conversation",
+    "auto_highlight_quick": "analysis",
+    "auto_highlight_thorough": "analysis",
+    "summary": "analysis",
 }
 
 _RESOLVER_MAP = {
@@ -140,10 +142,9 @@ async def resolve_api_key_with_quota(
 ):
     """Resolve an API key for a feature and gate on remaining credits.
 
-    Queries UserLLMPreferences for the preferred model and resolves the key
-    via api_key_service. ``feature`` still selects the preference column and
-    the resolver — it no longer selects a quota counter, because there is only
-    one pool now.
+    Queries UserLLMPreferences for the feature's pick (source and model) and
+    resolves the key via api_key_service. ``feature`` selects the pick and the
+    resolver — not a quota counter, because there is only one pool.
 
     The gate is pre-flight and only asks whether the balance is above zero:
     what the call actually costs is unknown until it returns, and is settled by
@@ -156,17 +157,18 @@ async def resolve_api_key_with_quota(
     from app.services.api_key_service import api_key_service
     from app.services.exceptions import (
         ApiKeyNotFoundError,
+        ModelUnavailableForUser,
         QuotaExhaustedError,
     )
     from app.services.quota_service import quota_service
 
-    pref_column = _PREFERENCE_MAP[feature]
+    pick = _PREFERENCE_MAP[feature]
     prefs_result = await db.execute(
         select(UserLLMPreferences).where(UserLLMPreferences.user_id == user.id)
     )
     prefs = prefs_result.scalar_one_or_none()
-    preferred_model = getattr(prefs, pref_column) if prefs else None
-    openrouter_key_mode = prefs.openrouter_key_mode if prefs else "app"
+    preferred_model = getattr(prefs, f"{pick}_model") if prefs else None
+    source = getattr(prefs, f"{pick}_source") if prefs else "paperstack"
 
     resolve_fn = getattr(api_key_service, _RESOLVER_MAP[feature])
     try:
@@ -174,10 +176,12 @@ async def resolve_api_key_with_quota(
             user,
             db,
             preferred_model=preferred_model,
-            openrouter_key_mode=openrouter_key_mode,
+            source=source,
         )
     except (QuotaExhaustedError, ApiKeyNotFoundError) as e:
         raise HTTPException(status_code=402, detail=str(e))
+    except ModelUnavailableForUser as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
     if not resolution.is_in_house:
         return resolution, quota_service.unlimited()

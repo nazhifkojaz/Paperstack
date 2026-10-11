@@ -1,5 +1,6 @@
 """Tests for the settings routes."""
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -195,54 +196,291 @@ class TestUpdateStorageProvider:
         assert test_user.storage_provider == "google"
 
 
-class TestLLMSettings:
-    """Tests for OpenRouter model settings."""
+@pytest.fixture(autouse=True)
+def _llm_http_client(monkeypatch):
+    """The routes take the shared client from app.state, which the lifespan
+    fills and these tests don't run; the provider lists are faked anyway."""
+    from app.main import app
 
-    async def test_llm_models_include_byok_metadata(
-        self, client: AsyncClient, auth_headers: dict
+    monkeypatch.setattr(app.state, "llm_http_client", None, raising=False)
+
+
+async def _connect(db_session, user, provider: str, plans=None) -> None:
+    """Store a key as if it had passed its provider check."""
+    from app.db.models import UserApiKey
+
+    db_session.add(
+        UserApiKey(
+            user_id=user.id,
+            provider=provider,
+            encrypted_key=security.encrypt_token(f"{provider}-key-1234"),
+            plans=plans,
+        )
+    )
+    await db_session.commit()
+
+
+class TestModelSources:
+    """GET /settings/model-sources: what the pickers offer, grouped by who pays."""
+
+    @staticmethod
+    def _listing(monkeypatch):
+        from app.services.upstream_models_service import UpstreamListing, UpstreamModel
+
+        lists = {
+            "openrouter": [
+                UpstreamModel("openai/gpt-5.5", "OpenAI: GPT-5.5", tools=True),
+                UpstreamModel("qwen/qwen3.6-plus", "Qwen: Qwen3.6 Plus", tools=False),
+            ],
+            "opencode": [UpstreamModel("glm-5.3"), UpstreamModel("claude-haiku-5-5")],
+            "opencode-zen": [UpstreamModel("deepseek-v4-pro")],
+        }
+
+        async def fake_list(provider, client):
+            return UpstreamListing(lists[provider])
+
+        monkeypatch.setattr("app.api.routes.settings.list_upstream_models", fake_list)
+
+    @staticmethod
+    def _by_source(resp) -> dict:
+        return {g["source"]: g for g in resp.json()["sources"]}
+
+    async def test_paperstack_first_then_sources_invite_until_connected(
+        self, client: AsyncClient, auth_headers: dict, monkeypatch
     ) -> None:
-        resp = await client.get("/v1/settings/llm-models", headers=auth_headers)
+        self._listing(monkeypatch)
+        resp = await client.get("/v1/settings/model-sources", headers=auth_headers)
 
         assert resp.status_code == 200
-        models = {m["id"]: m for m in resp.json()["models"]}
-        assert models["anthropic/claude-fable-5"]["requires_byok"] is True
-        assert models["paper-fast"]["requires_byok"] is False
-        assert models["paper-smart"]["requires_byok"] is False
+        order = [g["source"] for g in resp.json()["sources"]]
+        assert order == ["paperstack", "openrouter", "opencode-go", "opencode-zen"]
+        groups = self._by_source(resp)
+        paperstack = {m["id"]: m for m in groups["paperstack"]["models"]}
+        assert paperstack["paper-balanced"]["credit_multiplier"] == 2.0
+        assert paperstack["paper-fast"]["label"] == "PaperFast"
+        # Not connected: no models, but the size of the list to invite with.
+        assert groups["openrouter"]["connected"] is False
+        assert groups["openrouter"]["models"] == []
+        assert groups["openrouter"]["model_count"] == 2
 
-    async def test_llm_models_carry_their_credit_price(
-        self, client: AsyncClient, auth_headers: dict
-    ) -> None:
-        """The picker needs the one fact that differentiates the Paper* models."""
-        resp = await client.get("/v1/settings/llm-models", headers=auth_headers)
-
-        models = {m["id"]: m for m in resp.json()["models"]}
-        assert models["paper-fast"]["credit_multiplier"] == 1.0
-        assert models["paper-balanced"]["credit_multiplier"] == 2.0
-        assert models["paper-smart"]["credit_multiplier"] == 3.0
-
-    async def test_llm_models_never_leak_the_upstream_id(
-        self, client: AsyncClient, auth_headers: dict
+    async def test_never_leaks_the_upstream_behind_a_paperstack_model(
+        self, client: AsyncClient, auth_headers: dict, monkeypatch
     ) -> None:
         """Which provider model serves PaperSmart is an operational detail.
 
         Exposing it here would make it a thing users notice changing, which is
         exactly what the alias exists to prevent.
         """
-        resp = await client.get("/v1/settings/llm-models", headers=auth_headers)
+        self._listing(monkeypatch)
+        resp = await client.get("/v1/settings/model-sources", headers=auth_headers)
 
-        for model in resp.json()["models"]:
+        for model in self._by_source(resp)["paperstack"]["models"]:
             assert "upstream_model" not in model
+            assert model["id"].startswith("paper-")
 
-    async def test_llm_models_requires_authentication(
-        self, client: AsyncClient
+    async def test_a_connected_key_opens_its_sources(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        test_user,
+        monkeypatch,
     ) -> None:
-        # The list is now tier-filtered, so it needs to know who is asking.
-        # This endpoint was anonymous before Phase B.
-        resp = await client.get("/v1/settings/llm-models")
+        from app.services.unsupported_models import unsupported_models
+
+        self._listing(monkeypatch)
+        await _connect(db_session, test_user, "openrouter")
+        await _connect(db_session, test_user, "opencode", plans=["go"])
+        unsupported_models.reset()
+        unsupported_models.record("opencode-go", "claude-haiku-5-5")
+        try:
+            resp = await client.get("/v1/settings/model-sources", headers=auth_headers)
+        finally:
+            unsupported_models.reset()
+
+        groups = self._by_source(resp)
+        openrouter = {m["id"]: m for m in groups["openrouter"]["models"]}
+        assert groups["openrouter"]["connected"] is True
+        assert openrouter["openai/gpt-5.5"]["label"] == "OpenAI: GPT-5.5"
+        assert openrouter["openai/gpt-5.5"]["tools"] is True
+        go = {m["id"]: m for m in groups["opencode-go"]["models"]}
+        assert go["claude-haiku-5-5"]["unsupported"] is True
+        assert go["glm-5.3"]["unsupported"] is False
+        # The key reaches Go only.
+        assert groups["opencode-zen"]["connected"] is False
+
+    async def test_requires_authentication(self, client: AsyncClient) -> None:
+        resp = await client.get("/v1/settings/model-sources")
 
         assert resp.status_code == 401
 
-    async def test_paid_only_model_is_hidden_from_a_free_user(
+
+class TestLLMPreferences:
+    """GET/PATCH /settings/llm-preferences: one pick per task, with its source."""
+
+    async def test_defaults_to_paperstack(
+        self, client: AsyncClient, auth_headers: dict
+    ) -> None:
+        resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "conversation": {"source": "paperstack", "model": None},
+            "analysis": {"source": "paperstack", "model": None},
+        }
+
+    async def test_paperstack_models_need_no_key(
+        self, client: AsyncClient, auth_headers: dict
+    ) -> None:
+        resp = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={
+                "conversation": {"source": "paperstack", "model": "paper-fast"},
+                "analysis": {"source": "paperstack", "model": "paper-smart"},
+            },
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["conversation"] == {
+            "source": "paperstack",
+            "model": "paper-fast",
+        }
+        assert resp.json()["analysis"]["model"] == "paper-smart"
+
+    async def test_only_the_sent_pick_changes(
+        self, client: AsyncClient, auth_headers: dict
+    ) -> None:
+        await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"conversation": {"source": "paperstack", "model": "paper-fast"}},
+            headers=auth_headers,
+        )
+        resp = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"analysis": {"source": "paperstack", "model": "paper-smart"}},
+            headers=auth_headers,
+        )
+
+        assert resp.json()["conversation"]["model"] == "paper-fast"
+        assert resp.json()["analysis"]["model"] == "paper-smart"
+
+    async def test_null_goes_back_to_the_default(
+        self, client: AsyncClient, auth_headers: dict
+    ) -> None:
+        await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"conversation": {"source": "paperstack", "model": "paper-fast"}},
+            headers=auth_headers,
+        )
+        resp = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"conversation": None},
+            headers=auth_headers,
+        )
+
+        assert resp.json()["conversation"] == {"source": "paperstack", "model": None}
+
+    async def test_any_model_on_a_connected_key(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        test_user,
+    ) -> None:
+        await _connect(db_session, test_user, "openrouter")
+        await _connect(db_session, test_user, "opencode", plans=["go", "zen"])
+
+        resp = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={
+                # Not in any list we know of: provider lists lag new releases.
+                "conversation": {"source": "openrouter", "model": "vendor/brand-new"},
+                "analysis": {"source": "opencode-zen", "model": "deepseek-v4-pro"},
+            },
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["conversation"] == {
+            "source": "openrouter",
+            "model": "vendor/brand-new",
+        }
+        assert resp.json()["analysis"]["source"] == "opencode-zen"
+
+    async def test_a_key_source_needs_its_key(
+        self, client: AsyncClient, auth_headers: dict
+    ) -> None:
+        resp = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"conversation": {"source": "openrouter", "model": "openai/gpt-5.5"}},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 400
+        assert "Connect your OpenRouter key" in resp.json()["detail"]
+
+    async def test_an_opencode_source_needs_its_plan(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        test_user,
+    ) -> None:
+        await _connect(db_session, test_user, "opencode", plans=["go"])
+
+        resp = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"analysis": {"source": "opencode-zen", "model": "deepseek-v4-pro"}},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 400
+        assert "doesn't reach OpenCode Zen" in resp.json()["detail"]
+
+    async def test_a_key_source_names_its_model(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        test_user,
+    ) -> None:
+        await _connect(db_session, test_user, "openrouter")
+
+        resp = await client.patch(
+            "/v1/settings/llm-preferences",
+            json={"conversation": {"source": "openrouter", "model": None}},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 422
+        assert "Pick a OpenRouter model" in resp.json()["detail"]
+
+    async def test_a_model_known_not_to_work_is_refused(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        test_user,
+    ) -> None:
+        from app.services.unsupported_models import unsupported_models
+
+        await _connect(db_session, test_user, "opencode", plans=["go"])
+        unsupported_models.reset()
+        unsupported_models.record("opencode-go", "gpt-6-luna")
+        try:
+            resp = await client.patch(
+                "/v1/settings/llm-preferences",
+                json={"conversation": {"source": "opencode-go", "model": "gpt-6-luna"}},
+                headers=auth_headers,
+            )
+        finally:
+            unsupported_models.reset()
+
+        assert resp.status_code == 422
+        assert "can't be used here yet" in resp.json()["detail"]
+
+    async def test_paid_only_model_is_refused_for_a_free_user(
         self, client: AsyncClient, auth_headers: dict, db_session, monkeypatch
     ) -> None:
         from app.db.models import LLMModelConfig
@@ -264,18 +502,13 @@ class TestLLMSettings:
         await db_session.commit()
         await service.refresh(db_session)
 
-        resp = await client.get("/v1/settings/llm-models", headers=auth_headers)
-        ids = {m["id"] for m in resp.json()["models"]}
-        assert "vendor/premium" not in ids
-
-        # Hiding it from the list is not enforcement — the PATCH path has to
-        # reject it too, or a user can just send the id directly.
-        patch = await client.patch(
+        # The picker shows it, marked paid-only; the API is what enforces it.
+        resp = await client.patch(
             "/v1/settings/llm-preferences",
-            json={"conversation_model": "vendor/premium"},
+            json={"conversation": {"source": "paperstack", "model": "vendor/premium"}},
             headers=auth_headers,
         )
-        assert patch.status_code == 422
+        assert resp.status_code == 422
 
     async def test_saved_model_that_became_paid_only_reads_back_as_default(
         self,
@@ -319,108 +552,5 @@ class TestLLMSettings:
         resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
 
         assert resp.status_code == 200
-        assert resp.json()["conversation_model"] is None
-        assert resp.json()["analysis_model"] is None
-
-    async def test_rejects_byok_model_without_openrouter_key(
-        self, client: AsyncClient, auth_headers: dict
-    ) -> None:
-        resp = await client.patch(
-            "/v1/settings/llm-preferences",
-            json={
-                "openrouter_key_mode": "byok",
-                "conversation_model": "anthropic/claude-fable-5",
-            },
-            headers=auth_headers,
-        )
-
-        assert resp.status_code == 400
-        assert "OpenRouter API key required for BYOK mode" in resp.json()["detail"]
-
-    async def test_rejects_byok_model_in_app_key_mode(
-        self, client: AsyncClient, auth_headers: dict
-    ) -> None:
-        await client.post(
-            "/v1/settings/api-keys",
-            json={"provider": "openrouter", "api_key": "test-key"},
-            headers=auth_headers,
-        )
-
-        resp = await client.patch(
-            "/v1/settings/llm-preferences",
-            json={"conversation_model": "anthropic/claude-fable-5"},
-            headers=auth_headers,
-        )
-
-        assert resp.status_code == 400
-        assert "BYOK-only models require BYOK mode" in resp.json()["detail"]
-
-    async def test_accepts_byok_model_with_openrouter_key(
-        self, client: AsyncClient, auth_headers: dict
-    ) -> None:
-        await client.post(
-            "/v1/settings/api-keys",
-            json={"provider": "openrouter", "api_key": "test-key"},
-            headers=auth_headers,
-        )
-
-        resp = await client.patch(
-            "/v1/settings/llm-preferences",
-            json={
-                "openrouter_key_mode": "byok",
-                "conversation_model": "anthropic/claude-fable-5",
-            },
-            headers=auth_headers,
-        )
-
-        assert resp.status_code == 200
-        assert resp.json()["conversation_model"] == "anthropic/claude-fable-5"
-        assert resp.json()["openrouter_key_mode"] == "byok"
-
-    async def test_accepts_non_byok_models_without_openrouter_key(
-        self, client: AsyncClient, auth_headers: dict
-    ) -> None:
-        resp = await client.patch(
-            "/v1/settings/llm-preferences",
-            json={
-                "conversation_model": "paper-fast",
-                "analysis_model": "paper-smart",
-            },
-            headers=auth_headers,
-        )
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["conversation_model"] == "paper-fast"
-        assert data["analysis_model"] == "paper-smart"
-        assert data["openrouter_key_mode"] == "app"
-
-    async def test_can_switch_to_app_mode_when_byok_models_are_cleared(
-        self, client: AsyncClient, auth_headers: dict
-    ) -> None:
-        await client.post(
-            "/v1/settings/api-keys",
-            json={"provider": "openrouter", "api_key": "test-key"},
-            headers=auth_headers,
-        )
-        await client.patch(
-            "/v1/settings/llm-preferences",
-            json={
-                "openrouter_key_mode": "byok",
-                "conversation_model": "anthropic/claude-fable-5",
-            },
-            headers=auth_headers,
-        )
-
-        resp = await client.patch(
-            "/v1/settings/llm-preferences",
-            json={
-                "openrouter_key_mode": "app",
-                "conversation_model": None,
-            },
-            headers=auth_headers,
-        )
-
-        assert resp.status_code == 200
-        assert resp.json()["openrouter_key_mode"] == "app"
-        assert resp.json()["conversation_model"] is None
+        assert resp.json()["conversation"] == {"source": "paperstack", "model": None}
+        assert resp.json()["analysis"]["model"] is None

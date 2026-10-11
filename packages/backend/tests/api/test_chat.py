@@ -1027,7 +1027,7 @@ class TestStreamMessage:
             patch.object(settings, "TRAINING_DATA_LOGGING_ENABLED", True),
         ):
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode",
                 api_key="fake-key",
                 model=None,
                 is_in_house=True,
@@ -1179,7 +1179,7 @@ class TestStreamMessage:
             patch.object(settings, "TRAINING_DATA_LOGGING_ENABLED", True),
         ):
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode",
                 api_key="fake-key",
                 model=None,
                 is_in_house=True,

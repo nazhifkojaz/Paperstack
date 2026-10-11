@@ -412,6 +412,40 @@ class TestDashboardModels:
         resp = await admin_api.get("/v1/admin/dashboard/models", params={"days": 14})
         assert resp.status_code == 422
 
+    async def test_users_own_keys_stay_traceable_by_plan(
+        self, admin_api, db_session, platform_admin
+    ):
+        """BYOK has no catalog rows any more; the dashboard never needed them.
+
+        A user's OpenCode traffic is recorded per plan, apart from ours on the
+        same Go models, and each opens its own detail page.
+        """
+        for provider, key_mode in (
+            ("opencode", "app"),
+            ("opencode-go", "byok"),
+            ("opencode-zen", "byok"),
+        ):
+            await _add_event(
+                db_session,
+                user_id=platform_admin.id,
+                model="glm-5.3",
+                provider=provider,
+                key_mode=key_mode,
+                input_tokens=10,
+            )
+
+        resp = await admin_api.get("/v1/admin/dashboard/models", params={"days": 7})
+        rows = {(r["provider"], r["key_mode"]) for r in resp.json()["models"]}
+        assert rows == {
+            ("opencode", "app"),
+            ("opencode-go", "byok"),
+            ("opencode-zen", "byok"),
+        }
+
+        detail = await admin_api.get("/v1/admin/dashboard/models/opencode-zen/glm-5.3")
+        assert detail.status_code == 200
+        assert detail.json()["requests"] == 1
+
 
 @pytest.mark.asyncio
 class TestDashboardTopUsers:

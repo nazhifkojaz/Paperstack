@@ -41,7 +41,8 @@ class TestAutoHighlightQuota:
         assert data["credits_remaining"] == settings.QUOTA_CREDITS_DAILY
         assert "chat_remaining" not in data
         assert data["has_own_key"] is False
-        assert data["openrouter_key_mode"] == "app"
+        assert data["conversation_source"] == "paperstack"
+        assert data["analysis_source"] == "paperstack"
 
     async def test_quota_requires_auth(self, client: AsyncClient):
         response = await client.get("/v1/auto-highlight/quota")

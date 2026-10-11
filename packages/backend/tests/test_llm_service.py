@@ -117,6 +117,7 @@ async def test_extract_highlights_from_passages_openrouter():
             ["findings"],
             "openrouter",
             "fake-key",
+            model="openai/gpt-5.5",
         )
     assert len(highlights) == 1
     assert highlights[0]["text"] == "Key result"
@@ -174,7 +175,9 @@ class TestCallOpenRouter:
                         },
                     )
                 )
-                result = await service.call_openrouter("sys", "user", "test-key")
+                result = await service.call_openrouter(
+                    "sys", "user", "test-key", model="openai/gpt-5.5"
+                )
         assert result == "Hello from OpenRouter"
 
     @pytest.mark.asyncio
@@ -191,7 +194,9 @@ class TestCallOpenRouter:
                     return_value=httpx.Response(429, text="Rate limited")
                 )
                 with pytest.raises(LLMRateLimitError):
-                    await service.call_openrouter("sys", "user", "test-key")
+                    await service.call_openrouter(
+                        "sys", "user", "test-key", model="openai/gpt-5.5"
+                    )
 
     @pytest.mark.asyncio
     async def test_timeout_raises_provider_error(self):
@@ -207,7 +212,9 @@ class TestCallOpenRouter:
                     side_effect=httpx.TimeoutException("timed out")
                 )
                 with pytest.raises(LLMProviderError, match="timed out"):
-                    await service.call_openrouter("sys", "user", "test-key")
+                    await service.call_openrouter(
+                        "sys", "user", "test-key", model="openai/gpt-5.5"
+                    )
 
     @pytest.mark.asyncio
     async def test_500_raises_provider_error(self):
@@ -223,7 +230,9 @@ class TestCallOpenRouter:
                     return_value=httpx.Response(500, text="Internal Server Error")
                 )
                 with pytest.raises(LLMProviderError) as exc_info:
-                    await service.call_openrouter("sys", "user", "test-key")
+                    await service.call_openrouter(
+                        "sys", "user", "test-key", model="openai/gpt-5.5"
+                    )
                 assert exc_info.value.status_code == 500
 
 
@@ -254,7 +263,10 @@ class TestStreamOpenRouter:
                 )
                 tokens = []
                 async for token in service.stream_openrouter(
-                    "sys", [{"role": "user", "content": "hi"}], "test-key"
+                    "sys",
+                    [{"role": "user", "content": "hi"}],
+                    "test-key",
+                    model="openai/gpt-5.5",
                 ):
                     tokens.append(token)
         assert tokens == ["Hello ", "world"]
@@ -283,7 +295,10 @@ class TestStreamOpenRouter:
                 )
                 tokens = []
                 async for token in service.stream_openrouter(
-                    "sys", [{"role": "user", "content": "hi"}], "test-key"
+                    "sys",
+                    [{"role": "user", "content": "hi"}],
+                    "test-key",
+                    model="openai/gpt-5.5",
                 ):
                     tokens.append(token)
         assert tokens == ["token"]
@@ -303,7 +318,10 @@ class TestStreamOpenRouter:
                 )
                 with pytest.raises(LLMRateLimitError) as exc_info:
                     async for _ in service.stream_openrouter(
-                        "sys", [{"role": "user", "content": "hi"}], "test-key"
+                        "sys",
+                        [{"role": "user", "content": "hi"}],
+                        "test-key",
+                        model="openai/gpt-5.5",
                     ):
                         pass
                 assert "OPENROUTER" in str(exc_info.value)
@@ -362,7 +380,9 @@ class TestLastUsage:
                         },
                     )
                 )
-                result = await service.call_openrouter("sys", "user", "key")
+                result = await service.call_openrouter(
+                    "sys", "user", "key", model="openai/gpt-5.5"
+                )
         assert result == "Hi"
         assert service.last_usage == TokenUsage(12, 3, 4)
 
@@ -401,7 +421,9 @@ class TestLastUsage:
                         200, json={"choices": [{"message": {"content": "Hi"}}]}
                     )
                 )
-                await service.call_openrouter("sys", "user", "key")
+                await service.call_openrouter(
+                    "sys", "user", "key", model="openai/gpt-5.5"
+                )
         assert service.last_usage is None
 
     @pytest.mark.asyncio
@@ -419,7 +441,9 @@ class TestLastUsage:
                     return_value=httpx.Response(429, text="Rate limited")
                 )
                 with pytest.raises(LLMRateLimitError):
-                    await service.call_openrouter("sys", "user", "key")
+                    await service.call_openrouter(
+                        "sys", "user", "key", model="openai/gpt-5.5"
+                    )
         assert service.last_usage is None
 
 
@@ -451,7 +475,10 @@ class TestStreamUsage:
                         )
                     )
                 async for _ in service.stream_openrouter(
-                    "sys", [{"role": "user", "content": "hi"}], "key"
+                    "sys",
+                    [{"role": "user", "content": "hi"}],
+                    "key",
+                    model="openai/gpt-5.5",
                 ):
                     pass
                 async for _ in service.stream_opencode(
@@ -490,7 +517,10 @@ class TestStreamUsage:
                 tokens = [
                     token
                     async for token in service.stream_openrouter(
-                        "sys", [{"role": "user", "content": "hi"}], "test-key"
+                        "sys",
+                        [{"role": "user", "content": "hi"}],
+                        "test-key",
+                        model="openai/gpt-5.5",
                     )
                 ]
         # Content stream is unchanged by the usage chunk.

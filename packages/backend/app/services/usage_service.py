@@ -51,7 +51,13 @@ def effective_model(
     resolved = getattr(llm_service, "last_model", None)
     if isinstance(resolved, str) and resolved:
         return resolved
-    fallback = model or default_model_for(provider)
+    if model:
+        return model
+    try:
+        fallback = default_model_for(provider)
+    except ValueError:
+        # Only our keys have a default; telemetry must never raise over it.
+        return None
     return fallback if isinstance(fallback, str) else None
 
 

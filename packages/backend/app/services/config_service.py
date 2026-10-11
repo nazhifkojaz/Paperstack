@@ -41,9 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.models import (
     FALLBACK_DEFAULT_OPENCODE_MODEL,
-    FALLBACK_DEFAULT_OPENROUTER_MODEL,
     FALLBACK_OPENCODE_MODELS,
-    FALLBACK_OPENROUTER_MODELS,
     ModelEntry,
 )
 from app.db.models import AppSetting, LLMModelConfig, TierQuota
@@ -51,10 +49,6 @@ from app.db.models import AppSetting, LLMModelConfig, TierQuota
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 60.0
-
-# Shape returned to callers for one model. Mirrors the built-in catalog entries
-# plus the fields only the database carries.
-_FALLBACK_PROVIDER_FOR_BYOK = {False: "opencode", True: "openrouter"}
 
 # Providers served on our own keys. They form one pool: a user in app-key mode
 # may hold a preference for any of them, and the app-key default is chosen
@@ -74,27 +68,17 @@ def pool_providers(provider: str) -> frozenset[str]:
 
 def _fallback_catalog() -> list[ModelEntry]:
     """Built-in catalog in the same shape a database row produces."""
-    entries: list[ModelEntry] = []
-    for order, entry in enumerate(
-        FALLBACK_OPENCODE_MODELS + FALLBACK_OPENROUTER_MODELS
-    ):
-        requires_byok = bool(entry["requires_byok"])
-        provider = _FALLBACK_PROVIDER_FOR_BYOK[requires_byok]
-        entries.append(
-            {
-                **entry,
-                "provider": provider,
-                "enabled": True,
-                "min_tier": "free",
-                "sort_order": order,
-                "is_provider_default": str(entry["id"])
-                in (
-                    FALLBACK_DEFAULT_OPENCODE_MODEL,
-                    FALLBACK_DEFAULT_OPENROUTER_MODEL,
-                ),
-            }
-        )
-    return entries
+    return [
+        {
+            **entry,
+            "provider": "opencode",
+            "enabled": True,
+            "min_tier": "free",
+            "sort_order": order,
+            "is_provider_default": str(entry["id"]) == FALLBACK_DEFAULT_OPENCODE_MODEL,
+        }
+        for order, entry in enumerate(FALLBACK_OPENCODE_MODELS)
+    ]
 
 
 def _row_to_entry(row: LLMModelConfig) -> ModelEntry:
@@ -102,7 +86,6 @@ def _row_to_entry(row: LLMModelConfig) -> ModelEntry:
         "id": row.model_id,
         "label": row.label,
         "description": row.description,
-        "requires_byok": row.requires_byok,
         "supports_tools": row.supports_tools,
         "upstream_model": row.upstream_model,
         "fallback_model": row.fallback_model,
@@ -170,7 +153,6 @@ class ConfigService:
         self._app_settings = {r.key: r.value for r in setting_rows}
         self._loaded_at = time.monotonic()
         self._apply_setting_overrides()
-        self._warn_on_costly_default()
 
     @property
     def catalog_source(self) -> str:
@@ -225,29 +207,6 @@ class ConfigService:
             self._original_settings.setdefault(key, getattr(app_settings, key))
             setattr(app_settings, key, value)
 
-    def _warn_on_costly_default(self) -> None:
-        """Warn when the OpenRouter default would bill a real balance.
-
-        A BYOK user who never picked a model gets ``default_model_for
-        ("openrouter")`` on *their own* key. The historic default is a ``:free``
-        slug precisely so that costs nothing. If the resolved default is a
-        metered model instead — because someone flagged one as the provider
-        default, or the catalog shifted underneath it — every preference-less
-        BYOK user silently starts paying per token.
-
-        Logged once per refresh rather than per request: visible in the
-        container logs without drowning them. OpenCode is not checked because
-        it bills as a flat subscription, not per token.
-        """
-        default = self.default_model_for("openrouter")
-        if not default.endswith(":free"):
-            logger.warning(
-                "OpenRouter default model is %r, which is not a ':free' slug. "
-                "BYOK users with no model preference will be billed per token "
-                "on their own key.",
-                default,
-            )
-
     def original_setting_values(self) -> dict[str, Any]:
         """Boot-time values of any keys currently overridden.
 
@@ -290,18 +249,12 @@ class ConfigService:
         return [m for m in catalog if m.get("enabled", True)]
 
     def models_for_tier(self, tier: str) -> list[ModelEntry]:
-        """Catalog visible to a tier.
-
-        BYOK models are never gated: the user supplies and pays for the key, so
-        withholding them protects nothing. Only app-key models consult min_tier.
-        """
-        visible = []
-        for model in self.models():
-            if model.get("requires_byok"):
-                visible.append(model)
-            elif tier == "paid" or model.get("min_tier", "free") == "free":
-                visible.append(model)
-        return visible
+        """Catalog visible to a tier: every model whose min_tier it meets."""
+        return [
+            model
+            for model in self.models()
+            if tier == "paid" or model.get("min_tier", "free") == "free"
+        ]
 
     def model_ids_for_provider(self, provider: str) -> frozenset[str]:
         return frozenset(
@@ -311,9 +264,6 @@ class ConfigService:
     def opencode_model_ids(self) -> frozenset[str]:
         return self.model_ids_for_provider("opencode")
 
-    def openrouter_model_ids(self) -> frozenset[str]:
-        return self.model_ids_for_provider("openrouter")
-
     def app_model_ids(self) -> frozenset[str]:
         """Models served on our keys, whichever provider currently serves them."""
         return frozenset(
@@ -321,10 +271,6 @@ class ConfigService:
             for m in self.models()
             if m.get("provider") in APP_KEY_PROVIDERS
         )
-
-    def byok_model_ids(self) -> frozenset[str]:
-        """Models that can only be served with the user's own key."""
-        return frozenset(str(m["id"]) for m in self.models() if m.get("requires_byok"))
 
     def all_model_ids(self) -> frozenset[str]:
         return frozenset(str(m["id"]) for m in self.models())
@@ -340,6 +286,22 @@ class ConfigService:
         catalog read — the loop has no session to refresh with.
         """
         return bool(self._entry(model_id, "supports_tools", include_disabled=False))
+
+    def upstream_supports_tools(self, upstream_id: str | None) -> bool:
+        """Whether an enabled catalog row with tools on is served by this id.
+
+        For a user's own OpenCode key, whose model list says nothing about tool
+        calling: if one of our models is served by the same upstream id with
+        tools on, that verdict came from the smoke script and holds for the
+        user's call too. Anything else gets no vouching.
+        """
+        if not upstream_id:
+            return False
+        return any(
+            m.get("supports_tools")
+            and (m.get("upstream_model") or m["id"]) == upstream_id
+            for m in self.models()
+        )
 
     def _entry(
         self, model_id: str | None, field: str, *, include_disabled: bool = True
@@ -388,10 +350,9 @@ class ConfigService:
     def credit_multiplier_for(self, model_id: str | None) -> float:
         """Credit weight for a model id; 1.0 when the catalog has no opinion.
 
-        Unknown ids land here on the fallback-retry path (the fallback model
-        has no catalog row by design) and on BYOK models, which are never
-        charged at all. Neither should be priced as free *or* as premium, so
-        both get the neutral weight.
+        Unknown ids land here on the fallback-retry path: the fallback model
+        has no catalog row by design. It shouldn't be priced as free *or* as
+        premium, so it gets the neutral weight. (BYOK calls are never charged.)
         """
         multiplier = self._entry(model_id, "credit_multiplier")
         if multiplier is None:
@@ -403,33 +364,32 @@ class ConfigService:
         return value if value > 0 else 1.0
 
     def default_model_for(self, provider: str) -> str:
-        """Default model id for a provider.
+        """The app-key default model id.
 
         Order: the catalog row flagged ``is_provider_default``, then the
         built-in default, then any enabled row.
 
-        The built-in has to outrank "first row in the catalog", because
-        OpenRouter's historic default is a ``:free`` slug that is deliberately
-        held *out* of the selectable catalog. Ranking the catalog first would
-        silently promote the first BYOK entry — a paid frontier model — to the
-        default for every BYOK user who never picked one.
-
-        Candidates come from the provider's whole key pool: once PaperFast is
-        served by Claude it is still the app-key default, asked for as
+        Candidates come from the whole app-key pool: once PaperFast is served by
+        Claude it is still the default, asked for as
         ``default_model_for("opencode")`` by every call site.
+
+        Only the app-key pool has a default. A pick on a user's own key always
+        names its model, so asking for one there is a bug, not a lookup.
         """
-        pool = pool_providers(provider)
-        candidates = [m for m in self.models() if m.get("provider") in pool]
+        if provider not in APP_KEY_PROVIDERS:
+            raise ValueError(
+                f"no default model for {provider!r}: a pick on a user's own key "
+                "names its model"
+            )
+        candidates = [
+            m for m in self.models() if m.get("provider") in APP_KEY_PROVIDERS
+        ]
         for model in candidates:
             if model.get("is_provider_default"):
                 return str(model["id"])
 
-        builtin = (
-            FALLBACK_DEFAULT_OPENCODE_MODEL
-            if provider in APP_KEY_PROVIDERS
-            else FALLBACK_DEFAULT_OPENROUTER_MODEL
-        )
-        if provider == "openrouter" or any(str(m["id"]) == builtin for m in candidates):
+        builtin = FALLBACK_DEFAULT_OPENCODE_MODEL
+        if any(str(m["id"]) == builtin for m in candidates):
             return builtin
         # The built-in default was disabled or removed by an admin: name
         # something still enabled rather than a model they turned off.
@@ -469,6 +429,11 @@ async def refresh_config_periodically(
             await asyncio.sleep(interval_seconds)
             async with session_factory() as session:
                 await config_service.refresh(session)
+                # Same cadence and the same reason: a model one worker learned
+                # is unsupported reaches the others within one tick.
+                from app.services.unsupported_models import unsupported_models
+
+                await unsupported_models.refresh(session)
         except asyncio.CancelledError:
             raise
         except Exception:

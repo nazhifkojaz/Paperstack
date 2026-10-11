@@ -21,6 +21,11 @@ thinking-binding beta is enabled for the account. ``--model`` may name a raw
 Claude id that has no catalog row yet, so the probe can run before /admin
 re-points anything.
 
+OpenRouter has no catalog rows: users pick its models straight from its list.
+``--provider openrouter --model <id>`` probes a raw OpenRouter id, and
+``--provider opencode --model <id>`` does the same for an OpenCode id the
+catalog doesn't carry, e.g. one a user might pick on their own Go key.
+
 Requires OPENCODE_API_KEY, OPENROUTER_API_KEY and/or ANTHROPIC_API_KEY in
 .env. Mirrors smoke_opencode.py: keys and provider flakiness stay out of CI.
 
@@ -30,6 +35,8 @@ Run from packages/backend:
     uv run python scripts/smoke_tool_calling.py --model paper-fast --model paper-smart
     uv run python scripts/smoke_tool_calling.py --provider anthropic \
         --model claude-haiku-5-5 --model claude-sonnet-5-5
+    uv run python scripts/smoke_tool_calling.py --provider openrouter \
+        --model openai/gpt-5.5
 """
 
 import argparse
@@ -319,7 +326,7 @@ async def main() -> int:
     providers = (
         [args.provider]
         if args.provider
-        else ["opencode", "openrouter"] + (["anthropic"] if keys["anthropic"] else [])
+        else ["opencode"] + (["anthropic"] if keys["anthropic"] else [])
     )
     missing_key = [p for p in providers if not keys[p]]
     if missing_key:
@@ -341,15 +348,19 @@ async def main() -> int:
                     report(f"{provider:11s} {shown}", ok, detail)
                 continue
             models = [
-                m
+                str(m["id"])
                 for m in config_service.models()
                 if m.get("provider") == provider
                 and (not args.model or str(m["id"]) in args.model)
             ]
+            # Ids the catalog doesn't carry are probed raw, on the provider
+            # asked for: what a user would send on their own key.
+            catalog_ids = {str(m["id"]) for m in config_service.models()}
+            if args.provider == provider:
+                models += [m for m in args.model if m not in catalog_ids]
             if args.model and not models:
-                print(f"      (no catalog models match --model for {provider})")
-            for entry in models:
-                model_id = str(entry["id"])
+                print(f"      (no models match --model for {provider})")
+            for model_id in models:
                 upstream = config_service.upstream_model_for(model_id)
                 ok, detail = await probe_model(
                     client,

@@ -55,6 +55,9 @@ class QuotaResponse(BaseModel):
     credits_total: float
     reset_at: date
     has_own_key: bool
+    # The user's connected keys: 'openrouter', 'opencode'.
     providers: list[str]
-    openrouter_key_mode: Literal["app", "byok"] = "app"
+    # Who pays for each pick. Credits only move for 'paperstack'.
+    conversation_source: str = "paperstack"
+    analysis_source: str = "paperstack"
     tier: str = "free"

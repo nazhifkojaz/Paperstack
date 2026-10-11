@@ -14,6 +14,7 @@ from time import perf_counter
 from types import SimpleNamespace
 from typing import AsyncIterator, Optional
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,6 +60,8 @@ from app.services.training_log_service import (
     TrainingLogService,
     training_log_service,
 )
+from app.services.provider_errors import own_key_error_message
+from app.services.upstream_models_service import tools_flag
 from app.services.usage_service import charge_and_record
 from app.services.vector_search_service import vector_search_service
 
@@ -642,7 +645,7 @@ class ChatOrchestrator:
                 ):
                     full_reply.append(token)
                     yield {"token": token}
-            except LLMRateLimitError:
+            except LLMRateLimitError as exc:
                 if user_id is not None:
                     try:
                         await _record_usage(
@@ -657,7 +660,8 @@ class ChatOrchestrator:
                             exc_info=True,
                         )
                 yield {
-                    "error": "Free tier rate limited. Please try again later or use your own API key.",
+                    "error": own_key_error_message(exc)
+                    or "Free tier rate limited. Please try again later or use your own API key.",
                     "code": "rate_limited",
                 }
                 return
@@ -733,7 +737,7 @@ class ChatOrchestrator:
                 done_event["mode"] = mode
             yield done_event
 
-        except Exception:
+        except Exception as exc:
             logger.exception("Streaming error for conversation %s", conversation_id)
             if user_id is not None and full_reply and not usage_settled:
                 # Mid-stream failure after tokens reached the client: the
@@ -751,9 +755,12 @@ class ChatOrchestrator:
                         conversation_id,
                         exc_info=True,
                     )
+            # On the user's own key the failure is theirs to fix (a revoked
+            # key, an empty balance), so it says which; on ours it's a retry.
+            own_key = own_key_error_message(exc)
             yield {
-                "error": "Stream interrupted. Please try again.",
-                "code": "stream_error",
+                "error": own_key or "Stream interrupted. Please try again.",
+                "code": "provider_error" if own_key else "stream_error",
             }
 
     # --- Agent harness entry (plan: 2026-08-24-agentic-chat-harness) ------
@@ -763,8 +770,24 @@ class ChatOrchestrator:
     # so citations, persistence, and training logs keep their exact shape.
 
     @staticmethod
-    def agent_mode_enabled(*, provider: str, model: str | None) -> bool:
+    async def agent_mode_enabled(
+        *,
+        provider: str,
+        model: str | None,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> bool:
         """Per-request mode selection: native agent loop vs one-shot RAG.
+
+        The loop sends tools, so it runs only where someone vouches for them:
+
+        * our models: the catalog's supports_tools, set from the smoke script;
+        * a user's OpenRouter model: OpenRouter's own list says it takes tools;
+        * a user's OpenCode model: one of our models is served by the same
+          upstream id with tools on. OpenCode's list says nothing about tools.
+
+        Anything else gets one-shot RAG. A loop that fails anyway falls back to
+        one-shot (stream_agent_reply), so an optimistic flag costs a retry,
+        not an answer.
 
         AGENT_TEXT_PROTOCOL_ENABLED is deliberately not consulted yet — the
         text-protocol rung is plan Task 7, so supports_tools=false models go
@@ -772,8 +795,19 @@ class ChatOrchestrator:
         """
         if not settings.AGENT_CHAT_ENABLED:
             return False
-        resolved = model or default_model_for(provider)
-        return config_service.model_supports_tools(resolved)
+        if provider == "opencode":
+            return config_service.model_supports_tools(
+                model or default_model_for(provider)
+            )
+        if not model:
+            return False
+        if provider == "openrouter":
+            if http_client is None:
+                return False
+            return await tools_flag("openrouter", model, http_client) is True
+        if provider in ("opencode-go", "opencode-zen"):
+            return config_service.upstream_supports_tools(model)
+        return False
 
     async def prepare_agent_run(
         self,
@@ -987,7 +1021,7 @@ class ChatOrchestrator:
                 session_id=str(conversation_id),
             ):
                 yield event
-        except LLMRateLimitError:
+        except LLMRateLimitError as exc:
             # Mirror stream_and_save's rate-limit branch: commit the error
             # usage rows the runner queued, then surface the standard error.
             try:
@@ -999,7 +1033,8 @@ class ChatOrchestrator:
                     exc_info=True,
                 )
             yield agent_events.error_event(
-                "Free tier rate limited. Please try again later or use your own API key.",
+                own_key_error_message(exc)
+                or "Free tier rate limited. Please try again later or use your own API key.",
                 "rate_limited",
             )
             return

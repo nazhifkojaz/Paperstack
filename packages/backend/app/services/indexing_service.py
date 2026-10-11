@@ -34,7 +34,6 @@ from app.services.extractors import get_extractor
 from app.services.pdf_download_service import PdfDownloadService, PdfSource
 from app.services.storage.factory import get_storage_backend
 from app.services.text_extractor import validate_extraction
-from app.services.api_key_service import api_key_service
 
 
 logger = logging.getLogger(__name__)
@@ -178,16 +177,7 @@ class IndexingService:
             contextualize = settings.CONTEXTUAL_RETRIEVAL_ENABLED
             embed_inputs = build_embed_inputs(chunks, pdf_row.title, contextualize)
 
-            user_openrouter_key = (
-                await api_key_service.get_user_openrouter_key_for_embeddings(
-                    user,
-                    db,
-                )
-            )
-            embeddings = await self._embedding_service.embed_texts(
-                embed_inputs,
-                user_api_key=user_openrouter_key,
-            )
+            embeddings = await self._embedding_service.embed_texts(embed_inputs)
 
             # Delete stale chunks and insert new ones
             await db.execute(

@@ -20,12 +20,11 @@ class AdminModelResponse(BaseModel):
     # Provider-side id actually sent; None means model_id is used as-is.
     upstream_model: Optional[str] = None
     # OpenCode model retried when this one's provider fails; None means the
-    # global OPENCODE_FALLBACK_MODEL. App-key rows only.
+    # global OPENCODE_FALLBACK_MODEL.
     fallback_model: Optional[str] = None
     provider: str
     label: str
     description: str
-    requires_byok: bool
     enabled: bool
     min_tier: str
     sort_order: int
@@ -44,10 +43,14 @@ class UpstreamModelEntry(BaseModel):
     id: str
     name: Optional[str] = None
     deprecated: bool = False
+    # OpenRouter only: whether it takes tools. None where the provider is silent.
+    tools: Optional[bool] = None
+    # OpenCode refused it over /chat/completions; see unsupported_models.
+    unsupported: bool = False
 
 
 class UpstreamModelListResponse(BaseModel):
-    provider: Literal["opencode", "anthropic", "openrouter"]
+    provider: Literal["opencode", "opencode-zen", "anthropic", "openrouter"]
     models: list[UpstreamModelEntry]
     # Why the list is empty, when it is. The console still accepts a typed id.
     error: Optional[str] = None
@@ -62,19 +65,16 @@ class UpstreamModelListResponse(BaseModel):
 # a numeric overflow — neither of which the routes can report usefully.
 _MULTIPLIER_BOUNDS = {"ge": 0.01, "le": 9999.99}
 
-# Providers served on our keys — the ones that resolve an upstream alias and
-# can fall back to OpenCode. Mirrors config_service.APP_KEY_PROVIDERS.
-_APP_KEY_PROVIDERS = ("opencode", "anthropic")
-
 
 class AdminModelCreate(BaseModel):
     model_id: str = Field(min_length=1, max_length=128)
     upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
     fallback_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
-    provider: Literal["opencode", "openrouter", "anthropic"]
+    # The catalog is the models on our keys. A user's own key reaches its
+    # provider's models directly, so there is nothing to catalogue for it.
+    provider: Literal["opencode", "anthropic"]
     label: str = Field(min_length=1, max_length=128)
     description: str = ""
-    requires_byok: bool = False
     enabled: bool = True
     min_tier: Literal["free", "paid"] = "free"
     sort_order: int = 0
@@ -82,23 +82,6 @@ class AdminModelCreate(BaseModel):
     supports_tools: bool = False
     credit_multiplier: float = Field(default=1.0, **_MULTIPLIER_BOUNDS)
     model_config = ConfigDict(protected_namespaces=())
-
-    @model_validator(mode="after")
-    def _app_key_fields_only_for_app_key_providers(self) -> "AdminModelCreate":
-        if self.provider in _APP_KEY_PROVIDERS:
-            if self.provider == "anthropic" and self.requires_byok:
-                raise ValueError("Claude models are served on our key, never BYOK")
-            return self
-        if self.upstream_model is not None:
-            raise ValueError(
-                "upstream_model is only resolved for app-key models; on "
-                f"'{self.provider}' the model_id is sent to the provider as-is"
-            )
-        if self.fallback_model is not None:
-            raise ValueError(
-                f"fallback_model only applies to app-key models, not '{self.provider}'"
-            )
-        return self
 
 
 # Fields where an explicit null is a value rather than an omission.
@@ -113,13 +96,11 @@ class AdminModelUpdate(BaseModel):
     # NOT NULL — see _reject_null_clears.
     upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
     fallback_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
-    # Only within the app-key pool: moving a row between OpenCode and Claude is
-    # the same kind of edit as re-pointing its upstream. Moving it to or from
-    # OpenRouter would change who pays, so it is not offered.
+    # Moving a row between OpenCode and Claude is the same kind of edit as
+    # re-pointing its upstream.
     provider: Optional[Literal["opencode", "anthropic"]] = None
     label: Optional[str] = Field(default=None, min_length=1, max_length=128)
     description: Optional[str] = None
-    requires_byok: Optional[bool] = None
     enabled: Optional[bool] = None
     min_tier: Optional[Literal["free", "paid"]] = None
     sort_order: Optional[int] = None

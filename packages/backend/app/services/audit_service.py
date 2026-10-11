@@ -88,7 +88,6 @@ def model_snapshot(row: Any) -> dict[str, Any]:
         "provider": row.provider,
         "label": row.label,
         "description": row.description,
-        "requires_byok": row.requires_byok,
         "enabled": row.enabled,
         "min_tier": row.min_tier,
         "sort_order": row.sort_order,

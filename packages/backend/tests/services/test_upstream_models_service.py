@@ -18,11 +18,12 @@ from app.core.config import settings
 from app.services import upstream_models_service as svc
 from app.services.llm_service import (
     OPENCODE_BASE_URL,
-    OPENCODE_SESSION_HEADER,
+    OPENCODE_ZEN_BASE_URL,
     OPENROUTER_BASE_URL,
 )
 
 OPENCODE_MODELS = f"{OPENCODE_BASE_URL}/models"
+OPENCODE_ZEN_MODELS = f"{OPENCODE_ZEN_BASE_URL}/models"
 OPENROUTER_MODELS = f"{OPENROUTER_BASE_URL}/models"
 
 
@@ -75,7 +76,10 @@ def _claude(models: StubModels, monkeypatch) -> None:
 
 @pytest.mark.asyncio
 class TestOpenCode:
-    async def test_lists_ids_with_our_key_and_a_session_header(self, opencode_key):
+    async def test_lists_ids_without_a_key(self, monkeypatch):
+        # Public: the list is the same for everybody, so no key is sent, and a
+        # server without OPENCODE_API_KEY can still offer users the list.
+        monkeypatch.setattr(settings, "OPENCODE_API_KEY", None)
         with respx.mock:
             route = respx.get(OPENCODE_MODELS).mock(
                 return_value=httpx.Response(
@@ -88,20 +92,21 @@ class TestOpenCode:
 
         assert [m.id for m in listing.models] == ["deepseek-v4-flash", "glm-5.3"]
         assert listing.error is None
-        sent = route.calls.last.request
-        assert sent.headers["Authorization"] == "Bearer oc-test-key"
-        assert sent.headers[OPENCODE_SESSION_HEADER]
+        assert "Authorization" not in route.calls.last.request.headers
+        # OpenCode says nothing about tools.
+        assert all(m.tools is None for m in listing.models)
 
-    async def test_missing_key_is_an_error_without_a_request(self, monkeypatch):
-        monkeypatch.setattr(settings, "OPENCODE_API_KEY", None)
+    async def test_zen_has_its_own_list(self):
         with respx.mock:
-            route = respx.get(OPENCODE_MODELS)
+            respx.get(OPENCODE_ZEN_MODELS).mock(
+                return_value=httpx.Response(
+                    200, json={"data": [{"id": "big-pickle"}, {"id": "glm-5.3"}]}
+                )
+            )
             async with httpx.AsyncClient() as client:
-                listing = await svc.list_upstream_models("opencode", client)
+                listing = await svc.list_upstream_models("opencode-zen", client)
 
-        assert listing.models == []
-        assert listing.error == "OPENCODE_API_KEY isn't set on the server."
-        assert not route.called
+        assert [m.id for m in listing.models] == ["big-pickle", "glm-5.3"]
 
     @pytest.mark.parametrize(
         "response, error",
@@ -207,11 +212,16 @@ class TestOpenRouter:
                     200,
                     json={
                         "data": [
-                            {"id": "openai/gpt-5.5", "name": "OpenAI: GPT-5.5"},
+                            {
+                                "id": "openai/gpt-5.5",
+                                "name": "OpenAI: GPT-5.5",
+                                "supported_parameters": ["tools", "temperature"],
+                            },
                             {
                                 "id": "old/model",
                                 "name": "Old: Model",
                                 "expiration_date": "2026-11-01",
+                                "supported_parameters": ["temperature"],
                             },
                         ]
                     },
@@ -220,11 +230,30 @@ class TestOpenRouter:
             async with httpx.AsyncClient() as client:
                 listing = await svc.list_upstream_models("openrouter", client)
 
-        assert [(m.id, m.name, m.deprecated) for m in listing.models] == [
-            ("openai/gpt-5.5", "OpenAI: GPT-5.5", False),
-            ("old/model", "Old: Model", True),
+        assert [(m.id, m.name, m.deprecated, m.tools) for m in listing.models] == [
+            ("openai/gpt-5.5", "OpenAI: GPT-5.5", False, True),
+            ("old/model", "Old: Model", True, False),
         ]
         assert "Authorization" not in route.calls.last.request.headers
+
+    async def test_tools_flag_reads_one_model(self):
+        with respx.mock:
+            respx.get(OPENROUTER_MODELS).mock(
+                return_value=httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {"id": "a/tools", "supported_parameters": ["tools"]},
+                            {"id": "b/none", "supported_parameters": []},
+                        ]
+                    },
+                )
+            )
+            async with httpx.AsyncClient() as client:
+                assert await svc.tools_flag("openrouter", "a/tools", client) is True
+                assert await svc.tools_flag("openrouter", "b/none", client) is False
+                # Not listed: nobody vouches either way.
+                assert await svc.tools_flag("openrouter", "c/unknown", client) is None
 
 
 @pytest.mark.asyncio

@@ -1,13 +1,15 @@
-"""What each provider says it serves, for the admin console's model pickers.
+"""What each provider says it serves, for every model picker.
 
-The console used to take upstream ids as free text, so a typo or a retired
-model surfaced only when requests started falling back. Every provider
-publishes its own list; this module fetches it and caches it for a few
-minutes.
+The admin console picks the upstream behind each Paperstack model from these
+lists, and users on their own key pick straight from them: there is no
+curated BYOK catalog. Every provider publishes its list; this module fetches
+it and caches it for a few minutes, once for everybody.
 
-A listing says what exists, not what our key may use. OpenCode lists kimi-k3,
-which this plan gets 403 on, and a listed model may still fail the tool loop.
-``scripts/smoke_tool_calling.py`` stays the gate for ``supports_tools``.
+A listing says what exists, not what a key may use. OpenCode lists kimi-k3,
+which our plan gets 403 on, and lists models it serves only over protocols
+other than /chat/completions (see ``unsupported_models``). Only OpenRouter says
+which models take tools; for ours, ``scripts/smoke_tool_calling.py`` stays the
+gate for ``supports_tools``.
 """
 
 from __future__ import annotations
@@ -22,16 +24,17 @@ import anthropic
 import httpx
 
 from app.core.anthropic_client import get_anthropic_client
-from app.core.config import settings
 from app.services.llm_service import (
     OPENCODE_BASE_URL,
+    OPENCODE_ZEN_BASE_URL,
     OPENROUTER_BASE_URL,
-    _opencode_headers,
 )
 
 logger = logging.getLogger(__name__)
 
-UpstreamProvider = Literal["opencode", "anthropic", "openrouter"]
+# 'opencode' is the Go plan's list (ours, and users' Go keys); 'opencode-zen'
+# is the pay-as-you-go list.
+UpstreamProvider = Literal["opencode", "opencode-zen", "anthropic", "openrouter"]
 
 # Long enough that opening the console repeatedly costs nothing, short enough
 # that a model a provider added this morning shows up without a restart.
@@ -47,6 +50,9 @@ class UpstreamModel:
     name: str | None = None
     # The provider has announced a retirement date for it.
     deprecated: bool = False
+    # Whether the provider says it takes tools: OpenRouter's
+    # supported_parameters. None where the provider doesn't say.
+    tools: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -79,20 +85,25 @@ def _json_data(resp: httpx.Response, who: str) -> list[dict[str, Any]]:
     return [m for m in data if isinstance(m, dict) and m.get("id")]
 
 
-async def _fetch_opencode(client: httpx.AsyncClient) -> list[UpstreamModel]:
-    if not settings.OPENCODE_API_KEY:
-        raise UpstreamFetchError("OPENCODE_API_KEY isn't set on the server.")
+async def _fetch_opencode_at(
+    client: httpx.AsyncClient, base_url: str, who: str
+) -> list[UpstreamModel]:
+    # Public: OpenCode serves its model lists without a key.
     try:
-        resp = await client.get(
-            f"{OPENCODE_BASE_URL}/models",
-            headers=_opencode_headers(settings.OPENCODE_API_KEY, None),
-            timeout=_FETCH_TIMEOUT,
-        )
+        resp = await client.get(f"{base_url}/models", timeout=_FETCH_TIMEOUT)
     except httpx.HTTPError as exc:
         raise UpstreamFetchError(
-            f"OpenCode didn't answer ({type(exc).__name__})."
+            f"{who} didn't answer ({type(exc).__name__})."
         ) from exc
-    return [UpstreamModel(id=m["id"]) for m in _json_data(resp, "OpenCode")]
+    return [UpstreamModel(id=m["id"]) for m in _json_data(resp, who)]
+
+
+async def _fetch_opencode(client: httpx.AsyncClient) -> list[UpstreamModel]:
+    return await _fetch_opencode_at(client, OPENCODE_BASE_URL, "OpenCode")
+
+
+async def _fetch_opencode_zen(client: httpx.AsyncClient) -> list[UpstreamModel]:
+    return await _fetch_opencode_at(client, OPENCODE_ZEN_BASE_URL, "OpenCode Zen")
 
 
 async def _fetch_anthropic(_client: httpx.AsyncClient) -> list[UpstreamModel]:
@@ -122,7 +133,8 @@ async def _fetch_anthropic(_client: httpx.AsyncClient) -> list[UpstreamModel]:
 
 
 async def _fetch_openrouter(client: httpx.AsyncClient) -> list[UpstreamModel]:
-    # Public endpoint: BYOK rows are paid with users' keys, so ours isn't sent.
+    # Public endpoint: OpenRouter models are paid with users' keys, so ours
+    # isn't sent.
     try:
         resp = await client.get(f"{OPENROUTER_BASE_URL}/models", timeout=_FETCH_TIMEOUT)
     except httpx.HTTPError as exc:
@@ -134,6 +146,7 @@ async def _fetch_openrouter(client: httpx.AsyncClient) -> list[UpstreamModel]:
             id=m["id"],
             name=m.get("name"),
             deprecated=bool(m.get("expiration_date")),
+            tools="tools" in (m.get("supported_parameters") or []),
         )
         for m in _json_data(resp, "OpenRouter")
     ]
@@ -141,6 +154,7 @@ async def _fetch_openrouter(client: httpx.AsyncClient) -> list[UpstreamModel]:
 
 _FETCHERS: dict[str, Callable[[httpx.AsyncClient], Awaitable[list[UpstreamModel]]]] = {
     "opencode": _fetch_opencode,
+    "opencode-zen": _fetch_opencode_zen,
     "anthropic": _fetch_anthropic,
     "openrouter": _fetch_openrouter,
 }
@@ -170,3 +184,18 @@ async def list_upstream_models(
         return UpstreamListing([], str(exc))
     _cache[provider] = (clock(), models)
     return UpstreamListing(models)
+
+
+async def tools_flag(
+    provider: UpstreamProvider, model_id: str, client: httpx.AsyncClient
+) -> bool | None:
+    """What the provider's own list says about tool calling for one model.
+
+    None when it says nothing: the model isn't listed, the list couldn't be
+    fetched, or the provider doesn't publish the flag at all (OpenCode).
+    """
+    listing = await list_upstream_models(provider, client)
+    for model in listing.models:
+        if model.id == model_id:
+            return model.tools
+    return None

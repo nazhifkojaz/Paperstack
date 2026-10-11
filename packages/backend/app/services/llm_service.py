@@ -21,13 +21,29 @@ from app.services.exceptions import (
     LLMProviderError,
     LLMRateLimitError,
     LLMRefusalError,
+    ModelUnavailableError,
+    ModelUnsupportedError,
 )
+from app.services.unsupported_models import unsupported_models
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# OpenCode Go (the subscription) and OpenCode Zen (pay-as-you-go) share one
+# account-wide key and differ only in base URL. Our own key is on Go.
 OPENCODE_BASE_URL = "https://opencode.ai/zen/go/v1"
+OPENCODE_ZEN_BASE_URL = "https://opencode.ai/zen/v1"
+
+# Wire provider name -> base URL, for everything OpenCode serves. 'opencode' is
+# our key (branded aliases, the fallback ladder); the other two are a user's
+# own key, called with the model they picked and nothing in between.
+_OPENCODE_BASE_URLS = {
+    "opencode": OPENCODE_BASE_URL,
+    "opencode-go": OPENCODE_BASE_URL,
+    "opencode-zen": OPENCODE_ZEN_BASE_URL,
+}
+BYOK_OPENCODE_PROVIDERS = frozenset({"opencode-go", "opencode-zen"})
 
 # OpenCode Go requires `x-opencode-session` on every request. From 2026-09-06 a
 # request without it may be rejected outright, so this is a hard dependency and
@@ -348,6 +364,50 @@ def _make_error_checker(provider: str) -> Callable[[dict], None]:
 
 _check_openrouter_error = _make_error_checker("openrouter")
 _check_opencode_error = _make_error_checker("opencode")
+_OPENCODE_ERROR_CHECKERS = {
+    "opencode": _check_opencode_error,
+    "opencode-go": _make_error_checker("opencode-go"),
+    "opencode-zen": _make_error_checker("opencode-zen"),
+}
+
+
+def _opencode_error_type(body: str) -> tuple[str | None, str]:
+    """(error.type, error.message) from an OpenCode error body, as far as it parses."""
+    try:
+        err = json.loads(body).get("error")
+    except (ValueError, AttributeError):
+        return None, ""
+    if not isinstance(err, dict):
+        return None, ""
+    return err.get("type"), str(err.get("message") or "")
+
+
+def _provider_error(
+    provider: str, status: int, body: str, model: str | None
+) -> LLMProviderError:
+    """The domain error for a failed provider response.
+
+    Two OpenCode 400s are not request bugs, and get their own types:
+    ``ModelProtocolUnsupported`` (this model needs another protocol; recorded
+    so pickers flag it) and ``Model is unavailable`` (the model is gone). Both
+    mean another model would answer, which is what the fallback ladder needs
+    to know.
+    """
+    if provider in _OPENCODE_BASE_URLS and status == 400 and model:
+        kind, message = _opencode_error_type(body)
+        if kind == "ModelProtocolUnsupported":
+            unsupported_models.record(provider, model)
+            return ModelUnsupportedError(provider, model, message or body[:200])
+        if "Model is unavailable" in message:
+            return ModelUnavailableError(provider, model, message)
+    return LLMProviderError(provider, status, body[:200])
+
+
+def _require_model(provider: str, model: str | None) -> str:
+    """A pick on a user's own key always names its model; there's no default."""
+    if not model:
+        raise ValueError(f"{provider} calls name their model")
+    return model
 
 
 @dataclass(frozen=True)
@@ -393,11 +453,15 @@ def _default_reasoning_effort() -> str | None:
 def _should_fall_back(exc: Exception) -> bool:
     """True when an OpenCode failure is worth one retry on the fallback model.
 
-    Rate limits (dollar-cap exhaustion), timeouts (status 0), and server-side
-    errors qualify; other 4xx responses indicate a request bug and would fail
-    on the fallback model too.
+    Rate limits (dollar-cap exhaustion), timeouts (status 0), server-side
+    errors, and a model the provider can't serve qualify; other 4xx responses
+    indicate a request bug and would fail on the fallback model too.
     """
     if isinstance(exc, LLMRateLimitError):
+        return True
+    if isinstance(exc, (ModelUnsupportedError, ModelUnavailableError)):
+        # The request was fine; this model can't answer it here. The fallback
+        # is a different model, so it can.
         return True
     if isinstance(exc, LLMProviderError):
         return exc.status_code in (0, 429) or exc.status_code >= 500
@@ -693,12 +757,14 @@ class LLMService:
             raise exc
         return target
 
-    def _handle_http_error(self, exc: httpx.HTTPStatusError, provider: str) -> None:
+    def _handle_http_error(
+        self, exc: httpx.HTTPStatusError, provider: str, model: str | None = None
+    ) -> None:
         """Translate httpx HTTP errors into domain exceptions."""
         if exc.response.status_code == 429:
             raise LLMRateLimitError(provider) from exc
-        raise LLMProviderError(
-            provider, exc.response.status_code, exc.response.text[:200]
+        raise _provider_error(
+            provider, exc.response.status_code, exc.response.text, model
         ) from exc
 
     async def _call_provider(
@@ -726,7 +792,7 @@ class LLMService:
         try:
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            self._handle_http_error(exc, provider_name)
+            self._handle_http_error(exc, provider_name, json_body.get("model"))
         data = resp.json()
         if pre_check_fn:
             pre_check_fn(data)
@@ -753,9 +819,7 @@ class LLMService:
         the call is automatically retried without reasoning to avoid
         blocking the pipeline on slow model responses.
         """
-        # Resolved here rather than as a default argument: default args are
-        # evaluated once at import, which would pin the boot-time catalog.
-        model = model or default_model_for("openrouter")
+        model = _require_model("openrouter", model)
         self.last_model = model
         self.last_model_alias = None
         self.last_provider = "openrouter"
@@ -852,17 +916,42 @@ class LLMService:
         always carries the upstream id it resolves to.
         """
         alias, upstream, alias_used = resolve_opencode_model(model)
-        self.last_model = upstream
-        self.last_model_alias = alias_used
-        self.last_provider = "opencode"
         logger.info(
             "Calling OpenCode %s (prompt: %d chars)",
             f"{alias} -> {upstream}" if alias_used else upstream,
             len(user_prompt),
         )
+        return await self._call_opencode_at(
+            "opencode",
+            upstream,
+            alias_used,
+            system_prompt,
+            user_prompt,
+            api_key,
+            session_id,
+        )
+
+    async def _call_opencode_at(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        system_prompt: str,
+        user_prompt: str,
+        api_key: str,
+        session_id: str | None,
+    ) -> str:
+        """One OpenCode chat completion, on our key or a user's.
+
+        ``provider`` picks the plan's base URL and is what telemetry records:
+        'opencode' for our key, 'opencode-go' / 'opencode-zen' for a user's.
+        """
+        self.last_model = upstream
+        self.last_model_alias = alias_used
+        self.last_provider = provider
         self.last_reasoning_trace = None
         result = await self._call_provider(
-            url=f"{OPENCODE_BASE_URL}/chat/completions",
+            url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
             headers=_opencode_headers(api_key, session_id),
             json_body={
                 "model": upstream,
@@ -873,10 +962,10 @@ class LLMService:
                 "temperature": 0.2,
             },
             extract_fn=lambda d: d["choices"][0]["message"]["content"],
-            provider_name="opencode",
-            pre_check_fn=_check_opencode_error,
+            provider_name=provider,
+            pre_check_fn=_OPENCODE_ERROR_CHECKERS[provider],
         )
-        logger.info("OpenCode responded successfully")
+        logger.info("%s responded successfully", provider)
         return result
 
     # --- Claude (app-key aliases whose catalog row says 'anthropic') ---
@@ -1045,8 +1134,20 @@ class LLMService:
                 system_prompt,
                 user_prompt,
                 api_key,
-                model=model or default_model_for("openrouter"),
+                model=_require_model(provider, model),
                 reasoning_effort=reasoning_effort,
+            )
+        if provider in BYOK_OPENCODE_PROVIDERS:
+            # A user's own key, with the model they picked: no alias, no Claude
+            # hop, no fallback. Failures are theirs to see.
+            return await self._call_opencode_at(
+                provider,
+                _require_model(provider, model),
+                None,
+                system_prompt,
+                user_prompt,
+                api_key,
+                session_id,
             )
         if provider == "opencode":
             route = resolve_app_model(model)
@@ -1122,7 +1223,7 @@ class LLMService:
             url=url,
             headers=(
                 _opencode_headers(api_key, session_id)
-                if provider_name == "opencode"
+                if provider_name in _OPENCODE_BASE_URLS
                 else {"Authorization": f"Bearer {api_key}"}
             ),
             json_body={
@@ -1142,7 +1243,7 @@ class LLMService:
             pre_check_fn=(
                 _check_openrouter_error
                 if provider_name == "openrouter"
-                else _check_opencode_error
+                else _OPENCODE_ERROR_CHECKERS[provider_name]
             ),
         )
         return _parse_tool_call_response(message)
@@ -1176,7 +1277,18 @@ class LLMService:
                 messages=messages,
                 tools=tools,
                 api_key=api_key,
-                model=model or default_model_for("openrouter"),
+                model=_require_model(provider, model),
+            )
+        if provider in BYOK_OPENCODE_PROVIDERS:
+            return await self._call_chat_with_tools(
+                url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
+                provider_name=provider,
+                system_prompt=system_prompt,
+                messages=messages,
+                tools=tools,
+                api_key=api_key,
+                model=_require_model(provider, model),
+                session_id=session_id,
             )
         if provider == "opencode":
             route = resolve_app_model(model)
@@ -1245,7 +1357,11 @@ class LLMService:
             try:
                 resp.raise_for_status()
             except httpx.HTTPStatusError as exc:
-                self._handle_http_error(exc, provider_name)
+                # A streamed response has no body until it is read, and the
+                # body is what says *why* (a 5xx to fall back from, a model
+                # OpenCode can't serve here).
+                await resp.aread()
+                self._handle_http_error(exc, provider_name, payload.get("model"))
             async for line in resp.aiter_lines():
                 if line.startswith("data: ") and line != "data: [DONE]":
                     try:
@@ -1274,14 +1390,15 @@ class LLMService:
         model: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream tokens from OpenRouter (OpenAI-compatible SSE)."""
-        self.last_model = model or default_model_for("openrouter")
+        model = _require_model("openrouter", model)
+        self.last_model = model
         self.last_model_alias = None
         self.last_provider = "openrouter"
         async for token in self._stream_openai_compatible(
             url=f"{OPENROUTER_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             payload={
-                "model": model or default_model_for("openrouter"),
+                "model": model,
                 "messages": [{"role": "system", "content": system_prompt}]
                 + anthropic_adapter.strip_private_keys(messages),
                 "temperature": 0.3,
@@ -1306,11 +1423,32 @@ class LLMService:
         carries the upstream id it resolves to.
         """
         _, upstream, alias_used = resolve_opencode_model(model)
+        return self._stream_opencode_at(
+            "opencode",
+            upstream,
+            alias_used,
+            system_prompt,
+            messages,
+            api_key,
+            session_id,
+        )
+
+    def _stream_opencode_at(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        api_key: str,
+        session_id: str | None,
+    ) -> AsyncIterator[str]:
+        """Stream from OpenCode on our key or a user's; see _call_opencode_at."""
         self.last_model = upstream
         self.last_model_alias = alias_used
-        self.last_provider = "opencode"
+        self.last_provider = provider
         return self._stream_openai_compatible(
-            url=f"{OPENCODE_BASE_URL}/chat/completions",
+            url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
             headers=_opencode_headers(api_key, session_id),
             payload={
                 "model": upstream,
@@ -1320,7 +1458,7 @@ class LLMService:
                 "stream": True,
                 "stream_options": {"include_usage": True},
             },
-            provider_name="opencode",
+            provider_name=provider,
         )
 
     async def stream_llm(
@@ -1347,7 +1485,19 @@ class LLMService:
                 system_prompt,
                 messages,
                 api_key,
-                model=model or default_model_for("openrouter"),
+                model=_require_model(provider, model),
+            ):
+                yield token
+            return
+        if provider in BYOK_OPENCODE_PROVIDERS:
+            async for token in self._stream_opencode_at(
+                provider,
+                _require_model(provider, model),
+                None,
+                system_prompt,
+                messages,
+                api_key,
+                session_id,
             ):
                 yield token
             return

@@ -81,7 +81,9 @@ class UserQuotaSnapshot:
     reset_at: date
     has_own_key: bool
     providers: list[str]
-    openrouter_key_mode: str
+    # Who pays for each pick: 'paperstack' (these credits) or a key source.
+    conversation_source: str = "paperstack"
+    analysis_source: str = "paperstack"
     tier: str = DEFAULT_TIER
 
 
@@ -361,19 +363,20 @@ class QuotaService:
         quota = result.scalar_one()
 
         keys_result = await db.execute(
-            select(UserApiKey.provider).where(
-                UserApiKey.user_id == user_id,
-                UserApiKey.provider == "openrouter",
-            )
+            select(UserApiKey.provider)
+            .where(UserApiKey.user_id == user_id)
+            .order_by(UserApiKey.provider)
         )
         providers = [row[0] for row in keys_result.all()]
 
-        mode_result = await db.execute(
-            select(UserLLMPreferences.openrouter_key_mode).where(
-                UserLLMPreferences.user_id == user_id
+        sources = (
+            await db.execute(
+                select(
+                    UserLLMPreferences.conversation_source,
+                    UserLLMPreferences.analysis_source,
+                ).where(UserLLMPreferences.user_id == user_id)
             )
-        )
-        openrouter_key_mode = mode_result.scalar_one_or_none() or "app"
+        ).first()
 
         # The stored balance is a real positive number even on an unlimited
         # tier (see _storage_balance_for), so unlimited is masked here rather
@@ -392,7 +395,10 @@ class QuotaService:
             reset_at=quota.reset_at,
             has_own_key=bool(providers),
             providers=providers,
-            openrouter_key_mode=openrouter_key_mode,
+            conversation_source=sources.conversation_source
+            if sources
+            else "paperstack",
+            analysis_source=sources.analysis_source if sources else "paperstack",
             tier=tier,
         )
 

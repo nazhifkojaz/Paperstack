@@ -28,8 +28,16 @@ def _patched_session(cache_row=None, mock_session=None):
 
 
 @pytest.mark.asyncio
-async def test_get_quota_with_key(admin_client: AsyncClient, auth_headers):
+async def test_get_quota_with_key(admin_client: AsyncClient, auth_headers, monkeypatch):
     """User with stored key should show it."""
+    from app.main import app
+    from app.services.key_check_service import KeyStatus
+
+    async def accepted(provider, key, client):
+        return KeyStatus()
+
+    monkeypatch.setattr("app.api.routes.api_keys.check_key", accepted)
+    monkeypatch.setattr(app.state, "llm_http_client", None, raising=False)
     await admin_client.post(
         "/v1/settings/api-keys",
         json={"provider": "openrouter", "api_key": "test-key"},
@@ -39,7 +47,7 @@ async def test_get_quota_with_key(admin_client: AsyncClient, auth_headers):
     data = resp.json()
     assert data["has_own_key"] is True
     assert "openrouter" in data["providers"]
-    assert data["openrouter_key_mode"] == "app"
+    assert data["analysis_source"] == "paperstack"
 
 
 @pytest.mark.asyncio
@@ -461,9 +469,10 @@ async def test_run_llm_analysis_does_not_retry_auth_error():
 
     assert result is None
     llm_svc.extract_highlights_from_passages.assert_awaited_once()
+    # The user's own key: they get told which one and what to do.
     mock_mark_failed.assert_awaited_once_with(
         cache_id,
-        "LLM authentication failed. Check the configured API key.",
+        "OpenRouter didn't accept your key. Check it in Settings.",
     )
 
 

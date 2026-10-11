@@ -36,10 +36,10 @@ from app.schemas.admin import (
 )
 from app.services.audit_service import model_snapshot, record_admin_action
 from app.services.config_service import (
-    APP_KEY_PROVIDERS,
     config_service,
     pool_providers,
 )
+from app.services.unsupported_models import source_for_provider, unsupported_models
 from app.services.upstream_models_service import list_upstream_models
 
 router = APIRouter()
@@ -95,12 +95,11 @@ async def _clear_other_defaults(
 async def _assert_not_last_default(
     db: AsyncSession, row: LLMModelConfig, *, action: str
 ) -> None:
-    """Refuse to strand a provider with no usable default.
+    """Refuse to strand the app-key pool with no usable default.
 
-    Without this, disabling or deleting the flagged default silently falls the
-    provider back to the built-in — which for OpenRouter is a `:free` slug and
-    for OpenCode may be a model the admin just turned off. Making the admin
-    name a replacement keeps that decision explicit.
+    Without this, disabling or deleting the flagged default silently falls back
+    to the built-in, which may be a model the admin just turned off. Making the
+    admin name a replacement keeps that decision explicit.
     """
     if not row.is_provider_default:
         return
@@ -113,7 +112,7 @@ async def _assert_not_last_default(
             )
         )
     ).first()
-    pool = "app-key" if row.provider in APP_KEY_PROVIDERS else f"'{row.provider}'"
+    pool = "app-key"
     if remaining is None:
         raise HTTPException(
             status_code=400,
@@ -161,7 +160,7 @@ async def list_models(
 @limiter.limit(settings.RATE_LIMIT_ADMIN)
 async def list_upstream(
     request: Request,
-    provider: Literal["opencode", "anthropic", "openrouter"],
+    provider: Literal["opencode", "opencode-zen", "anthropic", "openrouter"],
     # Before the client, so a non-admin is refused before anything else runs.
     _: User = Depends(require_admin),
     http_client: httpx.AsyncClient = Depends(get_llm_http_client),
@@ -172,10 +171,18 @@ async def list_upstream(
     never a failed request: the console still lets the operator type an id.
     """
     listing = await list_upstream_models(provider, http_client)
+    source = source_for_provider(provider)
     return UpstreamModelListResponse(
         provider=provider,
         models=[
-            UpstreamModelEntry(id=m.id, name=m.name, deprecated=m.deprecated)
+            UpstreamModelEntry(
+                id=m.id,
+                name=m.name,
+                deprecated=m.deprecated,
+                tools=m.tools,
+                unsupported=bool(source)
+                and unsupported_models.is_unsupported(source, m.id),
+            )
             for m in listing.models
         ],
         error=listing.error,
@@ -183,6 +190,35 @@ async def list_upstream(
         if provider == "opencode"
         else None,
     )
+
+
+@router.delete(
+    "/unsupported-models/{source}/{model_id:path}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def allow_unsupported_model(
+    request: Request,
+    source: Literal["opencode-go", "opencode-zen"],
+    model_id: str,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Clear a learned refusal, so pickers offer the model again.
+
+    For when OpenCode starts serving a model over /chat/completions that it
+    once refused. If it still can't, the next call learns that again.
+    """
+    if not await unsupported_models.forget(db, source, model_id):
+        raise HTTPException(status_code=404, detail="Not flagged as unsupported")
+    record_admin_action(
+        db,
+        actor=admin,
+        action="unsupported_model.allow",
+        target_type="upstream_model",
+        target_id=f"{source}/{model_id}",
+    )
+    await db.commit()
 
 
 @router.post(
@@ -292,33 +328,6 @@ async def update_model(
     before = model_snapshot(row)
     updates = data.model_dump(exclude_unset=True)
 
-    # A provider change is only offered inside the app-key pool (the schema
-    # limits the target; this limits the source): moving a row between
-    # OpenCode and Claude is a re-point, moving it to or from OpenRouter would
-    # change who pays for it.
-    if "provider" in updates and row.provider not in APP_KEY_PROVIDERS:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"'{row.model_id}' is on provider '{row.provider}'; only app-key "
-                "models can move between OpenCode and Claude"
-            ),
-        )
-    provider = updates.get("provider", row.provider)
-
-    # The create-side validator cannot see these, because the provider may come
-    # from the row. Only app-key routing consults upstream_model and
-    # fallback_model, so on OpenRouter they would be stored, audited, and shown
-    # as configured while the branded id went to the provider raw.
-    for field in ("upstream_model", "fallback_model"):
-        if updates.get(field) is not None and provider not in APP_KEY_PROVIDERS:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"{field} only applies to app-key models; "
-                    f"'{row.model_id}' is on provider '{provider}'"
-                ),
-            )
     _check_fallback_target(updates.get("fallback_model"))
 
     if updates.get("enabled") is False:
