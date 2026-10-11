@@ -56,6 +56,32 @@ export async function updateAdminModel(id: string, data: AdminModelUpdate): Prom
     })
 }
 
+/** One model a provider says it serves. */
+export interface UpstreamModel {
+    id: string
+    /** The provider's display name, when it publishes one (Claude, OpenRouter). */
+    name: string | null
+    /** The provider has announced a retirement date. */
+    deprecated: boolean
+}
+
+export interface UpstreamModelList {
+    provider: ModelProvider
+    models: UpstreamModel[]
+    /** Why `models` is empty, when it is. Typed ids still work. */
+    error: string | null
+    /** OpenCode only: what a row with no fallback of its own retries on. */
+    global_fallback: string | null
+}
+
+/**
+ * What a provider lists, for the model pickers. A list of what exists, not
+ * of what our key may call: tool support is still proven by the smoke script.
+ */
+export async function fetchUpstreamModels(provider: ModelProvider): Promise<UpstreamModelList> {
+    return apiFetch<UpstreamModelList>(`/admin/upstream-models/${provider}`)
+}
+
 export async function deleteAdminModel(id: string): Promise<void> {
     await apiFetch<void>(`/admin/models/${id}`, { method: 'DELETE' })
 }

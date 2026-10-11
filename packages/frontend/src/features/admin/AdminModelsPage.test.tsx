@@ -1,21 +1,23 @@
 /**
  * Tests for the model catalog console.
  *
- * Pinned here: OpenCode and Claude rows share one in-house table, each with
- * its serving chain (model, then fallback); moving a row between providers is
- * one edit that carries the new upstream and the fallback together, prefilled
- * so the fallback is what the row served before; the fallback edits and
- * clears inline; and the tier is editable after creation.
+ * Pinned here: the table reads (each in-house row shows its serving chain and
+ * flags ids the provider doesn't list) and the panel writes, as one PATCH of
+ * only what changed. Picking a model from the other provider's group is the
+ * provider move, carrying the old model over as the fallback; an id no list
+ * has can still be typed; and new models are added from the same panel, an
+ * OpenRouter one from OpenRouter's own catalog.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { AdminModel } from '@/api/admin'
+import type { AdminModel, ModelProvider, UpstreamModelList } from '@/api/admin'
 
 vi.mock('@/api/admin', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/admin')>()),
     fetchAdminModels: vi.fn(),
+    fetchUpstreamModels: vi.fn(),
     updateAdminModel: vi.fn(),
     createAdminModel: vi.fn(),
 }))
@@ -47,6 +49,7 @@ const CATALOG: AdminModel[] = [
         id: 'fast',
         model_id: 'paper-fast',
         label: 'PaperFast',
+        description: 'Fastest responses',
         provider: 'anthropic',
         upstream_model: 'claude-haiku-5-5',
         fallback_model: 'deepseek-v4-flash',
@@ -57,7 +60,9 @@ const CATALOG: AdminModel[] = [
         id: 'balanced',
         model_id: 'paper-balanced',
         label: 'PaperBalanced',
+        description: 'Balanced quality and cost',
         upstream_model: 'deepseek-v4-pro',
+        credit_multiplier: 2,
         sort_order: 1,
     }),
     model({
@@ -68,6 +73,39 @@ const CATALOG: AdminModel[] = [
         requires_byok: true,
     }),
 ]
+
+const LISTS: Record<ModelProvider, UpstreamModelList> = {
+    opencode: {
+        provider: 'opencode',
+        models: [
+            { id: 'deepseek-v4-flash', name: null, deprecated: false },
+            { id: 'deepseek-v4-pro', name: null, deprecated: false },
+            { id: 'glm-5.3', name: null, deprecated: false },
+        ],
+        error: null,
+        // Deliberately absent from the list above: the provider retired it.
+        global_fallback: 'ox-alpha-free',
+    },
+    anthropic: {
+        provider: 'anthropic',
+        models: [
+            { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', deprecated: false },
+            { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', deprecated: false },
+        ],
+        error: null,
+        global_fallback: null,
+    },
+    openrouter: {
+        provider: 'openrouter',
+        models: [
+            { id: 'anthropic/claude-fable-5', name: 'Anthropic: Claude Fable 5', deprecated: false },
+            { id: 'openai/gpt-5.5', name: 'OpenAI: GPT-5.5', deprecated: false },
+            { id: 'qwen/qwen3.7-plus', name: 'Qwen: Qwen3.7 Plus', deprecated: false },
+        ],
+        error: null,
+        global_fallback: null,
+    },
+}
 
 function renderPage() {
     const client = new QueryClient({
@@ -80,69 +118,123 @@ function renderPage() {
     )
 }
 
+/** Opens the panel for a row once the provider lists have loaded. */
+async function edit(label: string) {
+    renderPage()
+    await screen.findByText('Not listed')
+    fireEvent.click(screen.getByRole('button', { name: `Edit ${label}` }))
+    return screen.getByRole('dialog', { name: `Edit ${label}` })
+}
+
+function pick(panel: HTMLElement, field: string, option: RegExp) {
+    fireEvent.click(within(panel).getByRole('combobox', { name: field }))
+    fireEvent.click(screen.getByRole('option', { name: option }))
+}
+
+function save(panel: HTMLElement, name = 'Save changes') {
+    fireEvent.click(within(panel).getByRole('button', { name }))
+}
+
 beforeEach(() => {
     vi.mocked(admin.fetchAdminModels).mockResolvedValue(CATALOG)
+    vi.mocked(admin.fetchUpstreamModels).mockImplementation(async (p) => LISTS[p])
     vi.mocked(admin.updateAdminModel).mockReset()
     vi.mocked(admin.updateAdminModel).mockImplementation(
         async (id, patch) => ({ ...CATALOG.find((m) => m.id === id)!, ...patch }) as AdminModel,
     )
+    vi.mocked(admin.createAdminModel).mockReset()
+    vi.mocked(admin.createAdminModel).mockImplementation(
+        async (body) => ({ ...CATALOG[0], ...body, id: 'new' }) as AdminModel,
+    )
 })
 
-describe('AdminModelsPage', () => {
-    it('lists OpenCode and Claude rows together, each with its serving chain', async () => {
+describe('AdminModelsPage table', () => {
+    it('shows each in-house row’s serving chain and flags what the provider doesn’t list', async () => {
         renderPage()
-        await screen.findByText('paper-fast')
+        await screen.findByText('Not listed')
 
         const [inHouse, openrouter] = screen.getAllByRole('table')
-        expect(within(inHouse).getByText('paper-balanced')).toBeInTheDocument()
-        expect(within(inHouse).getByText('Claude')).toBeInTheDocument()
-        expect(within(inHouse).getByText('OpenCode')).toBeInTheDocument()
-        expect(within(inHouse).getByLabelText('Upstream model for PaperFast')).toHaveValue(
-            'claude-haiku-5-5',
-        )
-        expect(within(inHouse).getByLabelText('Fallback model for PaperFast')).toHaveValue(
-            'deepseek-v4-flash',
-        )
-        // BYOK rows have no fallback: the user's own key answers or nothing does.
+        const fast = within(inHouse).getByText('PaperFast').closest('tr')!
+        expect(within(fast).getByText('Claude')).toBeInTheDocument()
+        expect(within(fast).getByText('claude-haiku-5-5')).toBeInTheDocument()
+        expect(within(fast).getByText('deepseek-v4-flash')).toBeInTheDocument()
+        expect(within(fast).queryByText('Not listed')).toBeNull()
+
+        // No fallback of its own: the global one, which OpenCode no longer lists.
+        const balanced = within(inHouse).getByText('PaperBalanced').closest('tr')!
+        expect(within(balanced).getByText('ox-alpha-free')).toBeInTheDocument()
+        expect(within(balanced).getByText('global')).toBeInTheDocument()
+        expect(within(balanced).getByText('Not listed')).toBeInTheDocument()
+
+        // BYOK rows have no serving chain: the user's own key answers or nothing does.
         expect(within(openrouter).getByText('anthropic/claude-fable-5')).toBeInTheDocument()
-        expect(within(openrouter).queryByLabelText(/Fallback model for/)).toBeNull()
+        expect(within(openrouter).queryByText('Fallback')).toBeNull()
     })
 
-    it('moves a model to Claude in one edit, falling back to what it served before', async () => {
+    it('flags a BYOK model OpenRouter no longer lists', async () => {
+        vi.mocked(admin.fetchUpstreamModels).mockImplementation(async (p) =>
+            p === 'openrouter'
+                ? { ...LISTS.openrouter, models: LISTS.openrouter.models.slice(1) }
+                : LISTS[p],
+        )
         renderPage()
-        fireEvent.click(await screen.findByRole('button', { name: 'Move to Claude' }))
 
-        const dialog = screen.getByRole('dialog')
-        expect(
-            within(dialog).getByRole('heading', { name: 'Move PaperBalanced to Claude' }),
-        ).toBeInTheDocument()
-        expect(within(dialog).getByLabelText('Falls back to')).toHaveValue('deepseek-v4-pro')
-        const submit = within(dialog).getByRole('button', { name: 'Move to Claude' })
-        // No half-moves: the provider can't change until the new model is named.
-        expect(submit).toBeDisabled()
+        const [, openrouter] = await screen.findAllByRole('table')
+        expect(await within(openrouter).findByText('Not listed')).toBeInTheDocument()
+    })
+})
 
-        fireEvent.change(within(dialog).getByLabelText('Claude model'), {
-            target: { value: 'claude-haiku-5-5' },
+describe('AdminModelsPage edit panel', () => {
+    it('edits the name and description, sending only what changed', async () => {
+        const panel = await edit('PaperBalanced')
+        expect(within(panel).getByRole('button', { name: 'Save changes' })).toBeDisabled()
+
+        fireEvent.change(within(panel).getByLabelText('Name'), {
+            target: { value: 'PaperBalanced Plus' },
         })
-        fireEvent.click(submit)
+        fireEvent.change(within(panel).getByLabelText('Description'), {
+            target: { value: 'Now with more balance' },
+        })
+        save(panel)
+
+        await waitFor(() =>
+            expect(admin.updateAdminModel).toHaveBeenCalledWith('balanced', {
+                label: 'PaperBalanced Plus',
+                description: 'Now with more balance',
+            }),
+        )
+    })
+
+    it('picking a Claude model moves the row, falling back to what it served before', async () => {
+        const panel = await edit('PaperBalanced')
+
+        pick(panel, 'Answered by', /^claude-sonnet-5-5/)
+        expect(within(panel).getByRole('combobox', { name: 'Answered by' })).toHaveTextContent(
+            'Claudeclaude-sonnet-5-5',
+        )
+        expect(within(panel).getByRole('combobox', { name: 'Falls back to' })).toHaveTextContent(
+            'deepseek-v4-pro',
+        )
+        expect(within(panel).getByText(/Filled in with the model it served before/)).toBeInTheDocument()
+        save(panel)
 
         await waitFor(() =>
             expect(admin.updateAdminModel).toHaveBeenCalledWith('balanced', {
                 provider: 'anthropic',
-                upstream_model: 'claude-haiku-5-5',
+                upstream_model: 'claude-sonnet-5-5',
                 fallback_model: 'deepseek-v4-pro',
             }),
         )
     })
 
-    it('moving back to OpenCode serves the old fallback', async () => {
-        renderPage()
-        fireEvent.click(await screen.findByRole('button', { name: 'Move to OpenCode' }))
+    it('moving back to OpenCode drops a fallback that would be the same model', async () => {
+        const panel = await edit('PaperFast')
 
-        const dialog = screen.getByRole('dialog')
-        expect(within(dialog).getByLabelText('OpenCode model')).toHaveValue('deepseek-v4-flash')
-        expect(within(dialog).getByLabelText('Falls back to')).toHaveValue('')
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Move to OpenCode' }))
+        pick(panel, 'Answered by', /^deepseek-v4-flash/)
+        expect(within(panel).getByRole('combobox', { name: 'Falls back to' })).toHaveTextContent(
+            'Global fallback',
+        )
+        save(panel)
 
         await waitFor(() =>
             expect(admin.updateAdminModel).toHaveBeenCalledWith('fast', {
@@ -153,35 +245,138 @@ describe('AdminModelsPage', () => {
         )
     })
 
-    it('edits a fallback inline, and clearing it restores the global one', async () => {
-        renderPage()
+    it('accepts an id no provider lists, and says so', async () => {
+        const panel = await edit('PaperBalanced')
 
-        const balanced = await screen.findByLabelText('Fallback model for PaperBalanced')
-        fireEvent.change(balanced, { target: { value: 'glm-5.3' } })
-        fireEvent.blur(balanced)
+        fireEvent.click(within(panel).getByRole('combobox', { name: 'Answered by' }))
+        fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), {
+            target: { value: 'glm-6' },
+        })
+        fireEvent.click(screen.getByRole('option', { name: 'Use glm-6 on OpenCode' }))
+
+        expect(within(panel).getByText(/OpenCode doesn’t list this id/)).toBeInTheDocument()
+        save(panel)
         await waitFor(() =>
             expect(admin.updateAdminModel).toHaveBeenCalledWith('balanced', {
-                fallback_model: 'glm-5.3',
+                upstream_model: 'glm-6',
             }),
-        )
-
-        const fast = screen.getByLabelText('Fallback model for PaperFast')
-        fireEvent.change(fast, { target: { value: '' } })
-        fireEvent.blur(fast)
-        await waitFor(() =>
-            expect(admin.updateAdminModel).toHaveBeenCalledWith('fast', { fallback_model: null }),
         )
     })
 
-    it('restricts a model to the paid tier after creation', async () => {
-        renderPage()
+    it('picks from the keyboard', async () => {
+        const panel = await edit('PaperBalanced')
 
-        fireEvent.click(
-            await screen.findByRole('switch', { name: 'Paid tier only for PaperBalanced' }),
+        fireEvent.click(within(panel).getByRole('combobox', { name: 'Falls back to' }))
+        const search = screen.getByRole('searchbox', { name: 'Search models' })
+        fireEvent.change(search, { target: { value: 'glm' } })
+        fireEvent.keyDown(search, { key: 'Enter' })
+
+        expect(within(panel).getByRole('combobox', { name: 'Falls back to' })).toHaveTextContent(
+            'glm-5.3',
         )
+    })
+
+    it('warns when the global fallback it relies on isn’t listed', async () => {
+        const panel = await edit('PaperBalanced')
+
+        expect(
+            within(panel).getByText(/OpenCode doesn’t list the global fallback/),
+        ).toBeInTheDocument()
+
+        pick(panel, 'Falls back to', /^glm-5\.3/)
+        expect(within(panel).queryByText(/OpenCode doesn’t list the global fallback/)).toBeNull()
+    })
+
+    it('saves credits, the paid tier and tool calling', async () => {
+        const panel = await edit('PaperBalanced')
+
+        const credits = within(panel).getByLabelText('Credits')
+        fireEvent.change(credits, { target: { value: '0' } })
+        expect(within(panel).getByText('Use a number from 0.01 to 9999.99.')).toBeInTheDocument()
+        expect(within(panel).getByRole('button', { name: 'Save changes' })).toBeDisabled()
+
+        fireEvent.change(credits, { target: { value: '2.5' } })
+        fireEvent.click(within(panel).getByRole('switch', { name: 'Paid only' }))
+        fireEvent.click(within(panel).getByRole('switch', { name: 'Tool calling' }))
+        save(panel)
 
         await waitFor(() =>
-            expect(admin.updateAdminModel).toHaveBeenCalledWith('balanced', { min_tier: 'paid' }),
+            expect(admin.updateAdminModel).toHaveBeenCalledWith('balanced', {
+                credit_multiplier: 2.5,
+                min_tier: 'paid',
+                supports_tools: false,
+            }),
         )
+    })
+
+    it('asks before removing a model', async () => {
+        const panel = await edit('PaperBalanced')
+
+        fireEvent.click(within(panel).getByRole('button', { name: 'Remove model' }))
+
+        expect(
+            await screen.findByRole('dialog', { name: 'Remove PaperBalanced?' }),
+        ).toBeInTheDocument()
+    })
+})
+
+describe('AdminModelsPage add', () => {
+    it('adds an in-house model', async () => {
+        renderPage()
+        await screen.findByText('Not listed')
+        fireEvent.click(screen.getByRole('button', { name: 'Add an in-house model' }))
+        const panel = screen.getByRole('dialog', { name: 'Add an in-house model' })
+
+        fireEvent.change(within(panel).getByLabelText('Model id'), {
+            target: { value: 'paper-ultra' },
+        })
+        fireEvent.change(within(panel).getByLabelText('Name'), {
+            target: { value: 'PaperUltra' },
+        })
+        pick(panel, 'Answered by', /^claude-sonnet-5-5/)
+        save(panel, 'Add model')
+
+        await waitFor(() =>
+            expect(admin.createAdminModel).toHaveBeenCalledWith({
+                model_id: 'paper-ultra',
+                provider: 'anthropic',
+                upstream_model: 'claude-sonnet-5-5',
+                fallback_model: null,
+                requires_byok: false,
+                label: 'PaperUltra',
+                description: '',
+                credit_multiplier: 1,
+                min_tier: 'free',
+                supports_tools: false,
+            }),
+        )
+    })
+
+    it('adds an OpenRouter model from its catalog, named from the listing', async () => {
+        renderPage()
+        await screen.findByText('Not listed')
+        fireEvent.click(screen.getByRole('button', { name: 'Add an OpenRouter model' }))
+        const panel = screen.getByRole('dialog', { name: 'Add an OpenRouter model' })
+
+        fireEvent.click(await within(panel).findByRole('combobox', { name: 'Model' }))
+        fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), {
+            target: { value: 'gpt' },
+        })
+        fireEvent.click(await screen.findByRole('option', { name: /^openai\/gpt-5\.5/ }))
+
+        expect(within(panel).getByLabelText('Name')).toHaveValue('GPT-5.5')
+        save(panel, 'Add model')
+
+        await waitFor(() =>
+            expect(admin.createAdminModel).toHaveBeenCalledWith({
+                model_id: 'openai/gpt-5.5',
+                provider: 'openrouter',
+                requires_byok: true,
+                label: 'GPT-5.5',
+                description: '',
+                supports_tools: false,
+            }),
+        )
+        expect(admin.fetchUpstreamModels).toHaveBeenCalledWith('openrouter')
     })
 })
