@@ -35,7 +35,10 @@ class ApiKeyResolution:
 
     Attributes:
         provider: The LLM provider ('opencode' for app-key mode,
-            'openrouter' for BYOK)
+            'openrouter' for BYOK). 'opencode' names the in-house key path,
+            not the wire: an app-key alias whose catalog row says
+            'anthropic' is routed to Claude inside LLMService, which records
+            the provider that actually answered.
         api_key: The decrypted API key
         is_in_house: True if using in-house key (quota applies), False if user's own key
         model: Specific model ID selected for the request
@@ -234,18 +237,24 @@ class ApiKeyService:
             )
             raise ApiKeyNotFoundError("openrouter")
 
-        # App-key mode serves OpenCode Go models only. Preferences that
-        # predate the OpenCode migration (retired OpenRouter :free ids)
-        # self-heal to the default model — no data migration needed.
-        if (
-            preferred_model
-            and preferred_model not in config_service.opencode_model_ids()
+        # App-key mode serves the app-key pool (OpenCode and Claude rows).
+        # Two kinds of saved preference self-heal to the default here, with no
+        # data migration: ids that are no longer in the pool (the retired
+        # OpenRouter :free slugs), and ids the user's *current* tier can't
+        # select. The tier is otherwise checked only when a preference is
+        # written, so a model made paid-only later — PaperSmart on Claude —
+        # would keep being served to free users who picked it earlier.
+        if preferred_model and (
+            preferred_model not in config_service.app_model_ids()
+            or preferred_model
+            not in config_service.selectable_model_ids_for_tier(user.tier)
         ):
             logger.info(
-                "Coercing legacy model preference %s to default for user %s (%s)",
+                "Coercing model preference %s to default for user %s (%s, tier=%s)",
                 preferred_model,
                 user.id,
                 feature_name,
+                user.tier,
             )
             preferred_model = None
 

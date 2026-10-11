@@ -277,6 +277,51 @@ class TestLLMSettings:
         )
         assert patch.status_code == 422
 
+    async def test_saved_model_that_became_paid_only_reads_back_as_default(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        test_user,
+        monkeypatch,
+    ) -> None:
+        """A preference saved before its model went paid-only shows as unset.
+
+        The request path already serves the default for it; the picker should
+        say so instead of showing a blank selection.
+        """
+        from app.db.models import LLMModelConfig, UserLLMPreferences
+        from app.services.config_service import ConfigService
+        from app.api.routes import settings as settings_routes
+
+        service = ConfigService()
+        monkeypatch.setattr(settings_routes, "config_service", service)
+        db_session.add(
+            LLMModelConfig(
+                model_id="vendor/premium",
+                provider="anthropic",
+                upstream_model="claude-sonnet-5-5",
+                label="Premium",
+                description="Paid tier only",
+                min_tier="paid",
+            )
+        )
+        db_session.add(
+            UserLLMPreferences(
+                user_id=test_user.id,
+                conversation_model="vendor/premium",
+                analysis_model="vendor/premium",
+            )
+        )
+        await db_session.commit()
+        await service.refresh(db_session)
+
+        resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
+
+        assert resp.status_code == 200
+        assert resp.json()["conversation_model"] is None
+        assert resp.json()["analysis_model"] is None
+
     async def test_rejects_byok_model_without_openrouter_key(
         self, client: AsyncClient, auth_headers: dict
     ) -> None:

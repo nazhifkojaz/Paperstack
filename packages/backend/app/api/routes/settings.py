@@ -169,6 +169,29 @@ async def _has_openrouter_key(user_id: uuid.UUID, db: AsyncSession) -> bool:
     return result.scalar_one_or_none() is not None
 
 
+def _servable(value: Optional[str], tier: str) -> Optional[str]:
+    """A saved model id as the picker should show it.
+
+    A preference is only checked against the tier when it is written, so a
+    model that has since become paid-only (or was removed) can still be on
+    file. The request path already serves the default instead; reporting null
+    here makes the picker say so, rather than showing a blank selection.
+    """
+    if value is None or value in config_service.selectable_model_ids_for_tier(tier):
+        return value
+    return None
+
+
+def _preferences_response(
+    prefs: UserLLMPreferences, tier: str
+) -> LLMPreferencesResponse:
+    return LLMPreferencesResponse(
+        conversation_model=_servable(prefs.conversation_model, tier),
+        analysis_model=_servable(prefs.analysis_model, tier),
+        openrouter_key_mode=prefs.openrouter_key_mode,
+    )
+
+
 def _selected_models(prefs: UserLLMPreferences, updates: dict) -> list[str]:
     selected: list[str] = []
     for field in MODEL_PREFERENCE_FIELDS:
@@ -207,11 +230,7 @@ async def get_llm_preferences(
 ):
     """Return the user's current LLM model preferences per feature."""
     prefs = await _get_or_create_prefs(current_user.id, db)
-    return LLMPreferencesResponse(
-        conversation_model=prefs.conversation_model,
-        analysis_model=prefs.analysis_model,
-        openrouter_key_mode=prefs.openrouter_key_mode,
-    )
+    return _preferences_response(prefs, current_user.tier)
 
 
 @router.patch("/llm-preferences", response_model=LLMPreferencesResponse)
@@ -258,11 +277,7 @@ async def update_llm_preferences(
     await db.commit()
     await db.refresh(prefs)
 
-    return LLMPreferencesResponse(
-        conversation_model=prefs.conversation_model,
-        analysis_model=prefs.analysis_model,
-        openrouter_key_mode=prefs.openrouter_key_mode,
-    )
+    return _preferences_response(prefs, current_user.tier)
 
 
 class ColorLabelsResponse(BaseModel):

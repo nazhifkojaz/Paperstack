@@ -205,3 +205,52 @@ class TestResolveApiKeyOpenRouter:
 
         assert result == "user-embedding-key"
         assert mock_db.execute.await_count == 2
+
+
+class TestAppPoolAndTierAtRequestTime:
+    """Saved preferences are re-checked when a request runs, not only when saved.
+
+    Before the Claude rollout the tier was only checked on PATCH, so a model
+    made paid-only later kept being served to free users who had picked it.
+    """
+
+    @pytest.fixture
+    def svc(self):
+        return ApiKeyService()
+
+    @staticmethod
+    def _user(tier):
+        user = MagicMock()
+        user.id = "test-user-id"
+        user.tier = tier
+        return user
+
+    @staticmethod
+    async def _resolve(svc, user, preferred_model):
+        with patch("app.services.api_key_service.settings") as mock_settings:
+            mock_settings.OPENCODE_API_KEY = "opencode-key"
+            return await svc.resolve_for_chat(
+                user, AsyncMock(), preferred_model=preferred_model
+            )
+
+    @pytest.mark.asyncio
+    async def test_a_claude_served_alias_is_not_coerced(self, svc, claude_catalog):
+        result = await self._resolve(svc, self._user("free"), "paper-fast")
+
+        # 'opencode' names the in-house key path; LLMService routes to Claude.
+        assert result.provider == "opencode"
+        assert result.model == "paper-fast"
+
+    @pytest.mark.asyncio
+    async def test_free_user_with_a_now_paid_only_model_gets_the_default(
+        self, svc, claude_catalog
+    ):
+        result = await self._resolve(svc, self._user("free"), "paper-smart")
+
+        assert result.model is None
+
+    @pytest.mark.asyncio
+    async def test_paid_user_keeps_the_paid_only_model(self, svc, claude_catalog):
+        result = await self._resolve(svc, self._user("paid"), "paper-smart")
+
+        assert result.model == "paper-smart"
