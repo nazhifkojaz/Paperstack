@@ -6,9 +6,11 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api import deps
 from app.core.config import settings
+from app.core.anthropic_client import close_anthropic_client
 from app.core.http_client import HTTPClientState
 from app.db.engine import SessionLocal
 from app.services.config_service import config_service, refresh_config_periodically
+from app.services.unsupported_models import unsupported_models
 from app.middleware.security import SecurityHeadersMiddleware
 from app.middleware.rate_limit import limiter, rate_limit_exceeded_handler
 from app.api.routes import (
@@ -48,6 +50,8 @@ async def lifespan(app: FastAPI):
     # fallback catalog rather than refusing to start on a database blip.
     async with SessionLocal() as session:
         await config_service.refresh(session)
+        await unsupported_models.refresh(session)
+    unsupported_models.configure(SessionLocal)
 
     refresh_task = asyncio.create_task(refresh_config_periodically(SessionLocal))
 
@@ -58,6 +62,7 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await refresh_task
         await HTTPClientState.close_http_clients(app)
+        await close_anthropic_client()
 
 
 app = FastAPI(

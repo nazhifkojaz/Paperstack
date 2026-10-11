@@ -20,6 +20,64 @@ class LLMProviderError(Exception):
         )
 
 
+class LLMRefusalError(LLMProviderError):
+    """The model declined the request (``stop_reason: "refusal"``).
+
+    An HTTP 200 carrying no answer, so it is recorded with status 200. Claude's
+    safety classifiers decline in categories such as ``frontier_llm`` — which a
+    paper about training language models can trip — so a refusal is something
+    to fall back from, not a bug.
+    """
+
+    def __init__(self, provider: str, category: str | None = None):
+        self.category = category
+        super().__init__(provider, 200, f"refused ({category or 'uncategorised'})")
+
+
+class AnthropicUnavailableError(LLMProviderError):
+    """A catalog row routes to Claude but no ANTHROPIC_API_KEY is configured."""
+
+    def __init__(self) -> None:
+        super().__init__("anthropic", 0, "ANTHROPIC_API_KEY is not configured")
+
+
+class ModelUnsupportedError(LLMProviderError):
+    """The provider lists the model but won't serve it over /chat/completions.
+
+    OpenCode answers ``ModelProtocolUnsupported`` for model families it serves
+    only over another protocol (Anthropic's /messages, OpenAI's /responses).
+    The model is fine; this route to it isn't, so another model is the fix.
+    """
+
+    def __init__(self, provider: str, model: str, detail: str = ""):
+        self.model = model
+        super().__init__(provider, 400, detail or f"{model} needs another protocol")
+
+
+class ModelUnavailableError(LLMProviderError):
+    """The provider doesn't serve this model at all any more.
+
+    OpenCode answers ``Model is unavailable`` for an id it has retired or
+    never had, the way ``ox-alpha-free`` went. Unlike a malformed request, a
+    different model would answer, so the app-key ladder falls back on it.
+    """
+
+    def __init__(self, provider: str, model: str, detail: str = ""):
+        self.model = model
+        super().__init__(provider, 400, detail or f"{model} is unavailable")
+
+
+class ModelUnavailableForUser(Exception):
+    """A pick on the user's own key names a model known not to work here."""
+
+    def __init__(self, source: str, model: str):
+        self.source = source
+        self.model = model
+        super().__init__(
+            f"{model} can't be used here yet. Pick another model in Settings."
+        )
+
+
 class EmbeddingError(Exception):
     def __init__(self, message: str):
         self.message = message
@@ -47,6 +105,28 @@ class ApiKeyNotFoundError(Exception):
         super().__init__(
             f"No API key configured and {quota_type} quota exhausted. "
             "Please add an API key in Settings."
+        )
+
+
+_SOURCE_NAMES = {
+    "openrouter": "OpenRouter",
+    "opencode-go": "OpenCode Go",
+    "opencode-zen": "OpenCode Zen",
+}
+
+
+class KeyNotConnectedError(ApiKeyNotFoundError):
+    """A pick on the user's own key, with no such key connected any more."""
+
+    def __init__(self, source: str):
+        self.quota_type = source
+        self.source = source
+        name = "OpenRouter" if source == "openrouter" else "OpenCode"
+        Exception.__init__(
+            self,
+            f"This uses your {_SOURCE_NAMES.get(source, source)} model, but no "
+            f"{name} key is connected. Connect it in Settings, or pick a "
+            "Paperstack model.",
         )
 
 

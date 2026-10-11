@@ -92,23 +92,17 @@ fallback — a seeded database keeps serving its own value.
 
 | What | Live source | Code fallback |
 | ---- | ----------- | ------------- |
-| LLM model catalog | `llm_models` table | `app/constants/models.py` |
+| LLM model catalog (the Paperstack models only; there is no BYOK catalog) | `llm_models` table | `app/constants/models.py` |
 | Per-tier daily credit budget | `tier_quotas` table, `feature='daily_credits'` | `QUOTA_CREDITS_DAILY` / `QUOTA_PAID_CREDITS_DAILY` in `config.py` |
-| Branded model aliases + pricing | `llm_models.upstream_model`, `llm_models.credit_multiplier` (both editable in the admin models UI) | the `FALLBACK_OPENCODE_MODELS` entries in `app/constants/models.py` |
+| Branded model aliases + pricing | `llm_models.provider` (OpenCode ↔ Claude), `upstream_model`, `fallback_model`, `credit_multiplier`, `min_tier` (all editable in the admin models UI) | the `FALLBACK_OPENCODE_MODELS` entries in `app/constants/models.py` (always OpenCode) |
+| Claude thinking depth | `ANTHROPIC_EFFORT` / `ANTHROPIC_AGENT_EFFORT` in `app_settings` | the same fields in `config.py` |
 | Curated tuning knobs | `app_settings` table | the matching `Settings` field |
 | Agent chat harness | `AGENT_*` keys in `app_settings`; per-model capability in `llm_models.supports_tools` (toggle in the admin models UI) | `AGENT_*` fields in `config.py`; smoke-verified seeds in `app/constants/models.py` |
+| Models OpenCode won't serve over `/chat/completions` | `unsupported_upstream_models` table, learned from the first `ModelProtocolUnsupported`; seeded by migration `4036078cdc9c` with the six Go models probed as refusing on 2026-10-11; cleared with "Allow again" in the admin model panel | none: an empty table flags nothing |
 
-Branded models: the app-key catalog is three aliases — `paper-fast`,
-`paper-balanced`, `paper-smart` — and `upstream_model` holds the provider id
-each one actually resolves to. `llm_service.resolve_opencode_model()` is the
-single point where branding stops and the provider protocol begins; every
-OpenCode call site goes through it, so re-pointing PaperSmart at a different
-provider model in `/admin` needs no deploy and touches no user preference.
-`LLMService.last_model` is always the id that went on the wire and
-`last_model_alias` the branded id it was selected as (None when they are the
-same, including on the fallback retry, whose target has no catalog row).
-`usage_events` records both. Never expose `upstream_model` on a user-facing
-endpoint — `/settings/models` deliberately omits it.
+Branded models: the app-key catalog is three aliases, `paper-fast`, `paper-balanced` and `paper-smart`. Each row's `provider` and `upstream_model` say who serves it and as which model. `opencode` and `anthropic` form one **app-key pool**: users in app-key mode may hold either, the pool has one default, and a row moves between the two providers from `/admin`. `llm_service.resolve_app_model()` is the single point where branding stops and the provider protocol begins (it wraps `resolve_opencode_model()`). Every app-key call goes through it, so re-pointing PaperSmart at another model or provider in `/admin` needs no deploy and touches no user preference. Call sites still pass `provider="opencode"` for our key; inside `LLMService` a Claude row is served by Claude. Any Claude failure falls back silently to the row's `fallback_model` (an OpenCode upstream; null means `OPENCODE_FALLBACK_MODEL`) and then into the usual OpenCode ladder. Failures include API errors, refusals, a missing `ANTHROPIC_API_KEY`, and the monthly credit pool running dry. The Claude path never sends `temperature`, which the 5.x models reject; see `anthropic_adapter.py` for how history crosses that boundary. `LLMService.last_model` is always the id that went on the wire. `last_model_alias` is the branded id it was selected as: None when the two are the same, including on any fallback, whose target has no catalog row. `last_provider` is who actually answered. `usage_events` records all three. Never expose `upstream_model` or `provider` of a Paperstack model on a user-facing endpoint; `/settings/model-sources` deliberately omits both.
+
+Bring your own key: there is no curated BYOK catalog. A user connects an OpenRouter key and/or one OpenCode key (Go plan, Zen balance or both, detected when it's saved; `key_check_service`), and every model preference is a **source** plus a model: `paperstack` (the catalog above, on our keys and the daily credits), `openrouter`, `opencode-go` or `opencode-zen` (the user's own key, any id that provider serves, picked from its public list via `upstream_models_service`). `api_key_service` resolves the pick; `LLMService` routes the user's OpenCode picks to that plan's base URL with no alias resolution, no Claude hop and no fallback ladder, and their failures reach the user as a sentence (`provider_errors.own_key_error_message`). OpenCode serves some model families only over other protocols; the app speaks `/chat/completions` only, so a `ModelProtocolUnsupported` refusal is recorded in `unsupported_models` (memory plus table, refreshed with the config cache) and every picker flags the model. On our key the same refusal, or `Model is unavailable`, falls back like a 5xx. Agent mode on a user's model needs OpenRouter's own `tools` flag, or for OpenCode an enabled catalog row with `supports_tools` served by the same upstream id. Embeddings always run on the server's `OPENROUTER_API_KEY`, never a user's key. Telemetry records users' OpenCode traffic as `opencode-go` / `opencode-zen`, apart from our `opencode`.
 
 Credits: quota is one daily pool per tier, not five per-feature counters. A
 call costs `(input_tokens + output_tokens) × credit_multiplier`, charged in
@@ -123,8 +117,8 @@ over. Three rules that are easy to break:
 - **Pair the charge with the telemetry.** Every new LLM call site should use
   `charge_and_record`, not `record_usage_event` alone. A site that records
   usage it never charges is silent — the request succeeds either way.
-- **BYOK is fully exempt.** A user on their own OpenRouter key is neither
-  gated nor charged, on any tier. `key_mode == "app"` is the test — literally
+- **BYOK is fully exempt.** A pick on the user's own OpenRouter or OpenCode
+  key is neither gated nor charged, on any tier. `key_mode == "app"` is the test — literally
   that, not `(key_mode or "app")`.
 - **One gate does not cover N calls.** The overshoot is bounded to one request
   in flight only where a request is one provider call. Anything that loops —

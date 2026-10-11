@@ -13,10 +13,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import delete, update
 
-from app.constants.models import (
-    FALLBACK_DEFAULT_OPENCODE_MODEL,
-    FALLBACK_DEFAULT_OPENROUTER_MODEL,
-)
+from app.constants.models import FALLBACK_DEFAULT_OPENCODE_MODEL
 from app.db.models import LLMModelConfig, TierQuota
 from app.services.config_service import ConfigService
 
@@ -38,13 +35,13 @@ async def _add_model(db, **overrides):
         provider=overrides.get("provider", "opencode"),
         label=overrides.get("label", "New Model"),
         description=overrides.get("description", "A model added by an admin"),
-        requires_byok=overrides.get("requires_byok", False),
         enabled=overrides.get("enabled", True),
         min_tier=overrides.get("min_tier", "free"),
         sort_order=overrides.get("sort_order", 0),
         is_provider_default=overrides.get("is_provider_default", False),
         supports_tools=overrides.get("supports_tools", False),
         upstream_model=overrides.get("upstream_model"),
+        fallback_model=overrides.get("fallback_model"),
         credit_multiplier=overrides.get("credit_multiplier", 1.0),
     )
     db.add(row)
@@ -124,8 +121,11 @@ class TestCatalogReads:
         await config_service.refresh(db_session)
 
         # Would raise HTTPException(422) if the validator held a stale set.
-        settings_routes._validate_model(
-            "vendor/brand-new", "conversation_model", "free"
+        settings_routes._validate_choice(
+            "conversation",
+            settings_routes.ModelChoice(source="paperstack", model="vendor/brand-new"),
+            "free",
+            {},
         )
 
     async def test_removed_model_is_rejected_after_refresh(
@@ -146,8 +146,13 @@ class TestCatalogReads:
         await config_service.refresh(db_session)
 
         with pytest.raises(HTTPException) as exc:
-            settings_routes._validate_model(
-                "vendor/temporary", "conversation_model", "free"
+            settings_routes._validate_choice(
+                "conversation",
+                settings_routes.ModelChoice(
+                    source="paperstack", model="vendor/temporary"
+                ),
+                "free",
+                {},
             )
         assert exc.value.status_code == 422
 
@@ -168,25 +173,13 @@ class TestProviderDefaults:
 
         assert config_service.default_model_for("opencode") == "vendor/chosen"
 
-    async def test_openrouter_default_is_the_non_selectable_free_slug(
-        self, config_service, db_session
-    ):
-        # The historic BYOK default is a :free slug deliberately kept out of the
-        # selectable catalog. Ranking catalog rows above it would promote the
-        # first BYOK entry — a paid frontier model — to everyone's default.
-        await db_session.execute(
-            update(LLMModelConfig).values(is_provider_default=False)
-        )
-        await config_service.refresh(db_session)
-
-        assert (
-            config_service.default_model_for("openrouter")
-            == FALLBACK_DEFAULT_OPENROUTER_MODEL
-        )
-        assert (
-            FALLBACK_DEFAULT_OPENROUTER_MODEL
-            not in config_service.openrouter_model_ids()
-        )
+    async def test_only_our_keys_have_a_default(self, config_service):
+        # A pick on a user's own key always names its model. Asking for a
+        # default there would quietly bill their key for a model they never
+        # chose, so it is refused outright.
+        for source in ("openrouter", "opencode-go", "opencode-zen"):
+            with pytest.raises(ValueError):
+                config_service.default_model_for(source)
 
     async def test_default_never_names_a_disabled_model(
         self, config_service, db_session
@@ -202,12 +195,49 @@ class TestProviderDefaults:
 
 
 @pytest.mark.asyncio
+class TestAppKeyPool:
+    """OpenCode and Claude rows are one pool: re-pointing a row between them
+    must not move the default or orphan anyone's preference."""
+
+    async def test_default_moved_to_claude_is_still_the_app_key_default(
+        self, config_service, db_session
+    ):
+        await db_session.execute(delete(LLMModelConfig))
+        # Inserting provider='anthropic' at all exercises the ORM CHECK the
+        # test schema is built from (create_all), not just the migration's.
+        await _add_model(
+            db_session,
+            model_id="paper-fast",
+            provider="anthropic",
+            upstream_model="claude-haiku-5-5",
+            fallback_model="deepseek-v4-flash",
+            is_provider_default=True,
+        )
+        await _add_model(db_session, model_id="paper-balanced", provider="opencode")
+        await config_service.refresh(db_session)
+
+        assert config_service.default_model_for("opencode") == "paper-fast"
+        assert config_service.app_model_ids() == {"paper-fast", "paper-balanced"}
+        assert config_service.opencode_model_ids() == {"paper-balanced"}
+        assert config_service.provider_for("paper-fast") == "anthropic"
+        assert config_service.fallback_model_for("paper-fast") == "deepseek-v4-flash"
+        assert config_service.fallback_model_for("paper-balanced") is None
+
+    async def test_unknown_ids_have_no_provider_or_fallback(self, config_service):
+        assert config_service.provider_for("ox-alpha-free") is None
+        assert config_service.fallback_model_for(None) is None
+
+    async def test_the_builtin_catalog_is_only_our_models(self, config_service):
+        # There is no BYOK catalog any more: users pick those from the provider.
+        assert {m["provider"] for m in config_service.models()} == {"opencode"}
+        assert config_service.app_model_ids() == config_service.all_model_ids()
+
+
+@pytest.mark.asyncio
 class TestToolSupport:
     async def test_fallback_catalog_carries_the_smoke_verdicts(self, config_service):
-        # Every Paper* model was verified through its upstream; qwen/qwen3.6-plus
-        # is the one verified failure.
+        # Every Paper* model was verified through its upstream.
         assert config_service.model_supports_tools("paper-fast") is True
-        assert config_service.model_supports_tools("qwen/qwen3.6-plus") is False
 
     async def test_database_row_overrides_the_fallback(
         self, config_service, db_session
@@ -234,6 +264,51 @@ class TestToolSupport:
 
         assert config_service.model_supports_tools("vendor/never-heard-of") is False
         assert config_service.model_supports_tools(None) is False
+
+
+@pytest.mark.asyncio
+class TestUpstreamToolSupport:
+    """A user's OpenCode model inherits the smoke verdict of the Paperstack
+    model served by the same upstream id, and nothing else vouches for it."""
+
+    async def test_an_upstream_we_verified_vouches(self, config_service, db_session):
+        await db_session.execute(delete(LLMModelConfig))
+        await _add_model(
+            db_session,
+            model_id="paper-x",
+            upstream_model="glm-5.3",
+            supports_tools=True,
+        )
+        await _add_model(db_session, model_id="kimi-k2.6", supports_tools=True)
+        await config_service.refresh(db_session)
+
+        assert config_service.upstream_supports_tools("glm-5.3") is True
+        # A row with no alias is served by its own id.
+        assert config_service.upstream_supports_tools("kimi-k2.6") is True
+        # The alias itself isn't an upstream id anyone can pick.
+        assert config_service.upstream_supports_tools("paper-x") is False
+
+    async def test_nothing_else_vouches(self, config_service, db_session):
+        await db_session.execute(delete(LLMModelConfig))
+        await _add_model(
+            db_session,
+            model_id="paper-y",
+            upstream_model="glm-5.2",
+            supports_tools=False,
+        )
+        await _add_model(
+            db_session,
+            model_id="paper-z",
+            upstream_model="glm-5.1",
+            supports_tools=True,
+            enabled=False,
+        )
+        await config_service.refresh(db_session)
+
+        assert config_service.upstream_supports_tools("glm-5.2") is False
+        assert config_service.upstream_supports_tools("glm-5.1") is False
+        assert config_service.upstream_supports_tools("never-heard-of") is False
+        assert config_service.upstream_supports_tools(None) is False
 
 
 @pytest.mark.asyncio
@@ -358,22 +433,6 @@ class TestTierGating:
             "free"
         )
         assert "vendor/premium" in config_service.selectable_model_ids_for_tier("paid")
-
-    async def test_byok_models_are_never_tier_gated(self, config_service, db_session):
-        # The user supplies and pays for the key, so withholding these protects
-        # nothing — and the BYOK-stays-unlimited decision depends on it.
-        await _add_model(
-            db_session,
-            model_id="vendor/byok-premium",
-            provider="openrouter",
-            requires_byok=True,
-            min_tier="paid",
-        )
-        await config_service.refresh(db_session)
-
-        assert "vendor/byok-premium" in config_service.selectable_model_ids_for_tier(
-            "free"
-        )
 
 
 @pytest.mark.asyncio

@@ -51,8 +51,27 @@ def effective_model(
     resolved = getattr(llm_service, "last_model", None)
     if isinstance(resolved, str) and resolved:
         return resolved
-    fallback = model or default_model_for(provider)
+    if model:
+        return model
+    try:
+        fallback = default_model_for(provider)
+    except ValueError:
+        # Only our keys have a default; telemetry must never raise over it.
+        return None
     return fallback if isinstance(fallback, str) else None
+
+
+def effective_provider(llm_service: object, provider: str) -> str:
+    """Provider a usage event should attribute: who actually answered.
+
+    Call sites pass the key path they resolved, and for our key that is always
+    'opencode' — but an app-key alias may be served by Claude, or by OpenCode
+    after Claude fell back. ``LLMService.last_provider`` knows which; the call
+    site's value is the fallback for services that never set it (and for the
+    MagicMock services in tests, hence the isinstance guard).
+    """
+    resolved = getattr(llm_service, "last_provider", None)
+    return resolved if isinstance(resolved, str) and resolved else provider
 
 
 def effective_model_alias(llm_service: object) -> str | None:
@@ -118,7 +137,7 @@ async def charge_and_record(
         db,
         user_id=user_id,
         feature=feature,
-        provider=provider,
+        provider=effective_provider(llm_service, provider),
         model=upstream,
         model_alias=alias,
         key_mode=key_mode or "app",

@@ -60,16 +60,17 @@ export function SettingsOnboardingModal({ open, onOpenChange }: SettingsOnboardi
               <h3 className="text-sm font-medium">AI Models</h3>
             </div>
             <p className="text-sm text-muted-foreground">
-              Paperstack uses AI for chat, auto-highlight, and explanations. You can use:
+              Paperstack uses AI for chat, explanations, highlights and summaries. Pick a model
+              for each, from either:
             </p>
             <ul className="space-y-2 text-sm text-muted-foreground">
               <li className="flex items-start gap-2">
-                <span className="text-primary font-medium shrink-0">App Key</span>
-                <span>Free tier with daily limits. Good for getting started.</span>
+                <span className="text-primary font-medium shrink-0">Paperstack</span>
+                <span>Our models, on your daily credits. Good for getting started.</span>
               </li>
               <li className="flex items-start gap-2">
-                <span className="text-primary font-medium shrink-0">BYOK</span>
-                <span>Bring Your Own OpenRouter key for unlimited usage and access to premium models.</span>
+                <span className="text-primary font-medium shrink-0">Your own key</span>
+                <span>Any model OpenRouter or OpenCode serves, billed to your account, with no daily limit.</span>
               </li>
             </ul>
           </div>
@@ -80,10 +81,11 @@ export function SettingsOnboardingModal({ open, onOpenChange }: SettingsOnboardi
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-amber-500" />
-              <h3 className="text-sm font-medium">Daily Quotas</h3>
+              <h3 className="text-sm font-medium">Daily credits</h3>
             </div>
             <p className="text-sm text-muted-foreground">
-              The free tier has daily limits for AI features (chat, explain, auto-highlight). Check your remaining quota in the auto-highlight panel. Add your own OpenRouter key to remove these limits.
+              Paperstack models share one daily credit budget, shown in your account menu. Models
+              on your own key don&apos;t use it.
             </p>
           </div>
 
@@ -93,10 +95,10 @@ export function SettingsOnboardingModal({ open, onOpenChange }: SettingsOnboardi
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <Key className="h-4 w-4 text-blue-500" />
-              <h3 className="text-sm font-medium">OpenRouter API Key</h3>
+              <h3 className="text-sm font-medium">Your own keys</h3>
             </div>
             <p className="text-sm text-muted-foreground">
-              If you choose BYOK mode, add your OpenRouter key in Settings. You can get one for free at{' '}
+              Connect an OpenRouter key (get one at{' '}
               <a
                 href="https://openrouter.ai/settings/keys"
                 target="_blank"
@@ -105,7 +107,8 @@ export function SettingsOnboardingModal({ open, onOpenChange }: SettingsOnboardi
               >
                 openrouter.ai
               </a>
-              . Embeddings will try your key first, then fall back to the app key if needed.
+              ) or an OpenCode key under Your keys in Settings. Keys are checked when you save
+              them, and their models appear in the pickers.
             </p>
           </div>
         </div>

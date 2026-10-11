@@ -115,13 +115,13 @@ describe('AdminModelDetailPage', () => {
         expect(screen.getByText('Chat')).toBeInTheDocument()
         expect(screen.getByText('Summaries')).toBeInTheDocument()
         expect(screen.getByText('app key')).toBeInTheDocument()
-        expect(screen.getByText('BYOK')).toBeInTheDocument()
+        expect(screen.getByText('OpenRouter key')).toBeInTheDocument()
     })
 
     it('renders null tokens as em dashes, never zeros', async () => {
         wrapper('/admin/dashboard/model/openrouter/openai/gpt-4o')
 
-        await screen.findByText('BYOK')
+        await screen.findByText('OpenRouter key')
         // byok row and day-0 series report nothing: em dashes, not zeros.
         expect(screen.getAllByText('—').length).toBeGreaterThan(0)
     })

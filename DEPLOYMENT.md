@@ -257,6 +257,8 @@ ENCRYPTION_KEY=...
 
 OPENCODE_API_KEY=...
 OPENROUTER_API_KEY=...
+# Optional: Claude-served Paper* models (see the note below)
+ANTHROPIC_API_KEY=...
 
 ADMIN_EMAILS=you@example.com
 ```
@@ -269,6 +271,7 @@ Important env notes:
 - Keep `packages/backend/.env` only on the VPS. Do not commit it.
 - `ADMIN_EMAILS` is the **only** way the first admin is created. Set it before the first login after deploying the admin console, or `/admin` is unreachable and there is no in-app recovery — see [Admin console access](#admin-console-access) below.
 - `OPENCODE_API_KEY` (OpenCode Go plan) serves free-tier chat completions and must be present **before** deploying the OpenCode provider code — without it every free-tier AI request fails with 402. `OPENROUTER_API_KEY` stays for embeddings, the reranker, and BYOK.
+- `ANTHROPIC_API_KEY` serves any app-key catalog row whose provider is `anthropic`, which is how PaperFast and PaperSmart run on Claude, paid for by the Max plan's monthly API credits. It is optional. Without it, every Claude row silently falls back to its OpenCode `fallback_model`, so it is safe to deploy the code before the key exists. **The spend ceiling lives in the Anthropic Console, not in this app.** Create the key in a dedicated workspace with a monthly spend limit, and leave auto-reload off and buy no credits. When the pool or the limit runs out, Claude starts refusing calls and the app falls back to OpenCode on its own. A healthy fallback logs `Leaving Claude … credit pool exhausted` at WARNING. An ERROR-level `Leaving Claude` line means a request bug, not weather. Before moving a row onto Claude in `/admin`, run `PYTHONPATH=. python scripts/smoke_tool_calling.py --provider anthropic --model claude-haiku-5-5 --model claude-sonnet-5-5` in the api container. It calls Claude without the fallback, so a broken path fails there instead of hiding behind OpenCode.
 - Use your working Neon async SQLAlchemy URL. If the SSL query parameter fails, use Neon's current SQLAlchemy asyncpg format for your connection string.
 
 Generate secrets on the VPS if needed:

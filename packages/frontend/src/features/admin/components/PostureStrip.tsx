@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Check } from 'lucide-react';
 import { fetchAdminModels, fetchAdminSettings } from '@/api/admin';
+import { listing, toGroup, useUpstreamModels } from '../upstreamModels';
 import { Mono } from './AdminPrimitives';
 import { cn } from '@/lib/utils';
 
@@ -13,9 +14,9 @@ import { cn } from '@/lib/utils';
  * where has the running system drifted from its defaults, and is any of that
  * drift costing money right now?
  *
- * The metered-default reading mirrors the server's own refresh-time warning in
- * `config_service._warn_on_costly_default`. Both exist because a preference-less
- * BYOK user is billed on whatever this resolves to, on their own key.
+ * The global-fallback reading is the last rung of every Paperstack model that
+ * has no fallback of its own. If OpenCode stops serving it, those models have
+ * nothing working to fall back on, and nothing else on the page would say so.
  */
 
 interface Reading {
@@ -27,18 +28,20 @@ interface Reading {
 function useReadings(): { readings: Reading[]; ready: boolean } {
     const models = useQuery({ queryKey: ['admin', 'models'], queryFn: fetchAdminModels });
     const settings = useQuery({ queryKey: ['admin', 'settings'], queryFn: fetchAdminSettings });
+    const opencode = useUpstreamModels('opencode');
 
     if (!models.data || !settings.data) return { readings: [], ready: false };
 
     const overridden = settings.data.filter((s) => s.is_overridden);
     const disabled = models.data.filter((m) => !m.enabled);
 
-    const openrouterDefault =
-        models.data.find((m) => m.provider === 'openrouter' && m.is_provider_default)
-            ?.model_id ?? null;
-    // No flagged row means the app falls back to the built-in `:free` slug,
-    // which is deliberately absent from the catalog.
-    const meteredDefault = openrouterDefault !== null && !openrouterDefault.endsWith(':free');
+    const globalFallback = opencode.data?.global_fallback ?? null;
+    const fallbackState = globalFallback
+        ? listing(toGroup('opencode', opencode), globalFallback)
+        : 'unknown';
+    // Only what OpenCode's own list says counts against it: a list that
+    // didn't load is no evidence either way.
+    const fallbackBroken = fallbackState === 'unlisted' || fallbackState === 'unsupported';
 
     return {
         ready: true,
@@ -58,11 +61,15 @@ function useReadings(): { readings: Reading[]; ready: boolean } {
                 flagged: disabled.length > 0,
             },
             {
-                label: 'OpenRouter default',
-                detail: meteredDefault
-                    ? `${openrouterDefault} — metered, bills BYOK users per token`
-                    : 'Free slug — costs BYOK users nothing',
-                flagged: meteredDefault,
+                label: 'Global fallback',
+                detail: !globalFallback
+                    ? opencode.isPending
+                        ? 'Checking OpenCode’s list…'
+                        : 'None set: models without their own fall back nowhere'
+                    : fallbackBroken
+                      ? `${globalFallback}: not served by OpenCode any more`
+                      : `${globalFallback}: served by OpenCode`,
+                flagged: fallbackBroken || (!globalFallback && !opencode.isPending),
             },
         ],
     };

@@ -135,7 +135,7 @@ class LLMModelConfig(Base):
     __tablename__ = "llm_models"
     __table_args__ = (
         CheckConstraint(
-            "provider IN ('opencode', 'openrouter')",
+            "provider IN ('opencode', 'anthropic')",
             name="ck_llm_models_provider",
         ),
         CheckConstraint("min_tier IN ('free', 'paid')", name="ck_llm_models_min_tier"),
@@ -153,21 +153,22 @@ class LLMModelConfig(Base):
     # sent upstream as-is; a value makes model_id a branded alias (the Paper*
     # models), re-pointable from /admin without touching user preferences.
     upstream_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # App-key rows only: the OpenCode upstream to retry on when this row's own
+    # provider can't answer — Claude's monthly pool running dry, an outage, a
+    # refusal. Null means settings.OPENCODE_FALLBACK_MODEL.
+    fallback_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # Who serves it on our keys: 'opencode' or 'anthropic', one app-key pool
+    # (config_service.APP_KEY_PROVIDERS). Models on a user's own key are not
+    # catalogued: users pick those straight from the provider's list.
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("''")
     )
-    # BYOK-only: served with the user's own OpenRouter key. These are never
-    # tier-gated — the user pays the provider directly, so they cost us nothing.
-    requires_byok: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("false")
-    )
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
-    # Minimum tier that may select this model. Only meaningful for app-key
-    # (non-BYOK) models; see config_service.models_for_tier.
+    # Minimum tier that may select this model; see config_service.models_for_tier.
     min_tier: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=text("'free'")
     )
@@ -516,6 +517,9 @@ class UserApiKey(Base):
     __tablename__ = "user_api_keys"
     __table_args__ = (
         UniqueConstraint("user_id", "provider", name="uq_user_api_keys_user_provider"),
+        CheckConstraint(
+            "provider IN ('openrouter', 'opencode')", name="ck_user_api_keys_provider"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -524,8 +528,17 @@ class UserApiKey(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    provider: Mapped[str] = mapped_column(String(20), nullable=False)  # 'openrouter'
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
     encrypted_key: Mapped[str] = mapped_column(Text, nullable=False)
+    # OpenCode only: which plans the key was found to reach when it was last
+    # checked, 'go' and/or 'zen'. One OpenCode key is account-wide; the plans
+    # are entitlements on the account. Null for OpenRouter keys.
+    plans: Mapped[Optional[list[str]]] = mapped_column(ARRAY(String(20)), nullable=True)
+    # When the provider last accepted the key. Null for keys stored before keys
+    # were checked on save.
+    verified_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
@@ -982,8 +995,30 @@ class TrainingInteractionFeedback(Base):
     )
 
 
+# Who pays for a pick: our keys and the user's daily credits, or one of the
+# user's own keys. See api_key_service for how each is routed.
+MODEL_SOURCES = ("paperstack", "openrouter", "opencode-go", "opencode-zen")
+_SOURCE_LIST = ", ".join(f"'{s}'" for s in MODEL_SOURCES)
+
+
 class UserLLMPreferences(Base):
     __tablename__ = "user_llm_preferences"
+    __table_args__ = tuple(
+        constraint
+        for field in ("conversation", "analysis")
+        for constraint in (
+            CheckConstraint(
+                f"{field}_source IN ({_SOURCE_LIST})",
+                name=f"ck_user_llm_preferences_{field}_source",
+            ),
+            # A key of your own pays for a model you named; only the Paperstack
+            # source has a default to fall back on.
+            CheckConstraint(
+                f"{field}_source = 'paperstack' OR {field}_model IS NOT NULL",
+                name=f"ck_user_llm_preferences_{field}_model",
+            ),
+        )
+    )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -997,11 +1032,40 @@ class UserLLMPreferences(Base):
         String(100), nullable=True
     )
     analysis_model: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    openrouter_key_mode: Mapped[str] = mapped_column(
-        String(10), nullable=False, server_default="app", default="app"
+    # Who pays for each pick (MODEL_SOURCES). With 'paperstack' a null model
+    # means the app-key default; any other source names its model.
+    conversation_source: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="paperstack", default="paperstack"
+    )
+    analysis_source: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="paperstack", default="paperstack"
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
+    )
+
+
+class UnsupportedUpstreamModel(Base):
+    """A model a provider lists but refused to serve over /chat/completions.
+
+    OpenCode serves some model families only over other protocols (Anthropic's
+    /messages, OpenAI's /responses) and says so with ModelProtocolUnsupported.
+    Its model list doesn't tell which, and finding out costs a real call, so
+    the first refusal is recorded here and every picker flags the model after.
+    See app.services.unsupported_models.
+    """
+
+    __tablename__ = "unsupported_upstream_models"
+
+    # 'opencode-go' or 'opencode-zen': the same id can differ by plan.
+    source: Mapped[str] = mapped_column(String(20), primary_key=True)
+    model_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    reason: Mapped[str] = mapped_column(String(40), nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
     )
 
 

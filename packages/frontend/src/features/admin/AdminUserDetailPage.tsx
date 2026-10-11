@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchDashboardUserDetail, parseDays, type DashboardDays } from '@/api/admin';
 import {
     ChartCard,
-    Chip,
+    KeyChip,
     Empty,
     ErrorNote,
     Grid,
@@ -218,7 +218,7 @@ export function AdminUserDetailPage() {
 
                     <Section
                         title="Models"
-                        lede="What this account runs on, split by key mode. App-key usage is spend the deployment pays for; BYOK is the user's own key."
+                        lede="What this account runs on, split by key mode. App-key usage is spend the deployment pays for; the rest is people’s own keys, named by provider."
                     >
                         {d.models.length === 0 ? (
                             <Empty>No model usage recorded for this account in this window.</Empty>
@@ -262,11 +262,7 @@ export function AdminUserDetailPage() {
                                                     </Mono>
                                                 </Td>
                                                 <Td>
-                                                    {m.key_mode === 'app' ? (
-                                                        <Chip tone="signal">app key</Chip>
-                                                    ) : (
-                                                        <Chip tone="muted">BYOK</Chip>
-                                                    )}
+                                                    <KeyChip keyMode={m.key_mode} provider={m.provider} />
                                                 </Td>
                                                 <Td>
                                                     <Mono>{num(m.requests)}</Mono>

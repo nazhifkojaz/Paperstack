@@ -13,6 +13,7 @@ import {
 import {
     ChartCard,
     Chip,
+    KeyChip,
     Empty,
     ErrorNote,
     Grid,
@@ -212,7 +213,7 @@ export function AdminDashboardPage() {
 
             <Section
                 title="Models"
-                lede="Per-model load over the window. App-key usage is spend the deployment pays for; BYOK is the user's own key."
+                lede="Per-model load over the window. App-key usage is spend the deployment pays for; the rest is people’s own keys, named by provider."
             >
                 {models.isError && (
                     <ErrorNote message="Couldn't load models." onRetry={() => models.refetch()} />
@@ -268,11 +269,7 @@ export function AdminDashboardPage() {
                                             </Mono>
                                         </Td>
                                         <Td>
-                                            {m.key_mode === 'app' ? (
-                                                <Chip tone="signal">app key</Chip>
-                                            ) : (
-                                                <Chip tone="muted">BYOK</Chip>
-                                            )}
+                                            <KeyChip keyMode={m.key_mode} provider={m.provider} />
                                         </Td>
                                         <Td>
                                             <Mono>{num(m.requests)}</Mono>

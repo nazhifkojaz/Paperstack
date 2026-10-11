@@ -49,7 +49,7 @@ def live_model(live_provider: str) -> str:
     import os
 
     defaults = {
-        "opencode": "ox-alpha-free",
+        "opencode": "deepseek-v4.1-flash",
         "openrouter": "qwen/qwen3.7-plus",
     }
     return os.environ.get("PAPERSTACK_LIVE_MODEL", defaults[live_provider])

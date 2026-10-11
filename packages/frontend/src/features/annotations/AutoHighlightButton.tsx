@@ -12,6 +12,12 @@ import { ApiKeyDialog } from './ApiKeyDialog';
 import { toast } from 'sonner';
 import { UNLIMITED_CREDITS, formatCredits } from '@/lib/credits';
 
+const OWN_SOURCE_NAMES: Record<string, string> = {
+    openrouter: 'OpenRouter key',
+    'opencode-go': 'OpenCode Go plan',
+    'opencode-zen': 'OpenCode Zen balance',
+};
+
 interface AutoHighlightButtonProps {
     pdfId: string;
 }
@@ -29,7 +35,9 @@ export const AutoHighlightButton = ({ pdfId }: AutoHighlightButtonProps) => {
     const queryClient = useQueryClient();
 
     const creditsRemaining = quota?.credits_remaining ?? 0;
-    const usingOwnKey = quota?.has_own_key && quota.openrouter_key_mode === 'byok';
+    // Highlights run on the analysis pick; on your own key they spend that, not credits.
+    const ownSource = quota && quota.analysis_source !== 'paperstack' ? quota.analysis_source : null;
+    const usingOwnKey = ownSource !== null;
     // -1 is the unlimited sentinel, so "not zero" is the test, not "> 0".
     const hasCredits = creditsRemaining !== 0;
     const canAnalyze = usingOwnKey || hasCredits;
@@ -156,8 +164,8 @@ export const AutoHighlightButton = ({ pdfId }: AutoHighlightButtonProps) => {
 
             {quota && (
                 <div className="mt-1.5 text-xs text-muted-foreground text-center">
-                    {usingOwnKey ? (
-                        <span>Using your OpenRouter key</span>
+                    {ownSource ? (
+                        <span>Using your {OWN_SOURCE_NAMES[ownSource]}</span>
                     ) : hasCredits ? (
                         <span>
                             {creditsRemaining === UNLIMITED_CREDITS
@@ -168,7 +176,7 @@ export const AutoHighlightButton = ({ pdfId }: AutoHighlightButtonProps) => {
                                 className="text-blue-400 hover:underline"
                                 onClick={() => setShowApiKeyDialog(true)}
                             >
-                                Add API key
+                                Use your own key
                             </button>
                         </span>
                     ) : (
@@ -176,7 +184,7 @@ export const AutoHighlightButton = ({ pdfId }: AutoHighlightButtonProps) => {
                             className="text-blue-400 hover:underline"
                             onClick={() => setShowApiKeyDialog(true)}
                         >
-                            Add API key to continue
+                            Out of credits. Use your own key to continue
                         </button>
                     )}
                 </div>

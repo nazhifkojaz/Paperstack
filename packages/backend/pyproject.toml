@@ -24,6 +24,7 @@ dependencies = [
     # Phase C — structured extraction + markdown-aware chunking
     "pymupdf4llm>=0.0.17", # lightweight Markdown extractor (no torch); sibling of PyMuPDF
     "markdown-it-py>=3.0.0", # token-stream parser for the markdown chunker/extractor
+    "anthropic>=1.13.0",
 ]
 
 [project.optional-dependencies]

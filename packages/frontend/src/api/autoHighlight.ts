@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from './client';
+import type { ModelSource } from './settings';
 
 interface AutoHighlightRequest {
     pdf_id: string;
@@ -39,19 +40,11 @@ interface QuotaInfo {
     credits_total: number;
     reset_at: string;
     has_own_key: boolean;
+    /** The user's connected keys: 'openrouter', 'opencode'. */
     providers: string[];
-    openrouter_key_mode: 'app' | 'byok';
-}
-
-interface ApiKeyCreate {
-    provider: 'openrouter';
-    api_key: string;
-}
-
-interface ApiKeyResponse {
-    provider: string;
-    key_preview: string;
-    created_at: string;
+    /** Who pays for each pick. Credits only move for 'paperstack'. */
+    conversation_source: ModelSource;
+    analysis_source: ModelSource;
 }
 
 /**
@@ -122,31 +115,6 @@ export const useCancelAnalysis = () => {
         mutationFn: cancelAnalysis,
         onSuccess: (data) => {
             queryClient.invalidateQueries({ queryKey: ['analysis-status', data.id] });
-        },
-    });
-};
-
-export const useCreateApiKey = () => {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: (data: ApiKeyCreate): Promise<ApiKeyResponse> =>
-            apiFetch('/settings/api-keys', {
-                method: 'POST',
-                body: JSON.stringify(data),
-            }),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
-        },
-    });
-};
-
-export const useDeleteApiKey = () => {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: (provider: string): Promise<void> =>
-            apiFetch(`/settings/api-keys/${provider}`, { method: 'DELETE' }),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['auto-highlight-quota'] });
         },
     });
 };

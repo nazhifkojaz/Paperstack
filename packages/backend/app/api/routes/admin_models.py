@@ -13,13 +13,15 @@ up in the console while the running app keeps serving the previous catalog.
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, require_admin
+from app.api.deps import get_db, get_llm_http_client, require_admin
 from app.core.config import settings
 from app.db.models import LLMModelConfig, User, UserLLMPreferences
 from app.middleware.rate_limit import limiter
@@ -29,11 +31,35 @@ from app.schemas.admin import (
     AdminModelReorder,
     AdminModelResponse,
     AdminModelUpdate,
+    UpstreamModelEntry,
+    UpstreamModelListResponse,
 )
 from app.services.audit_service import model_snapshot, record_admin_action
-from app.services.config_service import config_service
+from app.services.config_service import (
+    config_service,
+    pool_providers,
+)
+from app.services.unsupported_models import source_for_provider, unsupported_models
+from app.services.upstream_models_service import list_upstream_models
 
 router = APIRouter()
+
+
+def _check_fallback_target(fallback_model: str | None) -> None:
+    """Refuse a fallback that names a Claude-served catalog id.
+
+    The fallback is sent to OpenCode as a raw upstream id. A catalog id that
+    resolves to a Claude model would go to OpenCode as that Claude id and fail,
+    leaving the alias with no fallback at exactly the moment it needs one.
+    """
+    if fallback_model and config_service.provider_for(fallback_model) == "anthropic":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"fallback_model '{fallback_model}' is served by Claude; name an "
+                "OpenCode model so the fallback still works when Claude cannot"
+            ),
+        )
 
 
 async def _get_or_404(db: AsyncSession, model_uuid: uuid.UUID) -> LLMModelConfig:
@@ -48,11 +74,15 @@ async def _get_or_404(db: AsyncSession, model_uuid: uuid.UUID) -> LLMModelConfig
 async def _clear_other_defaults(
     db: AsyncSession, provider: str, keep_id: uuid.UUID | None
 ) -> None:
-    """Enforce at most one default per provider, inside the caller's transaction."""
+    """Enforce at most one default per key pool, inside the caller's transaction.
+
+    OpenCode and Claude rows share one default — the app-key default — so a
+    Claude row flagged default clears an OpenCode one and vice versa.
+    """
     stmt = (
         update(LLMModelConfig)
         .where(
-            LLMModelConfig.provider == provider,
+            LLMModelConfig.provider.in_(pool_providers(provider)),
             LLMModelConfig.is_provider_default.is_(True),
         )
         .values(is_provider_default=False)
@@ -65,37 +95,37 @@ async def _clear_other_defaults(
 async def _assert_not_last_default(
     db: AsyncSession, row: LLMModelConfig, *, action: str
 ) -> None:
-    """Refuse to strand a provider with no usable default.
+    """Refuse to strand the app-key pool with no usable default.
 
-    Without this, disabling or deleting the flagged default silently falls the
-    provider back to the built-in — which for OpenRouter is a `:free` slug and
-    for OpenCode may be a model the admin just turned off. Making the admin
-    name a replacement keeps that decision explicit.
+    Without this, disabling or deleting the flagged default silently falls back
+    to the built-in, which may be a model the admin just turned off. Making the
+    admin name a replacement keeps that decision explicit.
     """
     if not row.is_provider_default:
         return
     remaining = (
         await db.execute(
             select(LLMModelConfig.id).where(
-                LLMModelConfig.provider == row.provider,
+                LLMModelConfig.provider.in_(pool_providers(row.provider)),
                 LLMModelConfig.id != row.id,
                 LLMModelConfig.enabled.is_(True),
             )
         )
     ).first()
+    pool = "app-key"
     if remaining is None:
         raise HTTPException(
             status_code=400,
             detail=(
-                f"Cannot {action} the only enabled model for provider "
-                f"'{row.provider}'. Add or enable a replacement first."
+                f"Cannot {action} the only enabled {pool} model. "
+                "Add or enable a replacement first."
             ),
         )
     raise HTTPException(
         status_code=400,
         detail=(
-            f"Cannot {action} '{row.model_id}' while it is the default for "
-            f"'{row.provider}'. Flag another model as the provider default first."
+            f"Cannot {action} '{row.model_id}' while it is the {pool} default. "
+            "Flag another model as the provider default first."
         ),
     )
 
@@ -126,6 +156,71 @@ async def list_models(
     )
 
 
+@router.get("/upstream-models/{provider}", response_model=UpstreamModelListResponse)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def list_upstream(
+    request: Request,
+    provider: Literal["opencode", "opencode-zen", "anthropic", "openrouter"],
+    # Before the client, so a non-admin is refused before anything else runs.
+    _: User = Depends(require_admin),
+    http_client: httpx.AsyncClient = Depends(get_llm_http_client),
+):
+    """The models a provider says it serves, for the console's pickers.
+
+    A provider that can't be reached yields an empty list and an ``error``,
+    never a failed request: the console still lets the operator type an id.
+    """
+    listing = await list_upstream_models(provider, http_client)
+    source = source_for_provider(provider)
+    return UpstreamModelListResponse(
+        provider=provider,
+        models=[
+            UpstreamModelEntry(
+                id=m.id,
+                name=m.name,
+                deprecated=m.deprecated,
+                tools=m.tools,
+                unsupported=bool(source)
+                and unsupported_models.is_unsupported(source, m.id),
+            )
+            for m in listing.models
+        ],
+        error=listing.error,
+        global_fallback=settings.OPENCODE_FALLBACK_MODEL
+        if provider == "opencode"
+        else None,
+    )
+
+
+@router.delete(
+    "/unsupported-models/{source}/{model_id:path}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@limiter.limit(settings.RATE_LIMIT_ADMIN)
+async def allow_unsupported_model(
+    request: Request,
+    source: Literal["opencode-go", "opencode-zen"],
+    model_id: str,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Clear a learned refusal, so pickers offer the model again.
+
+    For when OpenCode starts serving a model over /chat/completions that it
+    once refused. If it still can't, the next call learns that again.
+    """
+    if not await unsupported_models.forget(db, source, model_id):
+        raise HTTPException(status_code=404, detail="Not flagged as unsupported")
+    record_admin_action(
+        db,
+        actor=admin,
+        action="unsupported_model.allow",
+        target_type="upstream_model",
+        target_id=f"{source}/{model_id}",
+    )
+    await db.commit()
+
+
 @router.post(
     "/models", response_model=AdminModelResponse, status_code=status.HTTP_201_CREATED
 )
@@ -136,6 +231,7 @@ async def create_model(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
+    _check_fallback_target(data.fallback_model)
     row = LLMModelConfig(**data.model_dump())
     db.add(row)
 
@@ -232,18 +328,7 @@ async def update_model(
     before = model_snapshot(row)
     updates = data.model_dump(exclude_unset=True)
 
-    # The provider is not updatable, so the create-side validator cannot see
-    # this case. Only resolve_opencode_model consults upstream_model, so on any
-    # other provider it would be stored, audited, and shown as configured while
-    # the branded id went to the provider raw.
-    if updates.get("upstream_model") is not None and row.provider != "opencode":
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "upstream_model is only resolved for OpenCode models; "
-                f"'{row.model_id}' is on provider '{row.provider}'"
-            ),
-        )
+    _check_fallback_target(updates.get("fallback_model"))
 
     if updates.get("enabled") is False:
         await _assert_not_last_default(db, row, action="disable")

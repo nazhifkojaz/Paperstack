@@ -69,11 +69,13 @@ class TestCallOpenRouter:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         svc = LLMService(http_client=mock_client)
-        result = await svc.call_openrouter("sys", "user", "test-key")
+        result = await svc.call_openrouter(
+            "sys", "user", "test-key", model="openai/gpt-5.5"
+        )
         assert result == "LLM response text"
 
         call_args = mock_client.post.call_args
-        assert call_args[1]["json"]["model"] == default_model_for("openrouter")
+        assert call_args[1]["json"]["model"] == "openai/gpt-5.5"
 
     async def test_error_response_raises_provider_error(self):
         mock_response = MagicMock()
@@ -91,7 +93,7 @@ class TestCallOpenRouter:
 
         svc = LLMService(http_client=mock_client)
         with pytest.raises(LLMProviderError, match="Provider returned error"):
-            await svc.call_openrouter("sys", "user", "test-key")
+            await svc.call_openrouter("sys", "user", "test-key", model="openai/gpt-5.5")
 
     async def test_http_429_raises_rate_limit(self):
         mock_response = MagicMock()
@@ -107,7 +109,7 @@ class TestCallOpenRouter:
 
         svc = LLMService(http_client=mock_client)
         with pytest.raises(LLMRateLimitError):
-            await svc.call_openrouter("sys", "user", "test-key")
+            await svc.call_openrouter("sys", "user", "test-key", model="openai/gpt-5.5")
 
     async def test_http_500_raises_provider_error(self):
         mock_response = MagicMock()
@@ -124,12 +126,12 @@ class TestCallOpenRouter:
 
         svc = LLMService(http_client=mock_client)
         with pytest.raises(LLMProviderError, match="500"):
-            await svc.call_openrouter("sys", "user", "test-key")
+            await svc.call_openrouter("sys", "user", "test-key", model="openai/gpt-5.5")
 
     async def test_no_client_raises_runtime_error(self):
         svc = LLMService(http_client=None)
         with pytest.raises(RuntimeError, match="shared HTTP client"):
-            await svc.call_openrouter("sys", "user", "test-key")
+            await svc.call_openrouter("sys", "user", "test-key", model="openai/gpt-5.5")
 
     async def test_timeout_raises_provider_error(self):
         mock_client = AsyncMock()
@@ -137,7 +139,7 @@ class TestCallOpenRouter:
 
         svc = LLMService(http_client=mock_client)
         with pytest.raises(LLMProviderError, match="timed out"):
-            await svc.call_openrouter("sys", "user", "test-key")
+            await svc.call_openrouter("sys", "user", "test-key", model="openai/gpt-5.5")
 
     async def test_reasoning_400_retries_without_reasoning(self):
         import copy
@@ -169,7 +171,7 @@ class TestCallOpenRouter:
 
         svc = LLMService(http_client=mock_client)
         result = await svc.call_openrouter(
-            "sys", "user", "test-key", reasoning_effort="medium"
+            "sys", "user", "test-key", model="openai/gpt-5.5", reasoning_effort="medium"
         )
 
         assert result == "Fallback response"
@@ -361,7 +363,7 @@ class TestOpencodeSessionHeader:
         mock_client.post = AsyncMock(return_value=_ok_response("hi"))
 
         svc = LLMService(http_client=mock_client)
-        await svc.call_openrouter("sys", "user", "or-key")
+        await svc.call_openrouter("sys", "user", "or-key", model="openai/gpt-5.5")
 
         headers = mock_client.post.call_args[1]["headers"]
         assert OPENCODE_SESSION_HEADER not in headers
@@ -383,6 +385,7 @@ class TestOpencodeSessionHeader:
             messages=[{"role": "user", "content": "hi"}],
             tools=[],
             api_key="or-key",
+            model="openai/gpt-5.5",
         )
 
         headers = mock_client.post.call_args[1]["headers"]
@@ -522,12 +525,17 @@ class TestCallLlmDispatch:
         svc.call_openrouter = AsyncMock(return_value="or-reply")
 
         result = await svc.call_llm(
-            "openrouter", "sys", "user", "key", reasoning_effort="medium"
+            "openrouter",
+            "sys",
+            "user",
+            "key",
+            model="openai/gpt-5.5",
+            reasoning_effort="medium",
         )
 
         assert result == "or-reply"
         kwargs = svc.call_openrouter.await_args.kwargs
-        assert kwargs["model"] == default_model_for("openrouter")
+        assert kwargs["model"] == "openai/gpt-5.5"
         assert kwargs["reasoning_effort"] == "medium"
 
     async def test_opencode_provider_routes_to_opencode(self):
@@ -683,7 +691,12 @@ class TestStreamLlm:
         svc = LLMService(http_client=AsyncMock())
         svc.stream_openrouter = fake_stream
 
-        tokens = [t async for t in svc.stream_llm("openrouter", "sys", [], "key")]
+        tokens = [
+            t
+            async for t in svc.stream_llm(
+                "openrouter", "sys", [], "key", model="openai/gpt-5.5"
+            )
+        ]
         assert tokens == ["or"]
 
     async def test_unknown_provider_raises(self):
@@ -858,6 +871,7 @@ class TestCallLlmWithTools:
                 messages=[],
                 tools=self.TOOLS,
                 api_key="key",
+                model="openai/gpt-5.5",
             )
 
     async def test_opencode_rate_limit_retries_on_fallback_model(self, monkeypatch):
@@ -917,6 +931,7 @@ class TestCallLlmWithTools:
                 messages=[],
                 tools=self.TOOLS,
                 api_key="key",
+                model="openai/gpt-5.5",
             )
         assert mock_client.post.await_count == 1
 

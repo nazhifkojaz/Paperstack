@@ -31,11 +31,12 @@ def _make_db(prefs=None):
     return db
 
 
-def _make_prefs(model="org/model", mode="app"):
+def _make_prefs(model="org/model", source="paperstack", analysis_source=None):
     return SimpleNamespace(
         conversation_model=model,
         analysis_model=model,
-        openrouter_key_mode=mode,
+        conversation_source=source,
+        analysis_source=analysis_source or source,
     )
 
 
@@ -175,25 +176,57 @@ class TestResolveApiKeyWithQuota:
         assert quota_result is check_result
         quota_service.check_credits.assert_awaited_once()
 
-    async def test_uses_preferred_model_and_mode_from_prefs(self, monkeypatch):
-        # feature="chat" reads conversation_model + openrouter_key_mode from prefs
-        # and forwards them to the resolver.
+    async def test_uses_the_features_pick_from_prefs(self, monkeypatch):
+        # feature="chat" reads the conversation pick (source and model) and
+        # forwards it; the analysis pick is someone else's business.
         resolution = ApiKeyResolution(
-            provider="opencode", api_key="k", is_in_house=True
+            provider="openrouter", api_key="k", is_in_house=False
         )
         api_key_service, _, _ = _patch_services(monkeypatch, resolver_return=resolution)
         user = _make_user()
-        db = _make_db(prefs=_make_prefs(model="org/selected", mode="user"))
+        db = _make_db(
+            prefs=_make_prefs(
+                model="org/selected", source="openrouter", analysis_source="paperstack"
+            )
+        )
 
         await resolve_api_key_with_quota(user, db, "chat")
 
         api_key_service.resolve_for_chat.assert_awaited_once()
         _, kwargs = api_key_service.resolve_for_chat.call_args
         assert kwargs["preferred_model"] == "org/selected"
-        assert kwargs["openrouter_key_mode"] == "user"
+        assert kwargs["source"] == "openrouter"
 
-    async def test_missing_prefs_defaults_to_app_mode(self, monkeypatch):
-        # No UserLLMPreferences row -> preferred_model=None, mode="app".
+    async def test_summary_uses_the_analysis_pick(self, monkeypatch):
+        resolution = ApiKeyResolution(
+            provider="opencode-zen", api_key="k", is_in_house=False
+        )
+        api_key_service, _, _ = _patch_services(monkeypatch, resolver_return=resolution)
+        db = _make_db(
+            prefs=_make_prefs(source="paperstack", analysis_source="opencode-zen")
+        )
+
+        await resolve_api_key_with_quota(_make_user(), db, "summary")
+
+        _, kwargs = api_key_service.resolve_for_auto_highlight.call_args
+        assert kwargs["source"] == "opencode-zen"
+
+    async def test_a_model_known_not_to_work_is_a_409(self, monkeypatch):
+        from app.services.exceptions import ModelUnavailableForUser
+
+        _patch_services(
+            monkeypatch,
+            resolver_raises=ModelUnavailableForUser("opencode-go", "gpt-6-luna"),
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            await resolve_api_key_with_quota(_make_user(), _make_db(), "chat")
+
+        assert exc.value.status_code == 409
+        assert "gpt-6-luna can't be used here yet" in exc.value.detail
+
+    async def test_missing_prefs_defaults_to_paperstack(self, monkeypatch):
+        # No UserLLMPreferences row -> preferred_model=None, source="paperstack".
         resolution = ApiKeyResolution(
             provider="openrouter", api_key="k", is_in_house=False
         )
@@ -203,4 +236,4 @@ class TestResolveApiKeyWithQuota:
 
         _, kwargs = api_key_service.resolve_for_chat.call_args
         assert kwargs["preferred_model"] is None
-        assert kwargs["openrouter_key_mode"] == "app"
+        assert kwargs["source"] == "paperstack"

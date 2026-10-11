@@ -29,16 +29,17 @@ from app.db.models import (
 )
 from app.middleware.rate_limit import limiter
 from app.services.chat_orchestrator import ChatOrchestrator
-from app.services.api_key_service import api_key_service
 from app.services.embedding_service import EmbeddingService
 from app.services.exceptions import (
     EmbeddingError,
     IndexInProgressError,
     IndexingError,
+    LLMProviderError,
     LLMRateLimitError,
 )
 from app.services.explain_service import ExplainService
 from app.services.llm_service import LLMService, default_model_for
+from app.services.provider_errors import own_key_error_message
 from app.services.quota_service import quota_service
 from app.services.training_log_service import TrainingLogContext
 from app.services.vector_search_service import vector_search_service
@@ -278,14 +279,9 @@ async def stream_message(
         current_user, db, "chat"
     )
 
-    user_openrouter_key = await api_key_service.get_user_openrouter_key_for_embeddings(
-        current_user,
-        db,
-    )
-    embedding_svc = EmbeddingService(
-        http_client=embedding_client,
-        user_api_key=user_openrouter_key,
-    )
+    # Embeddings always run on the server key: a user's own key pays for the
+    # model they picked, not for indexing.
+    embedding_svc = EmbeddingService(http_client=embedding_client)
     llm_svc = LLMService(http_client=llm_client)
     orchestrator = ChatOrchestrator(
         embedding_service=embedding_svc,
@@ -297,8 +293,8 @@ async def stream_message(
     # prep happens here — before the StreamingResponse starts — so indexing
     # failures keep their HTTP status mapping on both paths.
     agent_scope = None
-    if ChatOrchestrator.agent_mode_enabled(
-        provider=resolution.provider, model=resolution.model
+    if await ChatOrchestrator.agent_mode_enabled(
+        provider=resolution.provider, model=resolution.model, http_client=llm_client
     ):
         try:
             agent_scope = await orchestrator.prepare_agent_run(
@@ -457,16 +453,7 @@ async def semantic_search(
 ):
     """Search across indexed PDFs using semantic similarity."""
     try:
-        user_openrouter_key = (
-            await api_key_service.get_user_openrouter_key_for_embeddings(
-                current_user,
-                db,
-            )
-        )
-        embedding_svc = EmbeddingService(
-            http_client=embedding_client,
-            user_api_key=user_openrouter_key,
-        )
+        embedding_svc = EmbeddingService(http_client=embedding_client)
         query_vector = await embedding_svc.embed_query(data.query)
     except EmbeddingError as exc:
         raise HTTPException(status_code=502, detail=f"Embedding failed: {exc}")
@@ -533,14 +520,7 @@ async def explain_annotation(
     api_key = resolution.api_key
 
     # Use explain_service for RAG pipeline (indexing, embedding, search, LLM)
-    user_openrouter_key = await api_key_service.get_user_openrouter_key_for_embeddings(
-        current_user,
-        db,
-    )
-    embedding_svc = EmbeddingService(
-        http_client=embedding_client,
-        user_api_key=user_openrouter_key,
-    )
+    embedding_svc = EmbeddingService(http_client=embedding_client)
     llm_svc = LLMService(http_client=llm_client)
     local_explain_service = ExplainService(
         embedding_service=embedding_svc,
@@ -559,11 +539,19 @@ async def explain_annotation(
             model=resolution.model,
             key_mode="app" if resolution.is_in_house else "byok",
         )
-    except LLMRateLimitError:
+    except LLMRateLimitError as exc:
         raise HTTPException(
             status_code=429,
-            detail="Free tier rate limited. Please try again later or use your own API key.",
+            detail=own_key_error_message(exc)
+            or "Free tier rate limited. Please try again later or use your own API key.",
         )
+    except LLMProviderError as exc:
+        # Our keys already retried on the fallback; a failure left over there
+        # stays an error. On the user's own key it's theirs to fix, so say how.
+        own_key = own_key_error_message(exc)
+        if own_key is None:
+            raise
+        raise HTTPException(status_code=502, detail=own_key)
     except IndexInProgressError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except (EmbeddingError, IndexingError) as exc:
@@ -633,11 +621,19 @@ async def paraphrase_annotation(
             key_mode="app" if resolution.is_in_house else "byok",
             user_tier=current_user.tier,
         )
-    except LLMRateLimitError:
+    except LLMRateLimitError as exc:
         raise HTTPException(
             status_code=429,
-            detail="Free tier rate limited. Please try again later or use your own API key.",
+            detail=own_key_error_message(exc)
+            or "Free tier rate limited. Please try again later or use your own API key.",
         )
+    except LLMProviderError as exc:
+        # Our keys already retried on the fallback; a failure left over there
+        # stays an error. On the user's own key it's theirs to fix, so say how.
+        own_key = own_key_error_message(exc)
+        if own_key is None:
+            raise
+        raise HTTPException(status_code=502, detail=own_key)
 
     user_note = _strip_legacy_ai_note_blocks(existing_note_content)
     metadata = dict(annotation.ann_metadata or {})

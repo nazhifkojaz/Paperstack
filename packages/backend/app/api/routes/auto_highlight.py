@@ -22,6 +22,7 @@ from app.services.exceptions import (
     LLMRateLimitError,
     QuotaExhaustedError,
 )
+from app.services.provider_errors import own_key_error_message
 from app.core.config import settings
 from app.middleware.rate_limit import limiter
 from app.core.http_client import HTTPClientState
@@ -40,7 +41,6 @@ from app.schemas.auto_highlight import (
     QuotaResponse,
 )
 from app.constants.colors import CATEGORY_COLORS
-from app.services.api_key_service import api_key_service
 from app.services.llm_service import LLMService
 from app.services.highlight_shortlist_service import highlight_shortlist_service
 from app.services.pdf_download_service import pdf_download_service
@@ -425,12 +425,6 @@ async def _chunk_for_analysis(
     custom_queries: dict[str, str] | None = None,
 ) -> list:
     """Return candidate chunks for LLM analysis."""
-    user_openrouter_key = (
-        await api_key_service.get_user_openrouter_key_for_embeddings_by_id(
-            user_id,
-            db,
-        )
-    )
     return await highlight_shortlist_service.shortlist_chunks(
         pdf_id=str(pdf_id),
         user_id=str(user_id),
@@ -439,7 +433,6 @@ async def _chunk_for_analysis(
         tier=tier,
         db=db,
         custom_queries=custom_queries,
-        user_api_key=user_openrouter_key,
     )
 
 
@@ -624,6 +617,9 @@ def _is_transient_llm_error(exc: Exception) -> bool:
 
 
 def _llm_user_error_message(exc: Exception) -> str:
+    own_key = own_key_error_message(exc)
+    if own_key is not None:
+        return own_key
     if isinstance(exc, LLMRateLimitError):
         return str(exc)
     if isinstance(exc, LLMProviderError):
@@ -1815,6 +1811,7 @@ async def get_quota(
         reset_at=snapshot.reset_at,
         has_own_key=snapshot.has_own_key,
         providers=snapshot.providers,
-        openrouter_key_mode=snapshot.openrouter_key_mode,
+        conversation_source=snapshot.conversation_source,
+        analysis_source=snapshot.analysis_source,
         tier=snapshot.tier,
     )

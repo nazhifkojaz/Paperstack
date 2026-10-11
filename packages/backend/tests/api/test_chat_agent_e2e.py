@@ -59,8 +59,10 @@ from tests.helpers import TEST_EMBEDDING, make_resolve_result
 OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_EMBED = "https://openrouter.ai/api/v1/embeddings"
 
-TOOL_MODEL = "qwen/qwen3.7-plus"  # supports_tools=true in the fallback catalog
-NO_TOOL_MODEL = "qwen/qwen3.6-plus"  # verified false
+# OpenRouter's own list decides agent mode for a user's OpenRouter model; the
+# `tools` fixture below stands in for it.
+TOOL_MODEL = "qwen/qwen3.7-plus"
+NO_TOOL_MODEL = "qwen/qwen3.6-plus"
 
 
 def _tool_round(call_id: str, name: str, arguments: dict) -> dict:
@@ -159,6 +161,16 @@ def _reset_rate_limit_storage():
 def provider():
     with respx.mock(assert_all_called=False) as router:
         yield ProviderScript(router)
+
+
+@pytest.fixture(autouse=True)
+def tools(monkeypatch):
+    """OpenRouter's listing, as far as agent gating reads it."""
+
+    async def fake_tools_flag(listing, model_id, client):
+        return {TOOL_MODEL: True, NO_TOOL_MODEL: False}.get(model_id)
+
+    monkeypatch.setattr("app.services.chat_orchestrator.tools_flag", fake_tools_flag)
 
 
 @pytest.fixture

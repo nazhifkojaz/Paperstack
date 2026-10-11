@@ -518,7 +518,9 @@ class TestSnapshotAndReset:
         assert snapshot.credits_total == 200.0
         assert snapshot.has_own_key is True
         assert snapshot.providers == ["openrouter"]
-        assert snapshot.openrouter_key_mode == "app"
+        # Keys connected doesn't mean keys in use: each pick names its source.
+        assert snapshot.conversation_source == "paperstack"
+        assert snapshot.analysis_source == "paperstack"
 
     async def test_snapshot_resets_a_stale_row_without_consuming_it(
         self, db_session, test_user, quota_service
@@ -561,22 +563,33 @@ class TestSnapshotAndReset:
         assert snapshot.credits_total == -1
         assert snapshot.credits_remaining == -1
 
-    async def test_snapshot_ignores_legacy_non_openrouter_keys(
+    async def test_snapshot_lists_every_key_and_each_picks_source(
         self, db_session, test_user, quota_service
     ):
+        from app.db.models import UserLLMPreferences
+
+        for provider in ("opencode", "openrouter"):
+            db_session.add(
+                UserApiKey(
+                    user_id=test_user.id,
+                    provider=provider,
+                    encrypted_key=encrypt_token(f"{provider}-key"),
+                )
+            )
         db_session.add(
-            UserApiKey(
+            UserLLMPreferences(
                 user_id=test_user.id,
-                provider="gemini",
-                encrypted_key=encrypt_token("legacy-key"),
+                conversation_source="opencode-go",
+                conversation_model="glm-5.3",
             )
         )
         await db_session.commit()
 
         snapshot = await quota_service.get_all_quotas(test_user.id, db_session)
 
-        assert snapshot.has_own_key is False
-        assert snapshot.providers == []
+        assert snapshot.providers == ["opencode", "openrouter"]
+        assert snapshot.conversation_source == "opencode-go"
+        assert snapshot.analysis_source == "paperstack"
 
     async def test_reset_user_quota_restores_the_budget_now(
         self, db_session, test_user, quota_service

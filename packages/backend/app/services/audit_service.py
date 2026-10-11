@@ -84,10 +84,10 @@ def model_snapshot(row: Any) -> dict[str, Any]:
     return {
         "model_id": row.model_id,
         "upstream_model": row.upstream_model,
+        "fallback_model": row.fallback_model,
         "provider": row.provider,
         "label": row.label,
         "description": row.description,
-        "requires_byok": row.requires_byok,
         "enabled": row.enabled,
         "min_tier": row.min_tier,
         "sort_order": row.sort_order,

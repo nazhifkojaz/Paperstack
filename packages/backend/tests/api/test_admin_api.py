@@ -94,6 +94,7 @@ class TestAuthorization:
         for method, path in [
             ("get", "/v1/admin/models"),
             ("post", "/v1/admin/models"),
+            ("get", "/v1/admin/upstream-models/opencode"),
             ("get", "/v1/admin/tiers"),
             ("patch", "/v1/admin/tiers"),
             ("get", "/v1/admin/users"),
@@ -316,40 +317,19 @@ class TestModelCatalog:
         # The rejected request changed nothing, alias included.
         assert isolated_config.upstream_model_for("paper-nullable") == "vendor/first"
 
-    async def test_upstream_model_is_refused_on_a_non_opencode_provider(
+    async def test_the_catalog_refuses_openrouter_rows(
         self, admin_api, isolated_config
     ):
-        """Only the OpenCode call paths resolve it.
+        """The catalog is the models on our keys.
 
-        Stored anywhere else it is audited and shown as configured while the
-        branded id goes to the provider raw, and every BYOK user who picks the
-        model gets a hard "not supported" error with no fallback.
+        Users on their own OpenRouter key pick straight from OpenRouter's list,
+        so there is nothing for an admin to add there.
         """
         resp = await admin_api.post(
             "/v1/admin/models",
-            json={
-                "model_id": "paper-frontier",
-                "provider": "openrouter",
-                "label": "Frontier",
-                "upstream_model": "anthropic/claude-fable-5",
-            },
+            json={"model_id": "vendor/byok", "provider": "openrouter", "label": "BYOK"},
         )
         assert resp.status_code == 422
-
-        created = await admin_api.post(
-            "/v1/admin/models",
-            json={
-                "model_id": "vendor/byok",
-                "provider": "openrouter",
-                "label": "BYOK",
-            },
-        )
-        patched = await admin_api.patch(
-            f"/v1/admin/models/{created.json()['id']}",
-            json={"upstream_model": "anthropic/claude-fable-5"},
-        )
-        assert patched.status_code == 422
-        assert isolated_config.upstream_model_for("vendor/byok") == "vendor/byok"
 
     async def test_new_model_defaults_to_no_alias_at_neutral_price(
         self, admin_api, isolated_config
@@ -806,3 +786,296 @@ class TestAuditLog:
         ).scalar_one()
         assert entry.after["api_key"] == "***redacted***"
         assert entry.after["pool_size"] == 10
+
+
+@pytest.mark.asyncio
+class TestClaudeRepoint:
+    """The console edits the Claude rollout needs: provider, tier, fallback.
+
+    OpenCode and Claude rows are one app-key pool, so a row moves between them
+    the way an alias already moves between two OpenCode models.
+    """
+
+    @staticmethod
+    async def _create(admin_api, **body):
+        payload = {"label": "Model", **body}
+        resp = await admin_api.post("/v1/admin/models", json=payload)
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    async def test_opencode_row_moves_to_claude_and_back(
+        self, admin_api, isolated_config
+    ):
+        row = await self._create(
+            admin_api,
+            model_id="paper-x",
+            provider="opencode",
+            upstream_model="glm-5.3",
+        )
+
+        moved = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}",
+            json={
+                "provider": "anthropic",
+                "upstream_model": "claude-sonnet-5-5",
+                "fallback_model": "glm-5.3",
+                "min_tier": "paid",
+            },
+        )
+
+        assert moved.status_code == 200, moved.text
+        body = moved.json()
+        assert (body["provider"], body["upstream_model"], body["fallback_model"]) == (
+            "anthropic",
+            "claude-sonnet-5-5",
+            "glm-5.3",
+        )
+        assert body["min_tier"] == "paid"
+        # Live without a redeploy: the cache saw the edit.
+        assert isolated_config.provider_for("paper-x") == "anthropic"
+        assert isolated_config.fallback_model_for("paper-x") == "glm-5.3"
+
+        back = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}",
+            json={"provider": "opencode", "fallback_model": None},
+        )
+        assert back.status_code == 200
+        assert back.json()["provider"] == "opencode"
+        assert back.json()["fallback_model"] is None
+
+    async def test_app_key_rows_cannot_move_to_openrouter(
+        self, admin_api, isolated_config
+    ):
+        row = await self._create(admin_api, model_id="vendor/app", provider="opencode")
+
+        resp = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}", json={"provider": "openrouter"}
+        )
+
+        assert resp.status_code == 422
+
+    async def test_fallback_cannot_name_a_claude_served_model(
+        self, admin_api, isolated_config
+    ):
+        await self._create(
+            admin_api,
+            model_id="paper-claude",
+            provider="anthropic",
+            upstream_model="claude-haiku-5-5",
+        )
+
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-y",
+                "provider": "anthropic",
+                "label": "Y",
+                "fallback_model": "paper-claude",
+            },
+        )
+
+        assert resp.status_code == 422
+        assert "served by Claude" in resp.json()["detail"]
+
+    async def test_the_default_moves_to_claude_and_stays_the_default(
+        self, admin_api, isolated_config, db_session
+    ):
+        from sqlalchemy import update
+
+        from app.db.models import LLMModelConfig
+
+        await db_session.execute(
+            update(LLMModelConfig).values(is_provider_default=False)
+        )
+        fast = await self._create(
+            admin_api,
+            model_id="paper-fast-x",
+            provider="opencode",
+            is_provider_default=True,
+        )
+        await self._create(admin_api, model_id="paper-balanced-x", provider="opencode")
+
+        moved = await admin_api.patch(
+            f"/v1/admin/models/{fast['id']}",
+            json={"provider": "anthropic", "upstream_model": "claude-haiku-5-5"},
+        )
+        assert moved.status_code == 200
+        assert moved.json()["is_provider_default"] is True
+        assert isolated_config.default_model_for("opencode") == "paper-fast-x"
+
+        # One default per pool, not per provider: flagging an OpenCode row
+        # clears the Claude one.
+        await self._create(
+            admin_api,
+            model_id="paper-new-default",
+            provider="opencode",
+            is_provider_default=True,
+        )
+        listed = {
+            m["model_id"]: m["is_provider_default"]
+            for m in (await admin_api.get("/v1/admin/models")).json()["models"]
+        }
+        assert listed["paper-fast-x"] is False
+        assert listed["paper-new-default"] is True
+
+
+@pytest.mark.asyncio
+class TestUpstreamModels:
+    """The provider listings behind the console's model pickers."""
+
+    @pytest.fixture
+    def listing(self, monkeypatch):
+        from app.api import deps
+        from app.services.upstream_models_service import UpstreamListing, UpstreamModel
+
+        seen = []
+
+        async def fake_list(provider, client):
+            seen.append(provider)
+            if provider == "anthropic":
+                return UpstreamListing([], "ANTHROPIC_API_KEY isn't set on the server.")
+            return UpstreamListing(
+                [UpstreamModel("glm-5.3"), UpstreamModel("old", "Old", deprecated=True)]
+            )
+
+        async def no_client():
+            yield None
+
+        monkeypatch.setattr(
+            "app.api.routes.admin_models.list_upstream_models", fake_list
+        )
+        app.dependency_overrides[deps.get_llm_http_client] = no_client
+        return seen
+
+    async def test_opencode_listing_names_the_global_fallback(
+        self, admin_api, listing, monkeypatch
+    ):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "OPENCODE_FALLBACK_MODEL", "deepseek-v4-flash")
+        resp = await admin_api.get("/v1/admin/upstream-models/opencode")
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "provider": "opencode",
+            "models": [
+                {
+                    "id": "glm-5.3",
+                    "name": None,
+                    "deprecated": False,
+                    "tools": None,
+                    "unsupported": False,
+                },
+                {
+                    "id": "old",
+                    "name": "Old",
+                    "deprecated": True,
+                    "tools": None,
+                    "unsupported": False,
+                },
+            ],
+            "error": None,
+            "global_fallback": "deepseek-v4-flash",
+        }
+
+    async def test_a_provider_error_is_a_200_with_the_reason(self, admin_api, listing):
+        resp = await admin_api.get("/v1/admin/upstream-models/anthropic")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["models"] == []
+        assert body["error"] == "ANTHROPIC_API_KEY isn't set on the server."
+        # The global fallback is an OpenCode model; it means nothing here.
+        assert body["global_fallback"] is None
+
+    async def test_unknown_provider_is_rejected(self, admin_api, listing):
+        resp = await admin_api.get("/v1/admin/upstream-models/bedrock")
+
+        assert resp.status_code == 422
+        assert listing == []
+
+
+@pytest.mark.asyncio
+class TestUnsupportedModels:
+    """Models OpenCode refused over /chat/completions, as the admin sees them."""
+
+    @pytest.fixture(autouse=True)
+    def _clean(self):
+        from app.services.unsupported_models import unsupported_models
+
+        unsupported_models.reset()
+        yield
+        unsupported_models.reset()
+
+    async def test_the_listing_marks_a_refused_model(self, admin_api, monkeypatch):
+        from app.api import deps
+        from app.services.unsupported_models import unsupported_models
+        from app.services.upstream_models_service import UpstreamListing, UpstreamModel
+
+        async def fake_list(provider, client):
+            return UpstreamListing(
+                [UpstreamModel("glm-5.3"), UpstreamModel("claude-haiku-5-5")]
+            )
+
+        async def no_client():
+            yield None
+
+        monkeypatch.setattr(
+            "app.api.routes.admin_models.list_upstream_models", fake_list
+        )
+        app.dependency_overrides[deps.get_llm_http_client] = no_client
+        # Learned on our own key: the Go plan's list, which users' Go keys share.
+        unsupported_models.record("opencode", "claude-haiku-5-5")
+
+        resp = await admin_api.get("/v1/admin/upstream-models/opencode")
+
+        flags = {m["id"]: m["unsupported"] for m in resp.json()["models"]}
+        assert flags == {"glm-5.3": False, "claude-haiku-5-5": True}
+
+    async def test_allow_again_clears_it_and_is_audited(self, admin_api, db_session):
+        from app.db.models import UnsupportedUpstreamModel
+        from app.services.unsupported_models import unsupported_models
+
+        db_session.add(
+            UnsupportedUpstreamModel(
+                source="opencode-go",
+                model_id="minimax-m3",
+                reason="protocol_unsupported",
+            )
+        )
+        await db_session.commit()
+        await unsupported_models.refresh(db_session)
+        assert unsupported_models.is_unsupported("opencode-go", "minimax-m3")
+
+        resp = await admin_api.delete(
+            "/v1/admin/unsupported-models/opencode-go/minimax-m3"
+        )
+
+        assert resp.status_code == 204
+        assert not unsupported_models.is_unsupported("opencode-go", "minimax-m3")
+        rows = (await db_session.execute(select(UnsupportedUpstreamModel))).all()
+        assert rows == []
+        audit = (
+            (
+                await db_session.execute(
+                    select(AdminAuditLog).where(
+                        AdminAuditLog.action == "unsupported_model.allow"
+                    )
+                )
+            )
+            .scalars()
+            .one()
+        )
+        assert audit.target_id == "opencode-go/minimax-m3"
+
+    async def test_allowing_a_model_that_isnt_flagged_is_404(self, admin_api):
+        resp = await admin_api.delete(
+            "/v1/admin/unsupported-models/opencode-zen/glm-5.3"
+        )
+        assert resp.status_code == 404
+
+    async def test_non_admins_cannot_allow(self, client, auth_headers):
+        resp = await client.delete(
+            "/v1/admin/unsupported-models/opencode-go/glm-5.3", headers=auth_headers
+        )
+        assert resp.status_code == 403
