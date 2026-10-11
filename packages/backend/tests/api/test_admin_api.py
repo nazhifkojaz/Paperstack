@@ -806,3 +806,177 @@ class TestAuditLog:
         ).scalar_one()
         assert entry.after["api_key"] == "***redacted***"
         assert entry.after["pool_size"] == 10
+
+
+@pytest.mark.asyncio
+class TestClaudeRepoint:
+    """The console edits the Claude rollout needs: provider, tier, fallback.
+
+    OpenCode and Claude rows are one app-key pool, so a row moves between them
+    the way an alias already moves between two OpenCode models.
+    """
+
+    @staticmethod
+    async def _create(admin_api, **body):
+        payload = {"label": "Model", **body}
+        resp = await admin_api.post("/v1/admin/models", json=payload)
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    async def test_opencode_row_moves_to_claude_and_back(
+        self, admin_api, isolated_config
+    ):
+        row = await self._create(
+            admin_api,
+            model_id="paper-x",
+            provider="opencode",
+            upstream_model="glm-5.3",
+        )
+
+        moved = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}",
+            json={
+                "provider": "anthropic",
+                "upstream_model": "claude-sonnet-5-5",
+                "fallback_model": "glm-5.3",
+                "min_tier": "paid",
+            },
+        )
+
+        assert moved.status_code == 200, moved.text
+        body = moved.json()
+        assert (body["provider"], body["upstream_model"], body["fallback_model"]) == (
+            "anthropic",
+            "claude-sonnet-5-5",
+            "glm-5.3",
+        )
+        assert body["min_tier"] == "paid"
+        # Live without a redeploy: the cache saw the edit.
+        assert isolated_config.provider_for("paper-x") == "anthropic"
+        assert isolated_config.fallback_model_for("paper-x") == "glm-5.3"
+
+        back = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}",
+            json={"provider": "opencode", "fallback_model": None},
+        )
+        assert back.status_code == 200
+        assert back.json()["provider"] == "opencode"
+        assert back.json()["fallback_model"] is None
+
+    async def test_byok_rows_cannot_change_provider(self, admin_api, isolated_config):
+        row = await self._create(
+            admin_api, model_id="vendor/byok", provider="openrouter"
+        )
+
+        resp = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}", json={"provider": "anthropic"}
+        )
+
+        assert resp.status_code == 422
+
+    async def test_app_key_rows_cannot_move_to_openrouter(
+        self, admin_api, isolated_config
+    ):
+        row = await self._create(admin_api, model_id="vendor/app", provider="opencode")
+
+        resp = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}", json={"provider": "openrouter"}
+        )
+
+        assert resp.status_code == 422
+
+    async def test_fallback_is_refused_on_openrouter(self, admin_api, isolated_config):
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "vendor/byok",
+                "provider": "openrouter",
+                "label": "BYOK",
+                "fallback_model": "glm-5.3",
+            },
+        )
+        assert resp.status_code == 422
+
+        row = await self._create(
+            admin_api, model_id="vendor/byok2", provider="openrouter"
+        )
+        patched = await admin_api.patch(
+            f"/v1/admin/models/{row['id']}", json={"fallback_model": "glm-5.3"}
+        )
+        assert patched.status_code == 422
+
+    async def test_fallback_cannot_name_a_claude_served_model(
+        self, admin_api, isolated_config
+    ):
+        await self._create(
+            admin_api,
+            model_id="paper-claude",
+            provider="anthropic",
+            upstream_model="claude-haiku-5-5",
+        )
+
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-y",
+                "provider": "anthropic",
+                "label": "Y",
+                "fallback_model": "paper-claude",
+            },
+        )
+
+        assert resp.status_code == 422
+        assert "served by Claude" in resp.json()["detail"]
+
+    async def test_claude_models_are_never_byok(self, admin_api, isolated_config):
+        resp = await admin_api.post(
+            "/v1/admin/models",
+            json={
+                "model_id": "paper-z",
+                "provider": "anthropic",
+                "label": "Z",
+                "requires_byok": True,
+            },
+        )
+        assert resp.status_code == 422
+
+    async def test_the_default_moves_to_claude_and_stays_the_default(
+        self, admin_api, isolated_config, db_session
+    ):
+        from sqlalchemy import update
+
+        from app.db.models import LLMModelConfig
+
+        await db_session.execute(
+            update(LLMModelConfig).values(is_provider_default=False)
+        )
+        fast = await self._create(
+            admin_api,
+            model_id="paper-fast-x",
+            provider="opencode",
+            is_provider_default=True,
+        )
+        await self._create(admin_api, model_id="paper-balanced-x", provider="opencode")
+
+        moved = await admin_api.patch(
+            f"/v1/admin/models/{fast['id']}",
+            json={"provider": "anthropic", "upstream_model": "claude-haiku-5-5"},
+        )
+        assert moved.status_code == 200
+        assert moved.json()["is_provider_default"] is True
+        assert isolated_config.default_model_for("opencode") == "paper-fast-x"
+
+        # One default per pool, not per provider: flagging an OpenCode row
+        # clears the Claude one.
+        await self._create(
+            admin_api,
+            model_id="paper-new-default",
+            provider="opencode",
+            is_provider_default=True,
+        )
+        listed = {
+            m["model_id"]: m["is_provider_default"]
+            for m in (await admin_api.get("/v1/admin/models")).json()["models"]
+        }
+        assert listed["paper-fast-x"] is False
+        assert listed["paper-new-default"] is True

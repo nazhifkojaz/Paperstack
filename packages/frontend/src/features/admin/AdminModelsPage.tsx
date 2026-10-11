@@ -9,6 +9,9 @@ import {
     reorderAdminModels,
     updateAdminModel,
     type AdminModel,
+    type AdminModelUpdate,
+    type AppKeyProvider,
+    type ModelProvider,
 } from '@/api/admin';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -109,6 +112,35 @@ function InlineField({
     );
 }
 
+const PROVIDER_NAME: Record<ModelProvider, string> = {
+    opencode: 'OpenCode',
+    anthropic: 'Claude',
+    openrouter: 'OpenRouter',
+};
+
+/**
+ * The catalog is grouped by who pays for a request, not by vendor. OpenCode
+ * and Claude rows are both served on our keys and charged against users'
+ * credits, share one default, and are offered in one order, so they sit in
+ * one table where a row can move from one provider to the other.
+ */
+const SECTIONS = [
+    {
+        key: 'in-house',
+        providers: ['opencode', 'anthropic'] as ModelProvider[],
+        title: 'In-house',
+        blurb: 'Served on our keys: the OpenCode Go plan or the Claude API credits. Users pick the name; each row says which model answers and which OpenCode model takes over when it can’t. Credits are what a request costs them.',
+        empty: 'No in-house models yet. Add one to make it selectable.',
+    },
+    {
+        key: 'openrouter',
+        providers: ['openrouter'] as ModelProvider[],
+        title: 'OpenRouter',
+        blurb: 'Served with each user’s own key. Never counts against credits.',
+        empty: 'No OpenRouter models yet. Add one to make it selectable.',
+    },
+] as const;
+
 function useModelMutation(onDone: () => void) {
     const queryClient = useQueryClient();
     return (label: string) => ({
@@ -126,10 +158,12 @@ function useModelMutation(onDone: () => void) {
 export function AdminModelsPage() {
     const [adding, setAdding] = useState(false);
     const [pendingDelete, setPendingDelete] = useState<AdminModel | null>(null);
+    const [moving, setMoving] = useState<AdminModel | null>(null);
     const handlers = useModelMutation(() => {
         setAdding(false);
         setPendingDelete(null);
     });
+    const queryClient = useQueryClient();
 
     const { data, isPending, isError, refetch } = useQuery({
         queryKey: ['admin', 'models'],
@@ -137,9 +171,20 @@ export function AdminModelsPage() {
     });
 
     const update = useMutation({
-        mutationFn: ({ id, ...patch }: { id: string } & Partial<AdminModel>) =>
+        mutationFn: ({ id, ...patch }: { id: string } & AdminModelUpdate) =>
             updateAdminModel(id, patch),
         ...handlers('Model updated'),
+    });
+    // Its own mutation so the toast can name the move, the way the button did.
+    const moveProvider = useMutation({
+        mutationFn: ({ id, ...patch }: { id: string } & AdminModelUpdate) =>
+            updateAdminModel(id, patch),
+        onSuccess: (_row, vars) => {
+            queryClient.invalidateQueries({ queryKey: ['admin'] });
+            toast.success(`Moved to ${PROVIDER_NAME[vars.provider ?? 'opencode']}`);
+            setMoving(null);
+        },
+        onError: (err: Error) => toast.error(err.message),
     });
     const reorder = useMutation({
         mutationFn: reorderAdminModels,
@@ -151,8 +196,15 @@ export function AdminModelsPage() {
     });
 
     const models = data ?? [];
-    const byProvider = (p: AdminModel['provider']) =>
-        models.filter((m) => m.provider === p).sort((a, b) => a.sort_order - b.sort_order);
+    const countOf = (p: ModelProvider) => models.filter((m) => m.provider === p).length;
+    // Rows that moved between OpenCode and Claude can share a sort_order;
+    // the model id breaks the tie so the order never shuffles on refetch.
+    const inSection = (providers: readonly ModelProvider[]) =>
+        models
+            .filter((m) => providers.includes(m.provider))
+            .sort(
+                (a, b) => a.sort_order - b.sort_order || a.model_id.localeCompare(b.model_id),
+            );
 
     function move(list: AdminModel[], index: number, direction: -1 | 1) {
         const next = [...list];
@@ -169,7 +221,7 @@ export function AdminModelsPage() {
                 lede="The catalog people choose from. Changes take effect on the next request — there is no deploy step."
                 count={
                     models.length
-                        ? `${models.length} in catalog · ${byProvider('opencode').length} OpenCode · ${byProvider('openrouter').length} OpenRouter`
+                        ? `${models.length} in catalog · ${countOf('opencode')} OpenCode · ${countOf('anthropic')} Claude · ${countOf('openrouter')} OpenRouter`
                         : undefined
                 }
                 actions={
@@ -185,41 +237,37 @@ export function AdminModelsPage() {
 
             {!isPending &&
                 !isError &&
-                (['opencode', 'openrouter'] as const).map((provider) => {
-                    const list = byProvider(provider);
+                SECTIONS.map((section) => {
+                    const list = inSection(section.providers);
+                    const inHouse = section.key === 'in-house';
                     return (
-                        <section key={provider} className="space-y-3">
+                        <section key={section.key} className="space-y-3">
                             <div className="flex items-baseline gap-3">
-                                <h2 className="admin-eyebrow text-foreground">
-                                    {provider === 'opencode' ? 'OpenCode Go' : 'OpenRouter'}
+                                <h2 className="admin-eyebrow shrink-0 text-foreground">
+                                    {section.title}
                                 </h2>
                                 <p className="text-xs text-[hsl(var(--admin-quiet))]">
-                                    {provider === 'opencode'
-                                        ? 'Served on the in-house subscription. Users pick the name; “sent upstream” is what the provider actually gets, and credits are what a request costs them.'
-                                        : 'Served with each user’s own key. Never counts against credits.'}
+                                    {section.blurb}
                                 </p>
                             </div>
 
                             {list.length === 0 ? (
-                                <Empty>
-                                    No {provider === 'opencode' ? 'OpenCode' : 'OpenRouter'} models
-                                    yet. Add one to make it selectable.
-                                </Empty>
+                                <Empty>{section.empty}</Empty>
                             ) : (
                                 <Grid>
                                     <table className="w-full border-collapse text-sm">
                                         <GridHead>
                                             <tr>
                                                 <Th className="w-16">Order</Th>
-                                                <Th>Model</Th>
-                                                {provider === 'opencode' && (
-                                                    <Th className="w-48">Sent upstream</Th>
-                                                )}
+                                                <Th className="min-w-52">Model</Th>
+                                                {inHouse && <Th className="w-68">Served by</Th>}
                                                 <Th className="w-24">Credits</Th>
-                                                <Th className="w-40">Availability</Th>
-                                                <Th className="w-28">Enabled</Th>
+                                                <Th className="w-28 whitespace-nowrap">
+                                                    {inHouse ? 'Paid only' : 'Availability'}
+                                                </Th>
+                                                <Th className="w-24">Enabled</Th>
                                                 <Th className="w-28">Default</Th>
-                                                <Th className="w-28">Tools</Th>
+                                                <Th className="w-20">Tools</Th>
                                                 <Th className="w-14" />
                                             </tr>
                                         </GridHead>
@@ -262,21 +310,64 @@ export function AdminModelsPage() {
                                                             {model.description && ` — ${model.description}`}
                                                         </span>
                                                     </Td>
-                                                    {provider === 'opencode' && (
-                                                        <Td>
-                                                            <InlineField
-                                                                key={model.upstream_model ?? ''}
-                                                                label={`Upstream model for ${model.label}`}
-                                                                value={model.upstream_model ?? ''}
-                                                                placeholder={model.model_id}
-                                                                onCommit={(next) =>
-                                                                    update.mutate({
-                                                                        id: model.id,
-                                                                        upstream_model: next || null,
-                                                                    })
-                                                                }
-                                                            />
-                                                        </Td>
+                                                    {inHouse && (
+                                                        <>
+                                                            <Td>
+                                                                {/* A floor, not a hint: in auto table layout the
+                                                                    column would otherwise give up its width and crush
+                                                                    both ids. Below it the grid scrolls instead. */}
+                                                                <div className="min-w-64">
+                                                                    <div className="flex items-baseline gap-2 whitespace-nowrap">
+                                                                        <span className="text-xs font-medium text-foreground">
+                                                                            {PROVIDER_NAME[model.provider]}
+                                                                        </span>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => setMoving(model)}
+                                                                            className="text-xs text-[hsl(var(--admin-quiet))] underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                                                        >
+                                                                            Move to{' '}
+                                                                            {model.provider === 'anthropic'
+                                                                                ? 'OpenCode'
+                                                                                : 'Claude'}
+                                                                        </button>
+                                                                    </div>
+                                                                    {/* The serving chain: who answers, then who takes over. */}
+                                                                    <div className="mt-1.5 grid grid-cols-[3.75rem_1fr] items-center gap-x-2 gap-y-1">
+                                                                        <span className="text-xs text-[hsl(var(--admin-quiet))]">
+                                                                            Model
+                                                                        </span>
+                                                                        <InlineField
+                                                                            key={model.upstream_model ?? ''}
+                                                                            label={`Upstream model for ${model.label}`}
+                                                                            value={model.upstream_model ?? ''}
+                                                                            placeholder={model.model_id}
+                                                                            onCommit={(next) =>
+                                                                                update.mutate({
+                                                                                    id: model.id,
+                                                                                    upstream_model: next || null,
+                                                                                })
+                                                                            }
+                                                                        />
+                                                                        <span className="text-xs text-[hsl(var(--admin-quiet))]">
+                                                                            Fallback
+                                                                        </span>
+                                                                        <InlineField
+                                                                            key={model.fallback_model ?? ''}
+                                                                            label={`Fallback model for ${model.label}`}
+                                                                            value={model.fallback_model ?? ''}
+                                                                            placeholder="Global fallback"
+                                                                            onCommit={(next) =>
+                                                                                update.mutate({
+                                                                                    id: model.id,
+                                                                                    fallback_model: next || null,
+                                                                                })
+                                                                            }
+                                                                        />
+                                                                    </div>
+                                                                </div>
+                                                            </Td>
+                                                        </>
                                                     )}
                                                     <Td>
                                                         {model.requires_byok ? (
@@ -308,23 +399,20 @@ export function AdminModelsPage() {
                                                         )}
                                                     </Td>
                                                     <Td>
-                                                        <div className="flex flex-wrap gap-1">
-                                                            {model.requires_byok ? (
-                                                                <Chip tone="muted">Own key</Chip>
-                                                            ) : (
-                                                                <Chip
-                                                                    tone={
-                                                                        model.min_tier === 'paid'
-                                                                            ? 'signal'
-                                                                            : 'neutral'
-                                                                    }
-                                                                >
-                                                                    {model.min_tier === 'paid'
-                                                                        ? 'Paid only'
-                                                                        : 'All tiers'}
-                                                                </Chip>
-                                                            )}
-                                                        </div>
+                                                        {model.requires_byok ? (
+                                                            <Chip tone="muted">Own key</Chip>
+                                                        ) : (
+                                                            <Switch
+                                                                checked={model.min_tier === 'paid'}
+                                                                aria-label={`Paid tier only for ${model.label}`}
+                                                                onCheckedChange={(paid) =>
+                                                                    update.mutate({
+                                                                        id: model.id,
+                                                                        min_tier: paid ? 'paid' : 'free',
+                                                                    })
+                                                                }
+                                                            />
+                                                        )}
                                                     </Td>
                                                     <Td>
                                                         <Switch
@@ -339,7 +427,7 @@ export function AdminModelsPage() {
                                                         {model.is_provider_default ? (
                                                             <Chip
                                                                 tone={
-                                                                    provider === 'openrouter' &&
+                                                                    model.provider === 'openrouter' &&
                                                                     !model.model_id.endsWith(':free')
                                                                         ? 'signal'
                                                                         : 'neutral'
@@ -360,7 +448,7 @@ export function AdminModelsPage() {
                                                                         is_provider_default: true,
                                                                     })
                                                                 }
-                                                                className="text-xs text-[hsl(var(--admin-quiet))] underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                                                className="whitespace-nowrap text-xs text-[hsl(var(--admin-quiet))] underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                                                             >
                                                                 Make default
                                                             </button>
@@ -396,7 +484,7 @@ export function AdminModelsPage() {
                                 </Grid>
                             )}
 
-                            {provider === 'openrouter' && (
+                            {section.key === 'openrouter' && (
                                 <p className="text-xs text-[hsl(var(--admin-quiet))]">
                                     With no default flagged, OpenRouter falls back to a{' '}
                                     <Mono>:free</Mono> slug that isn’t in this list. Flagging a
@@ -412,6 +500,15 @@ export function AdminModelsPage() {
                 onOpenChange={setAdding}
                 onSubmit={(values) => createAdminModel(values)}
                 handlers={handlers('Model added')}
+            />
+
+            {/* Keyed by row so each open starts from that row's values. */}
+            <MoveProviderDialog
+                key={moving?.id ?? 'closed'}
+                model={moving}
+                pending={moveProvider.isPending}
+                onClose={() => setMoving(null)}
+                onMove={(patch) => moving && moveProvider.mutate({ id: moving.id, ...patch })}
             />
 
             <Dialog
@@ -452,6 +549,112 @@ export function AdminModelsPage() {
     );
 }
 
+/**
+ * Moves an in-house model between OpenCode and Claude.
+ *
+ * A dialog rather than a select in the row, because the move is only safe
+ * as one edit: switching the provider while the old upstream id is still in
+ * place would send an OpenCode id to Claude (or the reverse) until someone
+ * fixed the next field. Users keep the name they picked either way.
+ *
+ * Moving to Claude prefills the fallback with the model the row serves
+ * today, which is almost always the right answer: when the Claude credits
+ * run out, people get the model they had before. Moving back prefills the
+ * OpenCode model from that same fallback.
+ */
+function MoveProviderDialog({
+    model,
+    pending,
+    onClose,
+    onMove,
+}: {
+    model: AdminModel | null;
+    pending: boolean;
+    onClose: () => void;
+    onMove: (patch: {
+        provider: AppKeyProvider;
+        upstream_model: string;
+        fallback_model: string | null;
+    }) => void;
+}) {
+    const toClaude = model?.provider !== 'anthropic';
+    const target: AppKeyProvider = toClaude ? 'anthropic' : 'opencode';
+    const [upstream, setUpstream] = useState(toClaude ? '' : (model?.fallback_model ?? ''));
+    const [fallback, setFallback] = useState(
+        toClaude ? (model?.upstream_model ?? model?.model_id ?? '') : '',
+    );
+    const destination = PROVIDER_NAME[target];
+
+    return (
+        <Dialog open={model !== null} onOpenChange={(open) => !open && onClose()}>
+            <DialogContent className="sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>
+                        Move {model?.label} to {destination}
+                    </DialogTitle>
+                    <DialogDescription>
+                        {toClaude
+                            ? 'Claude answers on the Max plan’s monthly API credits. When they run out, or Claude can’t answer, the fallback model takes over and users don’t see an error.'
+                            : 'OpenCode answers on the Go plan from the next request.'}
+                    </DialogDescription>
+                </DialogHeader>
+
+                <form
+                    className="space-y-4"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        onMove({
+                            provider: target,
+                            upstream_model: upstream.trim(),
+                            fallback_model: fallback.trim() || null,
+                        });
+                    }}
+                >
+                    <div className="space-y-1.5">
+                        <Label htmlFor="move-upstream">{destination} model</Label>
+                        <Input
+                            id="move-upstream"
+                            required
+                            value={upstream}
+                            onChange={(e) => setUpstream(e.target.value)}
+                            placeholder={toClaude ? 'claude-haiku-5-5' : 'deepseek-v4-flash'}
+                            className="admin-mono"
+                        />
+                        <p className="text-xs text-[hsl(var(--admin-quiet))]">
+                            Sent upstream exactly as written. People keep seeing “{model?.label}”.
+                        </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="move-fallback">Falls back to</Label>
+                        <Input
+                            id="move-fallback"
+                            value={fallback}
+                            onChange={(e) => setFallback(e.target.value)}
+                            placeholder="Global fallback"
+                            className="admin-mono"
+                        />
+                        <p className="text-xs text-[hsl(var(--admin-quiet))]">
+                            {toClaude
+                                ? 'An OpenCode model. Prefilled with the one it serves today.'
+                                : 'An OpenCode model, for when the one above can’t answer. Leave it blank to use the global fallback.'}
+                        </p>
+                    </div>
+
+                    <DialogFooter>
+                        <Button type="button" variant="ghost" onClick={onClose}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" disabled={!upstream.trim() || pending}>
+                            {pending ? 'Moving…' : `Move to ${destination}`}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 function AddModelDialog({
     open,
     onOpenChange,
@@ -465,8 +668,12 @@ function AddModelDialog({
 }) {
     const [modelId, setModelId] = useState('');
     const [upstreamModel, setUpstreamModel] = useState('');
+    const [fallbackModel, setFallbackModel] = useState('');
     const [creditMultiplier, setCreditMultiplier] = useState('1');
-    const [provider, setProvider] = useState<AdminModel['provider']>('opencode');
+    const [provider, setProvider] = useState<ModelProvider>('opencode');
+    // OpenCode and Claude are both served on our keys: branded names,
+    // fallbacks, credits and tiers apply to either.
+    const appKey = provider !== 'openrouter';
     const [label, setLabel] = useState('');
     const [description, setDescription] = useState('');
     const [paidOnly, setPaidOnly] = useState(false);
@@ -476,6 +683,7 @@ function AddModelDialog({
     function reset() {
         setModelId('');
         setUpstreamModel('');
+        setFallbackModel('');
         setCreditMultiplier('1');
         setLabel('');
         setDescription('');
@@ -511,9 +719,9 @@ function AddModelDialog({
                         create.mutate({
                             model_id: modelId.trim(),
                             upstream_model:
-                                provider === 'opencode' && upstreamModel.trim()
-                                    ? upstreamModel.trim()
-                                    : null,
+                                appKey && upstreamModel.trim() ? upstreamModel.trim() : null,
+                            fallback_model:
+                                appKey && fallbackModel.trim() ? fallbackModel.trim() : null,
                             provider,
                             label: label.trim() || modelId.trim(),
                             description: description.trim(),
@@ -527,7 +735,7 @@ function AddModelDialog({
                         <Label htmlFor="provider">Served by</Label>
                         <Select
                             value={provider}
-                            onValueChange={(v) => setProvider(v as AdminModel['provider'])}
+                            onValueChange={(v) => setProvider(v as ModelProvider)}
                         >
                             <SelectTrigger id="provider">
                                 <SelectValue />
@@ -535,6 +743,9 @@ function AddModelDialog({
                             <SelectContent>
                                 <SelectItem value="opencode">
                                     OpenCode Go — in-house key, uses quota
+                                </SelectItem>
+                                <SelectItem value="anthropic">
+                                    Claude — Max plan API credits, uses quota
                                 </SelectItem>
                                 <SelectItem value="openrouter">
                                     OpenRouter — user’s own key
@@ -550,29 +761,48 @@ function AddModelDialog({
                             required
                             value={modelId}
                             onChange={(e) => setModelId(e.target.value)}
-                            placeholder={provider === 'opencode' ? 'paper-fast' : 'vendor/model-name'}
+                            placeholder={appKey ? 'paper-fast' : 'vendor/model-name'}
                             className="admin-mono"
                         />
                         <p className="text-xs text-[hsl(var(--admin-quiet))]">
-                            {provider === 'opencode'
+                            {appKey
                                 ? 'What users select and what their saved preference stores. Leave “sent upstream” blank to send this id to the provider unchanged.'
                                 : 'Exactly as the provider spells it. This is what gets sent upstream.'}
                         </p>
                     </div>
 
-                    {provider === 'opencode' && (
+                    {appKey && (
                         <div className="space-y-1.5">
                             <Label htmlFor="upstream-model">Sent upstream</Label>
                             <Input
                                 id="upstream-model"
                                 value={upstreamModel}
                                 onChange={(e) => setUpstreamModel(e.target.value)}
-                                placeholder="deepseek-v4-flash"
+                                placeholder={
+                                    provider === 'anthropic' ? 'claude-haiku-5-5' : 'deepseek-v4-flash'
+                                }
                                 className="admin-mono"
                             />
                             <p className="text-xs text-[hsl(var(--admin-quiet))]">
                                 Optional. Set it to publish a branded name, then re-point it later
                                 without touching anyone’s saved preference.
+                            </p>
+                        </div>
+                    )}
+
+                    {appKey && (
+                        <div className="space-y-1.5">
+                            <Label htmlFor="fallback-model">Falls back to</Label>
+                            <Input
+                                id="fallback-model"
+                                value={fallbackModel}
+                                onChange={(e) => setFallbackModel(e.target.value)}
+                                placeholder="Global fallback"
+                                className="admin-mono"
+                            />
+                            <p className="text-xs text-[hsl(var(--admin-quiet))]">
+                                Optional. The OpenCode model that answers when this one’s provider
+                                can’t{provider === 'anthropic' ? ', including when the Claude credits run out' : ''}.
                             </p>
                         </div>
                     )}
@@ -597,7 +827,7 @@ function AddModelDialog({
                         />
                     </div>
 
-                    {provider === 'opencode' && (
+                    {appKey && (
                         <div className="space-y-1.5">
                             <Label htmlFor="credit-multiplier">Credits per request</Label>
                             <Input
@@ -616,7 +846,7 @@ function AddModelDialog({
                         </div>
                     )}
 
-                    {provider === 'opencode' && (
+                    {appKey && (
                         <div className="flex items-start justify-between gap-4 border border-[hsl(var(--admin-rule))] px-3 py-2.5">
                             <div>
                                 <Label htmlFor="paid-only" className="text-sm">

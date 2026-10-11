@@ -19,6 +19,9 @@ class AdminModelResponse(BaseModel):
     model_id: str
     # Provider-side id actually sent; None means model_id is used as-is.
     upstream_model: Optional[str] = None
+    # OpenCode model retried when this one's provider fails; None means the
+    # global OPENCODE_FALLBACK_MODEL. App-key rows only.
+    fallback_model: Optional[str] = None
     provider: str
     label: str
     description: str
@@ -43,11 +46,16 @@ class AdminModelListResponse(BaseModel):
 # a numeric overflow — neither of which the routes can report usefully.
 _MULTIPLIER_BOUNDS = {"ge": 0.01, "le": 9999.99}
 
+# Providers served on our keys — the ones that resolve an upstream alias and
+# can fall back to OpenCode. Mirrors config_service.APP_KEY_PROVIDERS.
+_APP_KEY_PROVIDERS = ("opencode", "anthropic")
+
 
 class AdminModelCreate(BaseModel):
     model_id: str = Field(min_length=1, max_length=128)
     upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
-    provider: Literal["opencode", "openrouter"]
+    fallback_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    provider: Literal["opencode", "openrouter", "anthropic"]
     label: str = Field(min_length=1, max_length=128)
     description: str = ""
     requires_byok: bool = False
@@ -60,21 +68,39 @@ class AdminModelCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     @model_validator(mode="after")
-    def _upstream_only_for_opencode(self) -> "AdminModelCreate":
-        if self.upstream_model is not None and self.provider != "opencode":
+    def _app_key_fields_only_for_app_key_providers(self) -> "AdminModelCreate":
+        if self.provider in _APP_KEY_PROVIDERS:
+            if self.provider == "anthropic" and self.requires_byok:
+                raise ValueError("Claude models are served on our key, never BYOK")
+            return self
+        if self.upstream_model is not None:
             raise ValueError(
-                "upstream_model is only resolved for OpenCode models; on "
+                "upstream_model is only resolved for app-key models; on "
                 f"'{self.provider}' the model_id is sent to the provider as-is"
+            )
+        if self.fallback_model is not None:
+            raise ValueError(
+                f"fallback_model only applies to app-key models, not '{self.provider}'"
             )
         return self
 
 
+# Fields where an explicit null is a value rather than an omission.
+_NULLABLE_UPDATE_FIELDS = frozenset({"upstream_model", "fallback_model"})
+
+
 class AdminModelUpdate(BaseModel):
-    # upstream_model is the one field where null is a value rather than an
-    # omission: absent leaves it alone, an explicit null clears the alias so
-    # model_id goes upstream as-is. Every other column here is NOT NULL — see
-    # _reject_null_clears.
+    # upstream_model and fallback_model are the fields where null is a value
+    # rather than an omission: absent leaves them alone, an explicit null
+    # clears the alias (model_id goes upstream as-is) or the fallback (the
+    # global OPENCODE_FALLBACK_MODEL applies). Every other column here is
+    # NOT NULL — see _reject_null_clears.
     upstream_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    fallback_model: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    # Only within the app-key pool: moving a row between OpenCode and Claude is
+    # the same kind of edit as re-pointing its upstream. Moving it to or from
+    # OpenRouter would change who pays, so it is not offered.
+    provider: Optional[Literal["opencode", "anthropic"]] = None
     label: Optional[str] = Field(default=None, min_length=1, max_length=128)
     description: Optional[str] = None
     requires_byok: Optional[bool] = None
@@ -89,7 +115,7 @@ class AdminModelUpdate(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _reject_null_clears(cls, data: Any) -> Any:
-        """Only ``upstream_model`` can be cleared by sending null.
+        """Only ``upstream_model`` and ``fallback_model`` can be cleared by null.
 
         Every other field maps to a NOT NULL column, so an explicit null gets
         as far as the commit before failing — after the audit entry is written
@@ -101,7 +127,9 @@ class AdminModelUpdate(BaseModel):
         nulled = sorted(
             key
             for key, value in data.items()
-            if value is None and key != "upstream_model" and key in cls.model_fields
+            if value is None
+            and key not in _NULLABLE_UPDATE_FIELDS
+            and key in cls.model_fields
         )
         if nulled:
             raise ValueError(f"null is not a valid value for: {', '.join(nulled)}")

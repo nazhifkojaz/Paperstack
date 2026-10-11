@@ -3,12 +3,22 @@ import type { UserRole, UserTier } from '@/types/user'
 
 // --- models ---------------------------------------------------------------
 
+export type ModelProvider = 'opencode' | 'anthropic' | 'openrouter'
+/** Served on our keys. A row can move between these from the console. */
+export type AppKeyProvider = Exclude<ModelProvider, 'openrouter'>
+
 export interface AdminModel {
     id: string
     model_id: string
     /** Provider-side id actually sent. Null means model_id goes upstream as-is. */
     upstream_model: string | null
-    provider: 'opencode' | 'openrouter'
+    /**
+     * OpenCode model that answers when this one's provider can't (Claude's
+     * monthly credits running out, an outage). Null means the global fallback.
+     * App-key rows only.
+     */
+    fallback_model: string | null
+    provider: ModelProvider
     label: string
     description: string
     requires_byok: boolean
@@ -22,7 +32,10 @@ export interface AdminModel {
 }
 
 export type AdminModelCreate = Omit<AdminModel, 'id'>
-export type AdminModelUpdate = Partial<Omit<AdminModel, 'id' | 'model_id' | 'provider'>>
+export type AdminModelUpdate = Partial<Omit<AdminModel, 'id' | 'model_id' | 'provider'>> & {
+    /** Only within the app-key pool; the API refuses moves to or from OpenRouter. */
+    provider?: AppKeyProvider
+}
 
 export async function fetchAdminModels(): Promise<AdminModel[]> {
     const res = await apiFetch<{ models: AdminModel[] }>('/admin/models')

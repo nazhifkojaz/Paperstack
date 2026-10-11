@@ -31,9 +31,30 @@ from app.schemas.admin import (
     AdminModelUpdate,
 )
 from app.services.audit_service import model_snapshot, record_admin_action
-from app.services.config_service import config_service
+from app.services.config_service import (
+    APP_KEY_PROVIDERS,
+    config_service,
+    pool_providers,
+)
 
 router = APIRouter()
+
+
+def _check_fallback_target(fallback_model: str | None) -> None:
+    """Refuse a fallback that names a Claude-served catalog id.
+
+    The fallback is sent to OpenCode as a raw upstream id. A catalog id that
+    resolves to a Claude model would go to OpenCode as that Claude id and fail,
+    leaving the alias with no fallback at exactly the moment it needs one.
+    """
+    if fallback_model and config_service.provider_for(fallback_model) == "anthropic":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"fallback_model '{fallback_model}' is served by Claude; name an "
+                "OpenCode model so the fallback still works when Claude cannot"
+            ),
+        )
 
 
 async def _get_or_404(db: AsyncSession, model_uuid: uuid.UUID) -> LLMModelConfig:
@@ -48,11 +69,15 @@ async def _get_or_404(db: AsyncSession, model_uuid: uuid.UUID) -> LLMModelConfig
 async def _clear_other_defaults(
     db: AsyncSession, provider: str, keep_id: uuid.UUID | None
 ) -> None:
-    """Enforce at most one default per provider, inside the caller's transaction."""
+    """Enforce at most one default per key pool, inside the caller's transaction.
+
+    OpenCode and Claude rows share one default — the app-key default — so a
+    Claude row flagged default clears an OpenCode one and vice versa.
+    """
     stmt = (
         update(LLMModelConfig)
         .where(
-            LLMModelConfig.provider == provider,
+            LLMModelConfig.provider.in_(pool_providers(provider)),
             LLMModelConfig.is_provider_default.is_(True),
         )
         .values(is_provider_default=False)
@@ -77,25 +102,26 @@ async def _assert_not_last_default(
     remaining = (
         await db.execute(
             select(LLMModelConfig.id).where(
-                LLMModelConfig.provider == row.provider,
+                LLMModelConfig.provider.in_(pool_providers(row.provider)),
                 LLMModelConfig.id != row.id,
                 LLMModelConfig.enabled.is_(True),
             )
         )
     ).first()
+    pool = "app-key" if row.provider in APP_KEY_PROVIDERS else f"'{row.provider}'"
     if remaining is None:
         raise HTTPException(
             status_code=400,
             detail=(
-                f"Cannot {action} the only enabled model for provider "
-                f"'{row.provider}'. Add or enable a replacement first."
+                f"Cannot {action} the only enabled {pool} model. "
+                "Add or enable a replacement first."
             ),
         )
     raise HTTPException(
         status_code=400,
         detail=(
-            f"Cannot {action} '{row.model_id}' while it is the default for "
-            f"'{row.provider}'. Flag another model as the provider default first."
+            f"Cannot {action} '{row.model_id}' while it is the {pool} default. "
+            "Flag another model as the provider default first."
         ),
     )
 
@@ -136,6 +162,7 @@ async def create_model(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
+    _check_fallback_target(data.fallback_model)
     row = LLMModelConfig(**data.model_dump())
     db.add(row)
 
@@ -232,18 +259,34 @@ async def update_model(
     before = model_snapshot(row)
     updates = data.model_dump(exclude_unset=True)
 
-    # The provider is not updatable, so the create-side validator cannot see
-    # this case. Only resolve_opencode_model consults upstream_model, so on any
-    # other provider it would be stored, audited, and shown as configured while
-    # the branded id went to the provider raw.
-    if updates.get("upstream_model") is not None and row.provider != "opencode":
+    # A provider change is only offered inside the app-key pool (the schema
+    # limits the target; this limits the source): moving a row between
+    # OpenCode and Claude is a re-point, moving it to or from OpenRouter would
+    # change who pays for it.
+    if "provider" in updates and row.provider not in APP_KEY_PROVIDERS:
         raise HTTPException(
             status_code=422,
             detail=(
-                "upstream_model is only resolved for OpenCode models; "
-                f"'{row.model_id}' is on provider '{row.provider}'"
+                f"'{row.model_id}' is on provider '{row.provider}'; only app-key "
+                "models can move between OpenCode and Claude"
             ),
         )
+    provider = updates.get("provider", row.provider)
+
+    # The create-side validator cannot see these, because the provider may come
+    # from the row. Only app-key routing consults upstream_model and
+    # fallback_model, so on OpenRouter they would be stored, audited, and shown
+    # as configured while the branded id went to the provider raw.
+    for field in ("upstream_model", "fallback_model"):
+        if updates.get(field) is not None and provider not in APP_KEY_PROVIDERS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"{field} only applies to app-key models; "
+                    f"'{row.model_id}' is on provider '{provider}'"
+                ),
+            )
+    _check_fallback_target(updates.get("fallback_model"))
 
     if updates.get("enabled") is False:
         await _assert_not_last_default(db, row, action="disable")
