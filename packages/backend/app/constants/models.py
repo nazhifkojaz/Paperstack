@@ -111,8 +111,8 @@ FALLBACK_OPENCODE_MODELS: list[ModelEntry] = [
 # alias at it would hand users a hard failure with no fallback. Reconsider it
 # (and re-probe supports_tools) if the plan starts granting it.
 #
-# ox-alpha-free is likewise absent from the catalog but still very much in
-# use: it is settings.OPENCODE_FALLBACK_MODEL, the retry target when a
+# deepseek-v4.1-flash is likewise absent from the catalog but still very much
+# in use: it is settings.OPENCODE_FALLBACK_MODEL, the retry target when a
 # primary is capped or down. The retry sends it as a raw upstream id, which
 # needs no catalog row and charges at the default 1.0x multiplier.
 
