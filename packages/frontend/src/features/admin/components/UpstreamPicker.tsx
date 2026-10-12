@@ -4,7 +4,14 @@ import {
     ModelPicker,
     type PickerGroup as ListGroup,
 } from '@/components/model-picker/ModelPicker';
-import { PAID_FROM, PROVIDER_NAME, type PickedModel, type PickerGroup } from '../upstreamModels';
+import {
+    FORMAT_NAME,
+    PAID_FROM,
+    PROVIDER_NAME,
+    formatOf,
+    type PickedModel,
+    type PickerGroup,
+} from '../upstreamModels';
 
 /**
  * The model picker as the console uses it: grouped by provider, ids first.
@@ -41,15 +48,24 @@ export function UpstreamPicker({
                 error: group.error,
                 allowCustom: true,
                 monoCustom: true,
-                options: group.models.map((model) => ({
-                    value: model.id,
-                    primary: model.id,
-                    mono: true,
-                    secondary: model.name,
-                    badge: model.deprecated ? 'Retiring' : null,
-                    badgeTone: 'caution' as const,
-                    disabled: model.unsupported ? 'Doesn’t work over chat yet' : null,
-                })),
+                options: group.models.map((model) => {
+                    const format = formatOf(group, model.id);
+                    return {
+                        value: model.id,
+                        primary: model.id,
+                        mono: true,
+                        secondary: model.name,
+                        // One badge slot: a retirement matters more than how
+                        // the model is spoken to.
+                        badge: model.deprecated
+                            ? 'Retiring'
+                            : format
+                              ? FORMAT_NAME[format]
+                              : null,
+                        badgeTone: model.deprecated ? ('caution' as const) : ('plain' as const),
+                        disabled: model.unsupported ? 'Refused in every format' : null,
+                    };
+                }),
             })),
         [groups],
     );

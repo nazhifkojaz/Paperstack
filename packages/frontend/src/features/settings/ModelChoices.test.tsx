@@ -68,7 +68,7 @@ const SOURCES: SourceGroup[] = [
         connected: true,
         model_count: 2,
         error: null,
-        models: [source('glm-5.3'), source('gpt-6-luna', { unsupported: true })],
+        models: [source('glm-5.3'), source('omen-beta', { unsupported: true })],
     },
     { source: 'opencode-zen', connected: false, model_count: 87, error: null, models: [] },
 ]
@@ -183,7 +183,7 @@ describe('ModelChoices', () => {
         const smart = within(list).getByRole('option', { name: /^PaperSmart/ })
         expect(smart).toHaveAttribute('aria-disabled', 'true')
         expect(smart).toHaveTextContent('Paid plan')
-        const luna = within(list).getByRole('option', { name: /^gpt-6-luna/ })
+        const luna = within(list).getByRole('option', { name: /^omen-beta/ })
         expect(luna).toHaveAttribute('aria-disabled', 'true')
         expect(luna).toHaveTextContent('Doesn’t work here yet')
 

@@ -65,7 +65,13 @@ export interface UpstreamModel {
     deprecated: boolean
     /** OpenRouter only: whether it takes tools. Null where the provider is silent. */
     tools: boolean | null
-    /** OpenCode refused it over /chat/completions; it can't be picked. */
+    /**
+     * OpenCode: the wire format it was found answering in, when it isn't chat.
+     * Paperstack speaks Messages and Responses too, so those still work;
+     * 'none' means it refused all three. Null for chat and other providers.
+     */
+    format: 'messages' | 'responses' | 'none' | null
+    /** Refused in every format Paperstack speaks; it can't be picked. */
     unsupported: boolean
 }
 
@@ -87,15 +93,15 @@ export async function fetchUpstreamModels(provider: ListingProvider): Promise<Up
 }
 
 /**
- * Clear a model OpenCode once refused over /chat/completions, so pickers
- * offer it again. If it still can't be served, the next call learns that.
+ * Forget the format a model was found answering in ("Detect again"). Its next
+ * call speaks chat and, if refused, detects the format afresh.
  */
-export async function allowUnsupportedModel(
+export async function forgetModelFormat(
     source: 'opencode-go' | 'opencode-zen',
     modelId: string,
 ): Promise<void> {
     await apiFetch<void>(
-        `/admin/unsupported-models/${source}/${modelId.split('/').map(encodeURIComponent).join('/')}`,
+        `/admin/model-formats/${source}/${modelId.split('/').map(encodeURIComponent).join('/')}`,
         { method: 'DELETE' },
     )
 }
