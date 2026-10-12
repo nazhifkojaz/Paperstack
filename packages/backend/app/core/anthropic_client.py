@@ -41,12 +41,47 @@ def get_anthropic_client() -> anthropic.AsyncAnthropic | None:
     return _client
 
 
+# OpenCode serves some models over the Messages API too (claude-haiku-5-5 and
+# minimax-m2.7 on Go, every Claude model on Zen). Those calls use the same SDK,
+# pointed at OpenCode with the key in hand: ours or a user's. One base client
+# owns the connection pool; each call gets a copy with its key and base URL,
+# which shares that pool.
+_opencode_base: anthropic.AsyncAnthropic | None = None
+
+
+def get_opencode_messages_client(
+    base_url: str, api_key: str
+) -> anthropic.AsyncAnthropic:
+    """A Messages client for OpenCode at ``base_url``, authenticated as ``api_key``.
+
+    ``base_url`` is the host and plan prefix without ``/v1`` (the SDK appends
+    ``/v1/messages``). The key goes as ``x-api-key``: OpenCode's Messages
+    endpoint refuses a Bearer-only request. No SDK retries: a failure goes
+    straight to LLMService, whose fallback ladder decides what happens next.
+    """
+    global _opencode_base
+    if _opencode_base is None:
+        _opencode_base = anthropic.AsyncAnthropic(
+            api_key="unset",
+            base_url=base_url,
+            max_retries=0,
+            timeout=anthropic.Timeout(
+                settings.HTTP_TIMEOUT_READ,
+                connect=settings.HTTP_TIMEOUT_CONNECT,
+            ),
+        )
+    return _opencode_base.with_options(api_key=api_key, base_url=base_url)
+
+
 async def close_anthropic_client() -> None:
-    """Close the shared client at shutdown; a no-op if none was built."""
-    global _client
-    if _client is not None:
+    """Close the shared clients at shutdown; a no-op for any never built."""
+    global _client, _opencode_base
+    for client, what in ((_client, "Claude"), (_opencode_base, "OpenCode Messages")):
+        if client is None:
+            continue
         try:
-            await _client.close()
+            await client.close()
         except Exception:
-            logger.warning("Closing the Claude client failed", exc_info=True)
-        _client = None
+            logger.warning("Closing the %s client failed", what, exc_info=True)
+    _client = None
+    _opencode_base = None

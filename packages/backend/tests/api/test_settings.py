@@ -232,7 +232,11 @@ class TestModelSources:
                 UpstreamModel("openai/gpt-5.5", "OpenAI: GPT-5.5", tools=True),
                 UpstreamModel("qwen/qwen3.6-plus", "Qwen: Qwen3.6 Plus", tools=False),
             ],
-            "opencode": [UpstreamModel("glm-5.3"), UpstreamModel("claude-haiku-5-5")],
+            "opencode": [
+                UpstreamModel("glm-5.3"),
+                UpstreamModel("claude-haiku-5-5"),
+                UpstreamModel("omen-beta"),
+            ],
             "opencode-zen": [UpstreamModel("deepseek-v4-pro")],
         }
 
@@ -286,17 +290,19 @@ class TestModelSources:
         test_user,
         monkeypatch,
     ) -> None:
-        from app.services.unsupported_models import unsupported_models
+        from app.services.model_formats import model_formats
 
         self._listing(monkeypatch)
         await _connect(db_session, test_user, "openrouter")
         await _connect(db_session, test_user, "opencode", plans=["go"])
-        unsupported_models.reset()
-        unsupported_models.record("opencode-go", "claude-haiku-5-5")
+        model_formats.reset()
+        # Served over Messages: pickable. Refused in every format: locked.
+        model_formats.record("opencode-go", "claude-haiku-5-5", "messages")
+        model_formats.record("opencode-go", "omen-beta", "none")
         try:
             resp = await client.get("/v1/settings/model-sources", headers=auth_headers)
         finally:
-            unsupported_models.reset()
+            model_formats.reset()
 
         groups = self._by_source(resp)
         openrouter = {m["id"]: m for m in groups["openrouter"]["models"]}
@@ -304,8 +310,11 @@ class TestModelSources:
         assert openrouter["openai/gpt-5.5"]["label"] == "OpenAI: GPT-5.5"
         assert openrouter["openai/gpt-5.5"]["tools"] is True
         go = {m["id"]: m for m in groups["opencode-go"]["models"]}
-        assert go["claude-haiku-5-5"]["unsupported"] is True
+        assert go["claude-haiku-5-5"]["unsupported"] is False
+        assert go["omen-beta"]["unsupported"] is True
         assert go["glm-5.3"]["unsupported"] is False
+        # The format is ours to know; users see only whether they can pick it.
+        assert "format" not in go["claude-haiku-5-5"]
         # The key reaches Go only.
         assert groups["opencode-zen"]["connected"] is False
 
@@ -318,15 +327,16 @@ class TestModelSources:
 class TestLLMPreferences:
     """GET/PATCH /settings/llm-preferences: one pick per task, with its source."""
 
-    async def test_defaults_to_paperstack(
+    async def test_defaults_to_paperfast(
         self, client: AsyncClient, auth_headers: dict
     ) -> None:
+        """No pick on file reads back as the default model, never as unset."""
         resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
 
         assert resp.status_code == 200
         assert resp.json() == {
-            "conversation": {"source": "paperstack", "model": None},
-            "analysis": {"source": "paperstack", "model": None},
+            "conversation": {"source": "paperstack", "model": "paper-fast"},
+            "analysis": {"source": "paperstack", "model": "paper-fast"},
         }
 
     async def test_paperstack_models_need_no_key(
@@ -370,7 +380,7 @@ class TestLLMPreferences:
     ) -> None:
         await client.patch(
             "/v1/settings/llm-preferences",
-            json={"conversation": {"source": "paperstack", "model": "paper-fast"}},
+            json={"conversation": {"source": "paperstack", "model": "paper-smart"}},
             headers=auth_headers,
         )
         resp = await client.patch(
@@ -379,7 +389,42 @@ class TestLLMPreferences:
             headers=auth_headers,
         )
 
-        assert resp.json()["conversation"] == {"source": "paperstack", "model": None}
+        assert resp.json()["conversation"] == {
+            "source": "paperstack",
+            "model": "paper-fast",
+        }
+
+    async def test_an_unset_pick_follows_the_default_in_admin(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        monkeypatch,
+    ) -> None:
+        """Nothing is written for an unset pick, so a new default reaches it."""
+        from app.db.models import LLMModelConfig
+        from app.services.config_service import ConfigService
+        from app.api.routes import settings as settings_routes
+
+        service = ConfigService()
+        monkeypatch.setattr(settings_routes, "config_service", service)
+        for model_id, is_default in (("paper-fast", False), ("paper-balanced", True)):
+            db_session.add(
+                LLMModelConfig(
+                    model_id=model_id,
+                    provider="opencode",
+                    label=model_id,
+                    description="",
+                    is_provider_default=is_default,
+                )
+            )
+        await db_session.commit()
+        await service.refresh(db_session)
+
+        resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
+
+        assert resp.json()["conversation"]["model"] == "paper-balanced"
+        assert resp.json()["analysis"]["model"] == "paper-balanced"
 
     async def test_any_model_on_a_connected_key(
         self,
@@ -463,11 +508,11 @@ class TestLLMPreferences:
         db_session,
         test_user,
     ) -> None:
-        from app.services.unsupported_models import unsupported_models
+        from app.services.model_formats import model_formats
 
         await _connect(db_session, test_user, "opencode", plans=["go"])
-        unsupported_models.reset()
-        unsupported_models.record("opencode-go", "gpt-6-luna")
+        model_formats.reset()
+        model_formats.record("opencode-go", "gpt-6-luna", "none")
         try:
             resp = await client.patch(
                 "/v1/settings/llm-preferences",
@@ -475,7 +520,7 @@ class TestLLMPreferences:
                 headers=auth_headers,
             )
         finally:
-            unsupported_models.reset()
+            model_formats.reset()
 
         assert resp.status_code == 422
         assert "can't be used here yet" in resp.json()["detail"]
@@ -518,7 +563,7 @@ class TestLLMPreferences:
         test_user,
         monkeypatch,
     ) -> None:
-        """A preference saved before its model went paid-only shows as unset.
+        """A preference saved before its model went paid-only shows the default.
 
         The request path already serves the default for it; the picker should
         say so instead of showing a blank selection.
@@ -529,6 +574,15 @@ class TestLLMPreferences:
 
         service = ConfigService()
         monkeypatch.setattr(settings_routes, "config_service", service)
+        db_session.add(
+            LLMModelConfig(
+                model_id="paper-fast",
+                provider="opencode",
+                label="PaperFast",
+                description="Free",
+                is_provider_default=True,
+            )
+        )
         db_session.add(
             LLMModelConfig(
                 model_id="vendor/premium",
@@ -552,5 +606,8 @@ class TestLLMPreferences:
         resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
 
         assert resp.status_code == 200
-        assert resp.json()["conversation"] == {"source": "paperstack", "model": None}
-        assert resp.json()["analysis"]["model"] is None
+        assert resp.json()["conversation"] == {
+            "source": "paperstack",
+            "model": "paper-fast",
+        }
+        assert resp.json()["analysis"]["model"] == "paper-fast"

@@ -4,8 +4,8 @@ import json
 
 from anthropic.types import Message
 
+from app.services import native_turns
 from app.services.anthropic_adapter import (
-    NATIVE_CONTENT_KEY,
     parse_tool_round,
     replayable_content,
     response_text,
@@ -14,6 +14,14 @@ from app.services.anthropic_adapter import (
     to_anthropic_tools,
     usage_counts,
 )
+
+CLAUDE = {"provider": "anthropic", "model": "claude-sonnet-5-5"}
+
+
+def _claude_turn(native: list[dict], **fields) -> dict:
+    """An assistant turn Claude (direct, Sonnet) produced, native blocks attached."""
+    turn = {"role": "assistant", "content": None, **fields}
+    return native_turns.attach(turn, fmt="messages", items=native, **CLAUDE)
 
 
 def _message(content, stop_reason="end_turn", usage=None):
@@ -38,7 +46,8 @@ class TestToAnthropicMessages:
                 {"role": "user", "content": "hi"},
                 {"role": "assistant", "content": "hello"},
                 {"role": "user", "content": "and?"},
-            ]
+            ],
+            **CLAUDE,
         )
         assert out == [
             {"role": "user", "content": [{"type": "text", "text": "hi"}]},
@@ -70,7 +79,8 @@ class TestToAnthropicMessages:
                 },
                 {"role": "tool", "tool_call_id": "a", "content": "r1"},
                 {"role": "tool", "tool_call_id": "b", "content": "r2"},
-            ]
+            ],
+            **CLAUDE,
         )
         assert out[1] == {
             "role": "assistant",
@@ -97,15 +107,42 @@ class TestToAnthropicMessages:
         out = to_anthropic_messages(
             [
                 {"role": "user", "content": "q"},
-                {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [{"id": "ignored"}],
-                    NATIVE_CONTENT_KEY: native,
-                },
-            ]
+                _claude_turn(native, tool_calls=[{"id": "ignored"}]),
+            ],
+            **CLAUDE,
         )
         assert out[1] == {"role": "assistant", "content": native}
+
+    def test_another_models_native_turn_is_rebuilt_not_replayed(self):
+        # Claude's signed thinking sent to another model — a mid-loop fallback
+        # from Claude direct to a model OpenCode serves over Messages — is a
+        # 400 at best. That target gets the OpenAI-shaped fields as blocks.
+        native = [
+            {"type": "thinking", "thinking": "", "signature": "sig"},
+            {"type": "tool_use", "id": "t1", "name": "search", "input": {"q": "x"}},
+        ]
+        history = [
+            {"role": "user", "content": "q"},
+            _claude_turn(
+                native,
+                tool_calls=[
+                    {
+                        "id": "t1",
+                        "function": {"name": "search", "arguments": '{"q": "x"}'},
+                    }
+                ],
+            ),
+        ]
+        rebuilt = [
+            {"type": "tool_use", "id": "t1", "name": "search", "input": {"q": "x"}}
+        ]
+        for other in (
+            {"provider": "opencode", "model": "minimax-m2.7"},
+            {"provider": "anthropic", "model": "claude-haiku-5-5"},
+            {"provider": "opencode", "model": "claude-sonnet-5-5"},
+        ):
+            out = to_anthropic_messages(history, **other)
+            assert out[1] == {"role": "assistant", "content": rebuilt}, other
 
     def test_text_after_tool_results_joins_their_turn(self):
         out = to_anthropic_messages(
@@ -120,7 +157,8 @@ class TestToAnthropicMessages:
                 },
                 {"role": "tool", "tool_call_id": "a", "content": "r"},
                 {"role": "user", "content": "please verify"},
-            ]
+            ],
+            **CLAUDE,
         )
         assert out[-1]["content"][-1] == {"type": "text", "text": "please verify"}
         assert len(out) == 3
@@ -130,7 +168,8 @@ class TestToAnthropicMessages:
             [
                 {"role": "assistant", "content": "orphaned reply"},
                 {"role": "user", "content": "hi"},
-            ]
+            ],
+            **CLAUDE,
         )
         assert [m["role"] for m in out] == ["user"]
 
@@ -140,7 +179,8 @@ class TestToAnthropicMessages:
                 {"role": "user", "content": "hi"},
                 {"role": "assistant", "content": ""},
                 {"role": "user", "content": ""},
-            ]
+            ],
+            **CLAUDE,
         )
         assert out == [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
 
@@ -157,8 +197,8 @@ class TestToAnthropicMessages:
             },
             {"role": "tool", "tool_call_id": "a", "content": "r"},
         ]
-        assert json.dumps(to_anthropic_messages(history)) == json.dumps(
-            to_anthropic_messages(history)
+        assert json.dumps(to_anthropic_messages(history, **CLAUDE)) == json.dumps(
+            to_anthropic_messages(history, **CLAUDE)
         )
 
 
@@ -211,7 +251,7 @@ class TestResponses:
             ],
             stop_reason="tool_use",
         )
-        parsed = parse_tool_round(message.content)
+        parsed = parse_tool_round(message.content, **CLAUDE)
         assert parsed.text == "Looking."
         assert parsed.tool_calls == [("t1", "search", {"q": "x"})]
         raw = parsed.raw_message
@@ -219,10 +259,17 @@ class TestResponses:
             "name": "search",
             "arguments": '{"q": "x"}',
         }
-        assert raw[NATIVE_CONTENT_KEY][0] == {
+        assert raw[native_turns.NATIVE_KEY]["items"][0] == {
             "type": "thinking",
             "thinking": "",
             "signature": "s",
+        }
+        # Tagged with who produced it, so only that model gets it back.
+        assert {
+            k: v for k, v in raw[native_turns.NATIVE_KEY].items() if k != "items"
+        } == {
+            "format": "messages",
+            **CLAUDE,
         }
 
     def test_blocks_before_a_server_fallback_marker_keep_only_text(self):
@@ -264,8 +311,8 @@ class TestResponses:
 
 def test_strip_private_keys_removes_native_blocks_only():
     plain = {"role": "user", "content": "q"}
-    claude_turn = {"role": "assistant", "content": "a", NATIVE_CONTENT_KEY: []}
+    claude_turn = _claude_turn([], content="a")
     stripped = strip_private_keys([plain, claude_turn])
     assert stripped[0] is plain  # untouched messages are not copied
     assert stripped[1] == {"role": "assistant", "content": "a"}
-    assert NATIVE_CONTENT_KEY in claude_turn  # the loop's history is not mutated
+    assert native_turns.NATIVE_KEY in claude_turn  # the loop's history is not mutated

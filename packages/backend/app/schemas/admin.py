@@ -45,7 +45,11 @@ class UpstreamModelEntry(BaseModel):
     deprecated: bool = False
     # OpenRouter only: whether it takes tools. None where the provider is silent.
     tools: Optional[bool] = None
-    # OpenCode refused it over /chat/completions; see unsupported_models.
+    # OpenCode: the wire format it was found answering in, when not chat
+    # ('messages' or 'responses'); 'none' when it answers in none of them.
+    # Null for chat and for providers that only speak one. See model_formats.
+    format: Optional[Literal["messages", "responses", "none"]] = None
+    # Refused in every format the app speaks (format == 'none').
     unsupported: bool = False
 
 

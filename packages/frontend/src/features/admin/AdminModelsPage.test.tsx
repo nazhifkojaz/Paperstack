@@ -21,7 +21,7 @@ vi.mock('@/api/admin', async (importOriginal) => ({
     fetchUpstreamModels: vi.fn(),
     updateAdminModel: vi.fn(),
     createAdminModel: vi.fn(),
-    allowUnsupportedModel: vi.fn(),
+    forgetModelFormat: vi.fn(),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -69,7 +69,15 @@ const CATALOG: AdminModel[] = [
 ]
 
 function listed(id: string, extra: Partial<UpstreamModel> = {}): UpstreamModel {
-    return { id, name: null, deprecated: false, tools: null, unsupported: false, ...extra }
+    return {
+        id,
+        name: null,
+        deprecated: false,
+        tools: null,
+        format: null,
+        unsupported: false,
+        ...extra,
+    }
 }
 
 const LISTS: Partial<Record<ListingProvider, UpstreamModelList>> = {
@@ -79,8 +87,10 @@ const LISTS: Partial<Record<ListingProvider, UpstreamModelList>> = {
             listed('deepseek-v4-flash'),
             listed('deepseek-v4-pro'),
             listed('glm-5.3'),
-            // OpenCode refused it over chat on our key.
-            listed('gpt-6-luna', { unsupported: true }),
+            // Refused over chat, found answering over Responses: it works.
+            listed('gpt-6-luna', { format: 'responses' }),
+            // Refused in every format Paperstack speaks.
+            listed('omen-beta', { format: 'none', unsupported: true }),
         ],
         error: null,
         // Deliberately absent from the list above: the provider retired it.
@@ -128,8 +138,8 @@ function save(panel: HTMLElement, name = 'Save changes') {
 beforeEach(() => {
     vi.mocked(admin.fetchAdminModels).mockResolvedValue(CATALOG)
     vi.mocked(admin.fetchUpstreamModels).mockImplementation(async (p) => LISTS[p]!)
-    vi.mocked(admin.allowUnsupportedModel).mockReset()
-    vi.mocked(admin.allowUnsupportedModel).mockResolvedValue(undefined)
+    vi.mocked(admin.forgetModelFormat).mockReset()
+    vi.mocked(admin.forgetModelFormat).mockResolvedValue(undefined)
     vi.mocked(admin.updateAdminModel).mockReset()
     vi.mocked(admin.updateAdminModel).mockImplementation(
         async (id, patch) => ({ ...CATALOG.find((m) => m.id === id)!, ...patch }) as AdminModel,
@@ -163,14 +173,14 @@ describe('AdminModelsPage table', () => {
         expect(screen.getByText(/pick those from the provider’s own list/)).toBeInTheDocument()
     })
 
-    it('flags a model OpenCode refused over chat', async () => {
+    it('flags a model OpenCode refused in every format', async () => {
         vi.mocked(admin.fetchAdminModels).mockResolvedValue([
             ...CATALOG,
-            model({ id: 'luna', model_id: 'paper-luna', label: 'PaperLuna', upstream_model: 'gpt-6-luna', sort_order: 2 }),
+            model({ id: 'omen', model_id: 'paper-omen', label: 'PaperOmen', upstream_model: 'omen-beta', sort_order: 2 }),
         ])
         renderPage()
 
-        const row = (await screen.findByText('PaperLuna')).closest('tr')!
+        const row = (await screen.findByText('PaperOmen')).closest('tr')!
         expect(await within(row).findByText('Refused')).toBeInTheDocument()
     })
 })
@@ -311,24 +321,64 @@ describe('AdminModelsPage edit panel', () => {
     })
 })
 
-describe('AdminModelsPage refused models', () => {
-    it('can’t be picked, and can be allowed again from the panel', async () => {
-        vi.mocked(admin.fetchAdminModels).mockResolvedValue([
-            ...CATALOG,
-            model({
-                id: 'luna',
-                model_id: 'paper-luna',
-                label: 'PaperLuna',
-                upstream_model: 'gpt-6-luna',
-                sort_order: 2,
-            }),
-        ])
+const LUNA = model({
+    id: 'luna',
+    model_id: 'paper-luna',
+    label: 'PaperLuna',
+    upstream_model: 'gpt-6-luna',
+    sort_order: 2,
+})
+const OMEN = model({
+    id: 'omen',
+    model_id: 'paper-omen',
+    label: 'PaperOmen',
+    upstream_model: 'omen-beta',
+    sort_order: 3,
+})
+
+describe('AdminModelsPage wire formats', () => {
+    it('tags a model spoken to over another format, quietly', async () => {
+        vi.mocked(admin.fetchAdminModels).mockResolvedValue([...CATALOG, LUNA])
+        renderPage()
+        const row = (await screen.findByText('PaperLuna')).closest('tr')!
+
+        const tag = within(row).getByText('Responses')
+        expect(tag.closest('[title]')).toHaveAttribute(
+            'title',
+            'OpenCode serves this model over OpenAI’s Responses API, not chat.',
+        )
+        expect(within(row).queryByText('Refused')).not.toBeInTheDocument()
+    })
+
+    it('offers a model on another format in the picker, badged', async () => {
         const panel = await edit('PaperBalanced')
 
         fireEvent.click(within(panel).getByRole('combobox', { name: 'Answered by' }))
-        const refused = screen.getByRole('option', { name: /^gpt-6-luna/ })
+        const luna = screen.getByRole('option', { name: /^gpt-6-luna/ })
+        expect(luna).not.toHaveAttribute('aria-disabled', 'true')
+        expect(luna).toHaveTextContent('Responses')
+    })
+
+    it('explains in the panel how a model is spoken to', async () => {
+        vi.mocked(admin.fetchAdminModels).mockResolvedValue([...CATALOG, LUNA])
+        const panel = await edit('PaperLuna')
+
+        expect(
+            within(panel).getByText(/serves this model over OpenAI’s Responses API rather than chat/),
+        ).toBeInTheDocument()
+        expect(within(panel).queryByRole('button', { name: 'Detect again' })).toBeNull()
+    })
+})
+
+describe('AdminModelsPage refused models', () => {
+    it('can’t be picked', async () => {
+        vi.mocked(admin.fetchAdminModels).mockResolvedValue([...CATALOG, OMEN])
+        const panel = await edit('PaperBalanced')
+
+        fireEvent.click(within(panel).getByRole('combobox', { name: 'Answered by' }))
+        const refused = screen.getByRole('option', { name: /^omen-beta/ })
         expect(refused).toHaveAttribute('aria-disabled', 'true')
-        expect(refused).toHaveTextContent('Doesn’t work over chat yet')
+        expect(refused).toHaveTextContent('Refused in every format')
         fireEvent.click(refused)
         // Nothing picked, and the list stays open (so the panel behind it is
         // hidden from the accessibility tree, as a modal picker should be).
@@ -338,24 +388,15 @@ describe('AdminModelsPage refused models', () => {
         ).toHaveTextContent('deepseek-v4-pro')
     })
 
-    it('explains a refused model in the panel and allows it again', async () => {
-        vi.mocked(admin.fetchAdminModels).mockResolvedValue([
-            ...CATALOG,
-            model({
-                id: 'luna',
-                model_id: 'paper-luna',
-                label: 'PaperLuna',
-                upstream_model: 'gpt-6-luna',
-                sort_order: 2,
-            }),
-        ])
-        const panel = await edit('PaperLuna')
+    it('explains a refused model in the panel and detects it again', async () => {
+        vi.mocked(admin.fetchAdminModels).mockResolvedValue([...CATALOG, OMEN])
+        const panel = await edit('PaperOmen')
 
-        expect(within(panel).getByText(/OpenCode refused/)).toBeInTheDocument()
-        fireEvent.click(within(panel).getByRole('button', { name: 'Allow again' }))
+        expect(within(panel).getByText(/in every format/)).toBeInTheDocument()
+        fireEvent.click(within(panel).getByRole('button', { name: 'Detect again' }))
 
         await waitFor(() =>
-            expect(admin.allowUnsupportedModel).toHaveBeenCalledWith('opencode-go', 'gpt-6-luna'),
+            expect(admin.forgetModelFormat).toHaveBeenCalledWith('opencode-go', 'omen-beta'),
         )
     })
 })

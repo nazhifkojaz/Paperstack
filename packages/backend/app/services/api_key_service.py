@@ -29,7 +29,7 @@ from app.services.exceptions import (
     KeyNotConnectedError,
     ModelUnavailableForUser,
 )
-from app.services.unsupported_models import unsupported_models
+from app.services.model_formats import model_formats
 
 
 logger = logging.getLogger(__name__)
@@ -197,7 +197,7 @@ class ApiKeyService:
         row = await self.get_user_key(user.id, KEY_FOR_SOURCE[source], db)
         if row is None:
             raise KeyNotConnectedError(source)
-        if unsupported_models.is_unsupported(source, model):
+        if model_formats.is_unsupported(source, model):
             raise ModelUnavailableForUser(source, model)
         # The plans stored on the key aren't checked here: they were true when
         # the key was last checked, and the provider answers for today. A plan

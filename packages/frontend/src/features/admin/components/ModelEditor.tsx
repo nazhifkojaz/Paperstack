@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-    allowUnsupportedModel,
+    forgetModelFormat,
     createAdminModel,
     updateAdminModel,
     type AdminModel,
@@ -24,11 +24,14 @@ import {
 } from '@/components/ui/sheet';
 import { Eyebrow, Mono } from './AdminPrimitives';
 import {
+    FORMAT_DETAIL,
     PROVIDER_NAME,
+    formatOf,
     listing,
     toGroup,
     useUpstreamModels,
     type PickedModel,
+    type WireFormat,
 } from '../upstreamModels';
 import { UpstreamPicker } from './UpstreamPicker';
 
@@ -261,13 +264,14 @@ function EditorForm({
     const fallbackState = fallback ? listing(fallbackGroup, fallback) : 'unknown';
     const globalState = globalFallback ? listing(fallbackGroup, globalFallback) : 'unknown';
 
-    // "Allow again": clear a model OpenCode refused over chat, then re-read
-    // the list so the picker and this panel stop flagging it.
-    const allow = useMutation({
-        mutationFn: (id: string) => allowUnsupportedModel('opencode-go', id),
+    // "Detect again": forget what OpenCode was found to refuse, then re-read
+    // the list so the picker and this panel stop flagging it. The model's
+    // next call works out its format afresh.
+    const detect = useMutation({
+        mutationFn: (id: string) => forgetModelFormat('opencode-go', id),
         onSuccess: (_void, id) => {
             queryClient.invalidateQueries({ queryKey: ['upstream-models'] });
-            toast.success(`${id} allowed again`);
+            toast.success(`${id} will be detected again on its next call`);
         },
         onError: (err: Error) => toast.error(err.message),
     });
@@ -275,17 +279,27 @@ function EditorForm({
     function refused(id: string) {
         return (
             <Caution>
-                OpenCode refused <Mono className="text-xs">{id}</Mono> over chat, so it can’t
-                answer here.{' '}
+                OpenCode refused <Mono className="text-xs">{id}</Mono> in every format
+                Paperstack speaks, so it can’t answer here.{' '}
                 <button
                     type="button"
-                    disabled={allow.isPending}
-                    onClick={() => allow.mutate(id)}
+                    disabled={detect.isPending}
+                    onClick={() => detect.mutate(id)}
                     className="underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
-                    Allow again
+                    Detect again
                 </button>
             </Caution>
+        );
+    }
+
+    function spokenOver(format: WireFormat | null) {
+        if (!format) return null;
+        return (
+            <Hint>
+                OpenCode serves this model over {FORMAT_DETAIL[format]} rather than chat;
+                Paperstack talks to it that way.
+            </Hint>
         );
     }
 
@@ -381,6 +395,8 @@ function EditorForm({
                             {primaryState === 'retiring' && (
                                 <Caution>{servedBy} has announced this model’s retirement.</Caution>
                             )}
+                            {primary?.provider === 'opencode' &&
+                                spokenOver(formatOf(fallbackGroup, primary.id))}
                             {primaryState === 'unsupported' && primary && refused(primary.id)}
                         </div>
 
@@ -422,6 +438,7 @@ function EditorForm({
                                     needed.
                                 </Caution>
                             )}
+                            {fallback && spokenOver(formatOf(fallbackGroup, fallback))}
                             {fallbackState === 'unsupported' && fallback && refused(fallback)}
                             {fallback === null && globalState === 'unlisted' && (
                                 <Caution>

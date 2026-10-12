@@ -7,14 +7,17 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Callable, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 import anthropic
 import httpx
 
-from app.core.anthropic_client import get_anthropic_client
+from app.core.anthropic_client import (
+    get_anthropic_client,
+    get_opencode_messages_client,
+)
 from app.schemas.types import ChatMessageDict, HighlightDict
-from app.services import anthropic_adapter
+from app.services import anthropic_adapter, responses_adapter
 from app.services.config_service import APP_KEY_PROVIDERS, config_service
 from app.services.exceptions import (
     AnthropicUnavailableError,
@@ -24,7 +27,14 @@ from app.services.exceptions import (
     ModelUnavailableError,
     ModelUnsupportedError,
 )
-from app.services.unsupported_models import unsupported_models
+from app.services.format_detection import detect_format
+from app.services.model_formats import (
+    MESSAGES,
+    NONE,
+    RESPONSES,
+    model_formats,
+    source_for_provider,
+)
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -182,10 +192,10 @@ def _anthropic_error(exc: anthropic.APIError) -> LLMProviderError | LLMRateLimit
     return LLMProviderError("anthropic", 0, str(exc)[:300])
 
 
-def _raise_on_refusal(message: Any) -> None:
+def _raise_on_refusal(message: Any, provider: str = "anthropic") -> None:
     if getattr(message, "stop_reason", None) == "refusal":
         details = getattr(message, "stop_details", None)
-        raise LLMRefusalError("anthropic", getattr(details, "category", None))
+        raise LLMRefusalError(provider, getattr(details, "category", None))
 
 
 def _anthropic_usage(usage: Any) -> TokenUsage | None:
@@ -388,15 +398,14 @@ def _provider_error(
     """The domain error for a failed provider response.
 
     Two OpenCode 400s are not request bugs, and get their own types:
-    ``ModelProtocolUnsupported`` (this model needs another protocol; recorded
-    so pickers flag it) and ``Model is unavailable`` (the model is gone). Both
-    mean another model would answer, which is what the fallback ladder needs
-    to know.
+    ``ModelProtocolUnsupported`` (this model doesn't speak the format asked;
+    the dispatcher detects the one it does and retries) and ``Model is
+    unavailable`` (the model is gone). Either way another attempt could
+    answer, which is what the dispatcher and the fallback ladder need to know.
     """
     if provider in _OPENCODE_BASE_URLS and status == 400 and model:
         kind, message = _opencode_error_type(body)
         if kind == "ModelProtocolUnsupported":
-            unsupported_models.record(provider, model)
             return ModelUnsupportedError(provider, model, message or body[:200])
         if "Model is unavailable" in message:
             return ModelUnavailableError(provider, model, message)
@@ -459,9 +468,10 @@ def _should_fall_back(exc: Exception) -> bool:
     """
     if isinstance(exc, LLMRateLimitError):
         return True
-    if isinstance(exc, (ModelUnsupportedError, ModelUnavailableError)):
-        # The request was fine; this model can't answer it here. The fallback
-        # is a different model, so it can.
+    if isinstance(exc, (ModelUnsupportedError, ModelUnavailableError, LLMRefusalError)):
+        # The request was fine; this model can't (or won't) answer it here. The
+        # fallback is a different model, so it can. Refusals come from Claude
+        # models OpenCode serves over Messages.
         return True
     if isinstance(exc, LLMProviderError):
         return exc.status_code in (0, 429) or exc.status_code >= 500
@@ -679,6 +689,70 @@ def _opencode_headers(api_key: str, session_id: str | None) -> dict[str, str]:
         "Authorization": f"Bearer {api_key}",
         OPENCODE_SESSION_HEADER: session_id or str(uuid.uuid4()),
     }
+
+
+# Messages API version header; OpenCode's Messages endpoint takes the SDK's.
+_ANTHROPIC_VERSION = "2023-06-01"
+
+
+def _opencode_probe_headers(api_key: str) -> dict[str, str]:
+    """Headers that authenticate every OpenCode endpoint, for format probes.
+
+    Chat and Responses take the Bearer token; Messages wants ``x-api-key``.
+    """
+    return {
+        **_opencode_headers(api_key, None),
+        "x-api-key": api_key,
+        "anthropic-version": _ANTHROPIC_VERSION,
+    }
+
+
+@dataclass(frozen=True)
+class _MessagesTarget:
+    """Where a Messages API call goes: Claude direct, or OpenCode.
+
+    Claude direct (``provider == 'anthropic'``) sends the extras tuned for it:
+    effort, the thinking-binding beta on tool rounds, the server-side refusal
+    rescue, prompt caching. OpenCode requests are plain — no temperature, no
+    extras — which every model it serves over Messages accepts (probed
+    2026-10-12), and carry the session header OpenCode requires.
+    """
+
+    provider: str
+    upstream: str
+    alias_used: str | None = None
+    # OpenCode only: the key in hand (ours or the user's) and the session.
+    api_key: str | None = None
+    session_id: str | None = None
+
+    @property
+    def claude(self) -> bool:
+        return self.provider == "anthropic"
+
+
+def _sdk_error_body(exc: anthropic.APIStatusError) -> str:
+    body = exc.body
+    if isinstance(body, (dict, list)):
+        return json.dumps(body)
+    return str(body or exc.message)
+
+
+def _responses_failure(provider: str, data: dict) -> LLMProviderError | None:
+    """The error in a Responses body or stream event, if it carries one.
+
+    A completed response has ``"error": null``; a failed one names its error
+    under ``error`` or ``response.error``.
+    """
+    err = data.get("error")
+    if not err and isinstance(data.get("response"), dict):
+        err = data["response"].get("error")
+    if not err and data.get("status") != "failed":
+        return None
+    if isinstance(err, dict):
+        detail = str(err.get("message") or err.get("code") or err)
+    else:
+        detail = str(err or data.get("message") or "response failed")
+    return LLMProviderError(provider, 0, detail[:300])
 
 
 class LLMService:
@@ -908,7 +982,7 @@ class LLMService:
         model: str | None = None,
         session_id: str | None = None,
     ) -> str:
-        """Call the OpenCode Go API (OpenAI-compatible) and return text content.
+        """Call OpenCode on our key and return text content.
 
         No reasoning parameter is sent — Go's support for it is unverified.
 
@@ -931,6 +1005,48 @@ class LLMService:
             session_id,
         )
 
+    # --- OpenCode in every wire format ---
+    #
+    # OpenCode serves each model in one native format and translates only some
+    # into the others (see model_formats). Every OpenCode attempt — our key's
+    # primary and fallback, and a user's own pick — goes through the three
+    # methods below, which speak the model's learned format and, when it is
+    # refused, detect the right one for free and retry once. The fallback
+    # ladder above them only sees a refusal when no format works.
+
+    async def _in_wire_format(
+        self,
+        provider: str,
+        upstream: str,
+        api_key: str,
+        attempt: Callable[[str], Awaitable[Any]],
+    ) -> Any:
+        fmt = model_formats.format_for(source_for_provider(provider), upstream)
+        if fmt == NONE:
+            raise ModelUnsupportedError(
+                provider, upstream, "answers in no format Paperstack speaks"
+            )
+        try:
+            return await attempt(fmt)
+        except ModelUnsupportedError:
+            found = await self._detect_format(provider, upstream, api_key, fmt)
+            if found in (None, NONE, fmt):
+                raise
+            logger.info("Retrying %s on %s over %s", upstream, provider, found)
+            return await attempt(found)
+
+    async def _detect_format(
+        self, provider: str, upstream: str, api_key: str, refused: str
+    ) -> str | None:
+        return await detect_format(
+            self._require_client(),
+            provider=provider,
+            model=upstream,
+            base_url=_OPENCODE_BASE_URLS[provider],
+            headers=_opencode_probe_headers(api_key),
+            ruled_out=frozenset({refused}),
+        )
+
     async def _call_opencode_at(
         self,
         provider: str,
@@ -941,16 +1057,181 @@ class LLMService:
         api_key: str,
         session_id: str | None,
     ) -> str:
-        """One OpenCode chat completion, on our key or a user's.
+        """One OpenCode call, on our key or a user's, in the model's format.
 
         ``provider`` picks the plan's base URL and is what telemetry records:
         'opencode' for our key, 'opencode-go' / 'opencode-zen' for a user's.
         """
+
+        async def attempt(fmt: str) -> str:
+            if fmt == MESSAGES:
+                return await self._messages_call(
+                    _MessagesTarget(
+                        provider, upstream, alias_used, api_key, session_id
+                    ),
+                    system_prompt,
+                    user_prompt,
+                )
+            if fmt == RESPONSES:
+                return await self._responses_call(
+                    provider,
+                    upstream,
+                    alias_used,
+                    system_prompt,
+                    user_prompt,
+                    api_key,
+                    session_id,
+                )
+            return await self._chat_call(
+                provider,
+                upstream,
+                alias_used,
+                system_prompt,
+                user_prompt,
+                api_key,
+                session_id,
+            )
+
+        result = await self._in_wire_format(provider, upstream, api_key, attempt)
+        logger.info("%s responded successfully", provider)
+        return result
+
+    async def _opencode_tool_round(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        *,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        tools: list[dict],
+        api_key: str,
+        session_id: str | None,
+    ) -> ToolCallResponse:
+        """One agent round on OpenCode, in the model's format."""
+
+        async def attempt(fmt: str) -> ToolCallResponse:
+            if fmt == MESSAGES:
+                return await self._messages_tool_round(
+                    _MessagesTarget(
+                        provider, upstream, alias_used, api_key, session_id
+                    ),
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    tools=tools,
+                )
+            if fmt == RESPONSES:
+                return await self._responses_tool_round(
+                    provider,
+                    upstream,
+                    alias_used,
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    tools=tools,
+                    api_key=api_key,
+                    session_id=session_id,
+                )
+            return await self._call_chat_with_tools(
+                url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
+                provider_name=provider,
+                system_prompt=system_prompt,
+                messages=messages,
+                tools=tools,
+                api_key=api_key,
+                model=upstream,
+                model_alias=alias_used,
+                session_id=session_id,
+            )
+
+        return await self._in_wire_format(provider, upstream, api_key, attempt)
+
+    async def _stream_opencode_at(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        api_key: str,
+        session_id: str | None,
+    ) -> AsyncIterator[str]:
+        """Stream from OpenCode on our key or a user's, in the model's format.
+
+        A refusal arrives before the first token, so detection and the one
+        retry happen there, where the caller can still change course.
+        """
+
+        def open_stream(fmt: str) -> AsyncIterator[str]:
+            if fmt == MESSAGES:
+                return self._messages_stream(
+                    _MessagesTarget(
+                        provider, upstream, alias_used, api_key, session_id
+                    ),
+                    system_prompt,
+                    messages,
+                )
+            if fmt == RESPONSES:
+                return self._responses_stream(
+                    provider,
+                    upstream,
+                    alias_used,
+                    system_prompt,
+                    messages,
+                    api_key,
+                    session_id,
+                )
+            return self._chat_stream(
+                provider,
+                upstream,
+                alias_used,
+                system_prompt,
+                messages,
+                api_key,
+                session_id,
+            )
+
+        fmt = model_formats.format_for(source_for_provider(provider), upstream)
+        if fmt == NONE:
+            raise ModelUnsupportedError(
+                provider, upstream, "answers in no format Paperstack speaks"
+            )
+        stream = open_stream(fmt)
+        try:
+            first = await anext(stream)
+        except StopAsyncIteration:
+            return
+        except ModelUnsupportedError:
+            found = await self._detect_format(provider, upstream, api_key, fmt)
+            if found in (None, NONE, fmt):
+                raise
+            logger.info("Retrying %s stream on %s over %s", upstream, provider, found)
+            stream = open_stream(found)
+            try:
+                first = await anext(stream)
+            except StopAsyncIteration:
+                return
+        yield first
+        async for token in stream:
+            yield token
+
+    # --- Chat Completions on OpenCode ---
+
+    async def _chat_call(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        system_prompt: str,
+        user_prompt: str,
+        api_key: str,
+        session_id: str | None,
+    ) -> str:
+        """One OpenCode chat completion."""
         self.last_model = upstream
         self.last_model_alias = alias_used
         self.last_provider = provider
         self.last_reasoning_trace = None
-        result = await self._call_provider(
+        return await self._call_provider(
             url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
             headers=_opencode_headers(api_key, session_id),
             json_body={
@@ -965,45 +1246,107 @@ class LLMService:
             provider_name=provider,
             pre_check_fn=_OPENCODE_ERROR_CHECKERS[provider],
         )
-        logger.info("%s responded successfully", provider)
-        return result
 
-    # --- Claude (app-key aliases whose catalog row says 'anthropic') ---
+    def _chat_stream(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        api_key: str,
+        session_id: str | None,
+    ) -> AsyncIterator[str]:
+        """Stream an OpenCode chat completion (OpenAI-compatible SSE)."""
+        self.last_model = upstream
+        self.last_model_alias = alias_used
+        self.last_provider = provider
+        return self._stream_openai_compatible(
+            url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
+            headers=_opencode_headers(api_key, session_id),
+            payload={
+                "model": upstream,
+                "messages": [{"role": "system", "content": system_prompt}]
+                + anthropic_adapter.strip_private_keys(messages),
+                "temperature": 0.3,
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            },
+            provider_name=provider,
+        )
 
-    def _start_anthropic(self, route: AppModelRoute) -> anthropic.AsyncAnthropic:
-        """Attribute the call to Claude up front, then hand back the client.
+    # --- Messages API: Claude direct, and OpenCode models served over it ---
+
+    def _messages_client(self, target: _MessagesTarget) -> anthropic.AsyncAnthropic:
+        """Attribute the call to ``target`` up front, then hand back its client.
 
         Attribution comes first so a failure is still recorded against the
         model that failed; a successful call overwrites ``last_model`` with
         the id the response names (a server-side rescue answers as another
         Claude model).
         """
-        self.last_model = route.upstream
-        self.last_model_alias = route.alias_used
-        self.last_provider = "anthropic"
+        self.last_model = target.upstream
+        self.last_model_alias = target.alias_used
+        self.last_provider = target.provider
         self.last_reasoning_trace = None
-        return self._require_anthropic()
+        if target.claude:
+            return self._require_anthropic()
+        return get_opencode_messages_client(
+            _OPENCODE_BASE_URLS[target.provider].removesuffix("/v1"),
+            target.api_key or "",
+        )
 
-    async def call_anthropic(
-        self, system_prompt: str, user_prompt: str, route: AppModelRoute
-    ) -> str:
-        """One-shot Claude call; returns the reply text."""
-        self.last_usage = None
-        client = self._start_anthropic(route)
-        betas, extras = _anthropic_options(route.upstream, tool_round=False)
+    def _messages_params(
+        self, target: _MessagesTarget, *, effort: str, tool_round: bool, **fields: Any
+    ) -> tuple[list[str], dict[str, Any]]:
+        """(betas, create() kwargs) for one Messages request to ``target``."""
         params: dict[str, Any] = {
-            "model": route.upstream,
+            "model": target.upstream,
             "max_tokens": _ANTHROPIC_MAX_TOKENS,
-            "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
-            "output_config": {"effort": settings.ANTHROPIC_EFFORT},
-            **extras,
+            **fields,
         }
-        logger.info(
-            "Calling Claude %s -> %s (prompt: %d chars)",
-            route.alias,
-            route.upstream,
-            len(user_prompt),
+        if not target.claude:
+            params["extra_headers"] = {
+                OPENCODE_SESSION_HEADER: target.session_id or str(uuid.uuid4())
+            }
+            return [], params
+        betas, extras = _anthropic_options(target.upstream, tool_round=tool_round)
+        params["output_config"] = {"effort": effort}
+        if tool_round:
+            params["cache_control"] = {"type": "ephemeral"}
+        params.update(extras)
+        return betas, params
+
+    def _messages_error(
+        self, target: _MessagesTarget, exc: anthropic.APIError
+    ) -> LLMProviderError | LLMRateLimitError:
+        """An SDK error as the domain error every caller handles.
+
+        OpenCode's own 400s (a refused format, a retired model) keep their
+        types, so the dispatcher can detect and the ladder can fall back.
+        """
+        if target.claude:
+            return _anthropic_error(exc)
+        if isinstance(exc, anthropic.APIStatusError):
+            if exc.status_code == 429:
+                return LLMRateLimitError(target.provider)
+            return _provider_error(
+                target.provider, exc.status_code, _sdk_error_body(exc), target.upstream
+            )
+        return LLMProviderError(target.provider, 0, str(exc)[:300])
+
+    async def _messages_call(
+        self, target: _MessagesTarget, system_prompt: str, user_prompt: str
+    ) -> str:
+        """One-shot Messages call; returns the reply text."""
+        self.last_usage = None
+        client = self._messages_client(target)
+        betas, params = self._messages_params(
+            target,
+            effort=settings.ANTHROPIC_EFFORT,
+            tool_round=False,
+            system=system_prompt,
+            messages=[{"role": "user", "content": user_prompt}],
         )
         try:
             if betas:
@@ -1011,49 +1354,54 @@ class LLMService:
             else:
                 response = await client.messages.create(**params)
         except anthropic.APIError as exc:
-            raise _anthropic_error(exc) from exc
-        _raise_on_refusal(response)
-        self.last_model = response.model or route.upstream
+            raise self._messages_error(target, exc) from exc
+        _raise_on_refusal(response, target.provider)
+        self.last_model = response.model or target.upstream
         self.last_usage = _anthropic_usage(response.usage)
         return anthropic_adapter.response_text(response.content)
 
-    async def _call_anthropic_with_tools(
+    async def _messages_tool_round(
         self,
+        target: _MessagesTarget,
         *,
         system_prompt: str,
         messages: list[ChatMessageDict],
         tools: list[dict],
-        route: AppModelRoute,
     ) -> ToolCallResponse:
-        """One agent round on Claude, translated to the shared response shape.
+        """One agent round over Messages, translated to the shared response shape.
 
-        The returned ``raw_message`` carries Claude's native blocks, thinking
-        included, so the loop's verbatim echo replays them on the next round.
-        Prompt caching is on: system and tools are identical every round, so
+        The returned ``raw_message`` carries the model's native blocks,
+        thinking included, tagged with ``target``, so the loop's verbatim echo
+        replays them on the next round to that same model. On Claude direct
+        prompt caching is on: system and tools are identical every round, so
         from round two the prefix is read from cache at a tenth of the price.
         """
         self.last_usage = None
-        client = self._start_anthropic(route)
-        betas, extras = _anthropic_options(route.upstream, tool_round=True)
+        client = self._messages_client(target)
+        betas, params = self._messages_params(
+            target,
+            effort=settings.ANTHROPIC_AGENT_EFFORT,
+            tool_round=True,
+            system=system_prompt,
+            messages=anthropic_adapter.to_anthropic_messages(
+                messages, provider=target.provider, model=target.upstream
+            ),
+            tools=anthropic_adapter.to_anthropic_tools(tools),
+            tool_choice={"type": "auto"},
+        )
         try:
-            response = await client.beta.messages.create(
-                betas=betas,
-                model=route.upstream,
-                max_tokens=_ANTHROPIC_MAX_TOKENS,
-                system=system_prompt,
-                messages=anthropic_adapter.to_anthropic_messages(messages),
-                tools=anthropic_adapter.to_anthropic_tools(tools),
-                tool_choice={"type": "auto"},
-                output_config={"effort": settings.ANTHROPIC_AGENT_EFFORT},
-                cache_control={"type": "ephemeral"},
-                **extras,
-            )
+            if betas:
+                response = await client.beta.messages.create(betas=betas, **params)
+            else:
+                response = await client.messages.create(**params)
         except anthropic.APIError as exc:
-            raise _anthropic_error(exc) from exc
-        _raise_on_refusal(response)
-        self.last_model = response.model or route.upstream
+            raise self._messages_error(target, exc) from exc
+        _raise_on_refusal(response, target.provider)
+        self.last_model = response.model or target.upstream
         self.last_usage = _anthropic_usage(response.usage)
-        parsed = anthropic_adapter.parse_tool_round(response.content)
+        parsed = anthropic_adapter.parse_tool_round(
+            response.content, provider=target.provider, model=target.upstream
+        )
         return ToolCallResponse(
             content=parsed.text,
             tool_calls=[
@@ -1063,29 +1411,29 @@ class LLMService:
             raw_message=parsed.raw_message,
         )
 
-    async def stream_anthropic(
+    async def _messages_stream(
         self,
+        target: _MessagesTarget,
         system_prompt: str,
         messages: list[ChatMessageDict],
-        route: AppModelRoute,
     ) -> AsyncIterator[str]:
-        """Stream a Claude reply as text deltas.
+        """Stream a Messages reply as text deltas.
 
         A refusal that arrives before any text raises LLMRefusalError at the
         first ``anext`` — the point where the dispatcher can still fall back.
         After text has been sent, a refusal just ends the stream.
         """
         self.last_stream_usage = None
-        client = self._start_anthropic(route)
-        betas, extras = _anthropic_options(route.upstream, tool_round=False)
-        params: dict[str, Any] = {
-            "model": route.upstream,
-            "max_tokens": _ANTHROPIC_MAX_TOKENS,
-            "system": system_prompt,
-            "messages": anthropic_adapter.to_anthropic_messages(messages),
-            "output_config": {"effort": settings.ANTHROPIC_EFFORT},
-            **extras,
-        }
+        client = self._messages_client(target)
+        betas, params = self._messages_params(
+            target,
+            effort=settings.ANTHROPIC_EFFORT,
+            tool_round=False,
+            system=system_prompt,
+            messages=anthropic_adapter.to_anthropic_messages(
+                messages, provider=target.provider, model=target.upstream
+            ),
+        )
         manager = (
             client.beta.messages.stream(betas=betas, **params)
             if betas
@@ -1100,11 +1448,249 @@ class LLMService:
                         yield text
                 final = await stream.get_final_message()
         except anthropic.APIError as exc:
-            raise _anthropic_error(exc) from exc
-        self.last_model = final.model or route.upstream
+            raise self._messages_error(target, exc) from exc
+        self.last_model = final.model or target.upstream
         self.last_stream_usage = _anthropic_usage(final.usage)
         if not sent_text:
-            _raise_on_refusal(final)
+            _raise_on_refusal(final, target.provider)
+
+    # Claude direct (app-key aliases whose catalog row says 'anthropic'). Thin
+    # names over the Messages methods, which the smoke probe drives directly.
+
+    async def call_anthropic(
+        self, system_prompt: str, user_prompt: str, route: AppModelRoute
+    ) -> str:
+        """One-shot Claude call; returns the reply text."""
+        logger.info(
+            "Calling Claude %s -> %s (prompt: %d chars)",
+            route.alias,
+            route.upstream,
+            len(user_prompt),
+        )
+        return await self._messages_call(
+            _MessagesTarget("anthropic", route.upstream, route.alias_used),
+            system_prompt,
+            user_prompt,
+        )
+
+    async def _call_anthropic_with_tools(
+        self,
+        *,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        tools: list[dict],
+        route: AppModelRoute,
+    ) -> ToolCallResponse:
+        """One agent round on Claude."""
+        return await self._messages_tool_round(
+            _MessagesTarget("anthropic", route.upstream, route.alias_used),
+            system_prompt=system_prompt,
+            messages=messages,
+            tools=tools,
+        )
+
+    def stream_anthropic(
+        self,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        route: AppModelRoute,
+    ) -> AsyncIterator[str]:
+        """Stream a Claude reply as text deltas."""
+        return self._messages_stream(
+            _MessagesTarget("anthropic", route.upstream, route.alias_used),
+            system_prompt,
+            messages,
+        )
+
+    # --- Responses API: OpenCode models served over OpenAI Responses ---
+
+    def _responses_request(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        api_key: str,
+        session_id: str | None,
+        **fields: Any,
+    ) -> tuple[str, dict[str, str], dict[str, Any]]:
+        """Attribute the call, then (url, headers, body) for one request.
+
+        ``store: false`` keeps nothing at the provider: every round sends its
+        whole history, with reasoning carried encrypted where it is replayed.
+        No temperature: GPT models on Responses reject it.
+        """
+        self.last_model = upstream
+        self.last_model_alias = alias_used
+        self.last_provider = provider
+        self.last_reasoning_trace = None
+        return (
+            f"{_OPENCODE_BASE_URLS[provider]}/responses",
+            _opencode_headers(api_key, session_id),
+            {"model": upstream, **fields, "store": False},
+        )
+
+    def _record_responses_usage(self, data: dict) -> None:
+        usage = data.get("usage")
+        self.last_usage = (
+            TokenUsage(*responses_adapter.usage_counts(usage))
+            if isinstance(usage, dict)
+            else None
+        )
+
+    def _responses_check(self, provider: str) -> Callable[[dict], None]:
+        def check(data: dict) -> None:
+            failure = _responses_failure(provider, data)
+            if failure is not None:
+                logger.error("%s Responses failure: %s", provider, failure)
+                raise failure
+
+        return check
+
+    async def _responses_call(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        system_prompt: str,
+        user_prompt: str,
+        api_key: str,
+        session_id: str | None,
+    ) -> str:
+        """One-shot Responses call; returns the reply text."""
+        url, headers, body = self._responses_request(
+            provider,
+            upstream,
+            alias_used,
+            api_key,
+            session_id,
+            instructions=system_prompt,
+            input=[{"role": "user", "content": user_prompt}],
+        )
+        return await self._call_provider(
+            url=url,
+            headers=headers,
+            json_body=body,
+            extract_fn=lambda d: responses_adapter.output_text(d.get("output") or []),
+            provider_name=provider,
+            pre_check_fn=self._responses_check(provider),
+            on_response=self._record_responses_usage,
+        )
+
+    async def _responses_tool_round(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        *,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        tools: list[dict],
+        api_key: str,
+        session_id: str | None,
+    ) -> ToolCallResponse:
+        """One agent round over Responses, in the shared response shape.
+
+        The round's output items, encrypted reasoning included, ride on the
+        ``raw_message`` tagged with this model, and go back verbatim on the
+        next round to it (``responses_adapter``).
+        """
+        url, headers, body = self._responses_request(
+            provider,
+            upstream,
+            alias_used,
+            api_key,
+            session_id,
+            instructions=system_prompt,
+            input=responses_adapter.to_responses_input(
+                messages, provider=provider, model=upstream
+            ),
+            tools=responses_adapter.to_responses_tools(tools),
+            tool_choice="auto",
+            include=["reasoning.encrypted_content"],
+        )
+        output = await self._call_provider(
+            url=url,
+            headers=headers,
+            json_body=body,
+            extract_fn=lambda d: d.get("output") or [],
+            provider_name=provider,
+            pre_check_fn=self._responses_check(provider),
+            on_response=self._record_responses_usage,
+        )
+        parsed = responses_adapter.parse_tool_round(
+            output, provider=provider, model=upstream
+        )
+        return ToolCallResponse(
+            content=parsed.text,
+            tool_calls=[
+                ToolCall(id=call_id, name=name, arguments=arguments)
+                for call_id, name, arguments in parsed.tool_calls
+            ],
+            raw_message=parsed.raw_message,
+        )
+
+    async def _responses_stream(
+        self,
+        provider: str,
+        upstream: str,
+        alias_used: str | None,
+        system_prompt: str,
+        messages: list[ChatMessageDict],
+        api_key: str,
+        session_id: str | None,
+    ) -> AsyncIterator[str]:
+        """Stream a Responses reply as text deltas.
+
+        Text arrives as ``response.output_text.delta`` events and usage on
+        ``response.completed``; everything else (reasoning summaries, item
+        bookkeeping) is ignored. A failure event raises, which before the first
+        token is where the dispatcher can still fall back.
+        """
+        url, headers, body = self._responses_request(
+            provider,
+            upstream,
+            alias_used,
+            api_key,
+            session_id,
+            instructions=system_prompt,
+            input=responses_adapter.to_responses_input(
+                messages, provider=provider, model=upstream
+            ),
+            stream=True,
+        )
+        client = self._require_client()
+        self.last_stream_usage = None
+        async with client.stream("POST", url, headers=headers, json=body) as resp:
+            try:
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                # A streamed response has no body until it is read, and the
+                # body is what says why (a refused format, a 5xx).
+                await resp.aread()
+                self._handle_http_error(exc, provider, upstream)
+            async for line in resp.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                try:
+                    event = json.loads(line[6:])
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                kind = event.get("type")
+                if kind == "response.output_text.delta":
+                    if event.get("delta"):
+                        yield event["delta"]
+                elif kind == "response.completed":
+                    usage = (event.get("response") or {}).get("usage")
+                    if isinstance(usage, dict):
+                        self.last_stream_usage = TokenUsage(
+                            *responses_adapter.usage_counts(usage)
+                        )
+                elif kind in ("response.failed", "error"):
+                    raise _responses_failure(provider, event) or LLMProviderError(
+                        provider, 0, "response failed"
+                    )
 
     async def call_llm(
         self,
@@ -1280,14 +1866,14 @@ class LLMService:
                 model=_require_model(provider, model),
             )
         if provider in BYOK_OPENCODE_PROVIDERS:
-            return await self._call_chat_with_tools(
-                url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
-                provider_name=provider,
+            return await self._opencode_tool_round(
+                provider,
+                _require_model(provider, model),
+                None,
                 system_prompt=system_prompt,
                 messages=messages,
                 tools=tools,
                 api_key=api_key,
-                model=_require_model(provider, model),
                 session_id=session_id,
             )
         if provider == "opencode":
@@ -1304,15 +1890,14 @@ class LLMService:
                     model = self._leave_anthropic(route, exc, "tool round")
             primary, primary_upstream, alias_used = resolve_opencode_model(model)
             try:
-                return await self._call_chat_with_tools(
-                    url=f"{OPENCODE_BASE_URL}/chat/completions",
-                    provider_name="opencode",
+                return await self._opencode_tool_round(
+                    "opencode",
+                    primary_upstream,
+                    alias_used,
                     system_prompt=system_prompt,
                     messages=messages,
                     tools=tools,
                     api_key=api_key,
-                    model=primary_upstream,
-                    model_alias=alias_used,
                     session_id=session_id,
                 )
             except (LLMRateLimitError, LLMProviderError) as exc:
@@ -1327,14 +1912,15 @@ class LLMService:
                     exc,
                     fallback,
                 )
-                return await self._call_chat_with_tools(
-                    url=f"{OPENCODE_BASE_URL}/chat/completions",
-                    provider_name="opencode",
+                _, fallback_upstream, fallback_alias = resolve_opencode_model(fallback)
+                return await self._opencode_tool_round(
+                    "opencode",
+                    fallback_upstream,
+                    fallback_alias,
                     system_prompt=system_prompt,
                     messages=messages,
                     tools=tools,
                     api_key=api_key,
-                    model=fallback,
                     # Same session id: a fallback round belongs to the same
                     # agent conversation as the round it replaces.
                     session_id=session_id,
@@ -1417,7 +2003,7 @@ class LLMService:
         model: str | None = None,
         session_id: str | None = None,
     ) -> AsyncIterator[str]:
-        """Stream tokens from OpenCode Go (OpenAI-compatible SSE).
+        """Stream tokens from OpenCode on our key, in the model's wire format.
 
         ``model`` is a catalog id, possibly a branded alias; the payload
         carries the upstream id it resolves to.
@@ -1431,34 +2017,6 @@ class LLMService:
             messages,
             api_key,
             session_id,
-        )
-
-    def _stream_opencode_at(
-        self,
-        provider: str,
-        upstream: str,
-        alias_used: str | None,
-        system_prompt: str,
-        messages: list[ChatMessageDict],
-        api_key: str,
-        session_id: str | None,
-    ) -> AsyncIterator[str]:
-        """Stream from OpenCode on our key or a user's; see _call_opencode_at."""
-        self.last_model = upstream
-        self.last_model_alias = alias_used
-        self.last_provider = provider
-        return self._stream_openai_compatible(
-            url=f"{_OPENCODE_BASE_URLS[provider]}/chat/completions",
-            headers=_opencode_headers(api_key, session_id),
-            payload={
-                "model": upstream,
-                "messages": [{"role": "system", "content": system_prompt}]
-                + anthropic_adapter.strip_private_keys(messages),
-                "temperature": 0.3,
-                "stream": True,
-                "stream_options": {"include_usage": True},
-            },
-            provider_name=provider,
         )
 
     async def stream_llm(

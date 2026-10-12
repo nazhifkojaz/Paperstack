@@ -8,12 +8,14 @@ so it can be tested without one.
 
 Two properties matter more than they look:
 
-* **Claude's own turns go back verbatim.** A Claude assistant turn carries
-  thinking blocks that must be replayed unchanged on the next tool round, and
-  the OpenAI shape has nowhere to put them. The native blocks ride along on
-  the assistant message under ``NATIVE_CONTENT_KEY`` and are sent back as-is;
-  the OpenAI-shaped fields beside them are what every other provider (and a
-  mid-loop OpenCode fallback) reads.
+* **A Messages model's own turns go back verbatim.** An assistant turn
+  carries thinking blocks that must be replayed unchanged on the next tool
+  round, and the OpenAI shape has nowhere to put them. The native blocks ride
+  along on the assistant message (``native_turns``), tagged with the provider
+  and model that produced them, and go back as-is to that same model only;
+  the OpenAI-shaped fields beside them are what everyone else reads. Besides
+  Claude itself, OpenCode serves some models over Messages
+  (claude-haiku-5-5, minimax-m2.7), and those turns are tagged the same way.
 * **Translation is deterministic.** The prompt cache and the API's
   history-editing check both compare the request byte for byte, so the same
   history must always translate to the same messages.
@@ -27,10 +29,9 @@ import json
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-# Native Claude content blocks stashed on an OpenAI-shaped assistant message.
-# Private by its leading underscore: ``strip_private_keys`` removes it before
-# any OpenAI-compatible payload is built.
-NATIVE_CONTENT_KEY = "_anthropic_content"
+from app.services import native_turns
+
+MESSAGES_FORMAT = "messages"
 
 
 def strip_private_keys(messages: Iterable[dict]) -> list[dict]:
@@ -66,10 +67,14 @@ def _is_tool_result_turn(message: dict) -> bool:
     )
 
 
-def to_anthropic_messages(messages: Iterable[dict]) -> list[dict]:
-    """OpenAI-shaped history -> Messages API ``messages``.
+def to_anthropic_messages(
+    messages: Iterable[dict], *, provider: str, model: str
+) -> list[dict]:
+    """OpenAI-shaped history -> Messages API ``messages``, for one target.
 
-    The system prompt is not part of ``messages`` here; callers pass it as the
+    ``provider`` and ``model`` name who the request goes to: an assistant turn
+    that same target produced is replayed verbatim, any other is rebuilt. The
+    system prompt is not part of ``messages`` here; callers pass it as the
     top-level ``system`` field.
     """
     out: list[dict] = []
@@ -94,11 +99,13 @@ def to_anthropic_messages(messages: Iterable[dict]) -> list[dict]:
             continue
 
         if role == "assistant":
-            native = message.get(NATIVE_CONTENT_KEY)
+            native = native_turns.native_for(
+                message, fmt=MESSAGES_FORMAT, provider=provider, model=model
+            )
             if native is not None:
-                out.append({"role": "assistant", "content": list(native)})
+                out.append({"role": "assistant", "content": native})
                 continue
-            # A turn some other provider produced — the mid-loop OpenCode
+            # A turn some other model produced — the mid-loop OpenCode
             # fallback, or plain chat history. Rebuild it as blocks.
             blocks: list[dict] = []
             if content:
@@ -199,7 +206,7 @@ def response_text(content: Iterable[Any]) -> str:
 
 @dataclass(frozen=True)
 class ParsedToolRound:
-    """A Claude tool round, in the parts ``ToolCallResponse`` is built from."""
+    """A Messages tool round, in the parts ``ToolCallResponse`` is built from."""
 
     text: str | None
     # (id, name, input) per tool_use block, in order.
@@ -208,7 +215,10 @@ class ParsedToolRound:
     raw_message: dict
 
 
-def parse_tool_round(content: Iterable[Any]) -> ParsedToolRound:
+def parse_tool_round(
+    content: Iterable[Any], *, provider: str, model: str
+) -> ParsedToolRound:
+    """Split a Messages tool round; ``provider``/``model`` tag its native blocks."""
     native = replayable_content(content)
     text = "".join(b.get("text") or "" for b in native if b.get("type") == "text")
     calls = [
@@ -233,14 +243,16 @@ def parse_tool_round(content: Iterable[Any]) -> ParsedToolRound:
             }
             for call_id, name, arguments in calls
         ]
-    raw_message[NATIVE_CONTENT_KEY] = native
+    native_turns.attach(
+        raw_message, fmt=MESSAGES_FORMAT, provider=provider, model=model, items=native
+    )
     return ParsedToolRound(text=text or None, tool_calls=calls, raw_message=raw_message)
 
 
 def usage_counts(usage: Any) -> tuple[int | None, int | None, int | None]:
-    """Claude usage -> (input, output, cached), in OpenAI's accounting.
+    """Messages usage -> (input, output, cached), in OpenAI's accounting.
 
-    Claude reports cache reads and cache writes *outside* ``input_tokens``;
+    Messages reports cache reads and cache writes *outside* ``input_tokens``;
     OpenAI's ``prompt_tokens`` includes cached tokens. Input is summed back up
     so a credit charge means the same thing whichever provider answered, and
     ``cached`` is the cache-read share of it. None means "not reported".

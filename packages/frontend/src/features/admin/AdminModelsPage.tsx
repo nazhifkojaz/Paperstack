@@ -36,11 +36,15 @@ import {
 } from './components/AdminPrimitives';
 import { ModelEditor, type EditorTarget } from './components/ModelEditor';
 import {
+    FORMAT_DETAIL,
+    FORMAT_NAME,
     PROVIDER_NAME,
+    formatOf,
     listing,
     toGroup,
     useUpstreamModels,
     type PickerGroup,
+    type WireFormat,
 } from './upstreamModels';
 
 function useModelMutation(onDone: () => void) {
@@ -75,12 +79,24 @@ function ListingFlag({ state, provider }: { state: ReturnType<typeof listing>; p
     }
     if (state === 'unsupported') {
         return (
-            <span title={`${provider} refused this model over chat, so it can’t answer here.`}>
+            <span
+                title={`${provider} refused this model in every format Paperstack speaks, so it can’t answer here.`}
+            >
                 <Chip tone="signal">Refused</Chip>
             </span>
         );
     }
     return null;
+}
+
+/** How Paperstack talks to a model OpenCode doesn't serve over chat. Not a warning. */
+function FormatTag({ format }: { format: WireFormat | null }) {
+    if (!format) return null;
+    return (
+        <span title={`OpenCode serves this model over ${FORMAT_DETAIL[format]}, not chat.`}>
+            <Chip tone="muted">{FORMAT_NAME[format]}</Chip>
+        </span>
+    );
 }
 
 /**
@@ -105,6 +121,7 @@ function ServingChain({
             <dt className="text-xs font-medium text-foreground">{PROVIDER_NAME[provider]}</dt>
             <dd className="flex min-w-0 items-center gap-1.5">
                 <Mono className="truncate text-foreground">{servedId}</Mono>
+                <FormatTag format={formatOf(groups[provider], servedId)} />
                 <ListingFlag
                     state={listing(groups[provider], servedId)}
                     provider={PROVIDER_NAME[provider]}
@@ -120,6 +137,7 @@ function ServingChain({
                 {model.fallback_model === null && fallbackId && (
                     <span className="text-xs text-[hsl(var(--admin-quiet))]">global</span>
                 )}
+                {fallbackId && <FormatTag format={formatOf(groups.opencode, fallbackId)} />}
                 {fallbackId && (
                     <ListingFlag state={listing(groups.opencode, fallbackId)} provider="OpenCode" />
                 )}

@@ -76,3 +76,27 @@ export function listing(
     if (found.unsupported) return 'unsupported';
     return found.deprecated ? 'retiring' : 'listed';
 }
+
+export type WireFormat = 'messages' | 'responses';
+
+/** What a format is called where an admin reads it. */
+export const FORMAT_NAME: Record<WireFormat, string> = {
+    messages: 'Messages',
+    responses: 'Responses',
+};
+
+/** Spelled out, for a tooltip or a hint. */
+export const FORMAT_DETAIL: Record<WireFormat, string> = {
+    messages: 'Anthropic’s Messages API',
+    responses: 'OpenAI’s Responses API',
+};
+
+/**
+ * The non-chat format OpenCode was found serving `id` in, if any. Such a
+ * model works: Paperstack speaks that format to it. Null for chat, for a
+ * model refused everywhere, and while the list is unknown.
+ */
+export function formatOf(group: PickerGroup | undefined, id: string): WireFormat | null {
+    const format = group?.models.find((m) => m.id === id)?.format;
+    return format === 'messages' || format === 'responses' ? format : null;
+}

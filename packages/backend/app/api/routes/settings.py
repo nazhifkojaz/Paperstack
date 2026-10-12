@@ -12,7 +12,7 @@ from app.constants.colors import DEFAULT_COLOR_LABELS, VALID_ANNOTATION_COLORS
 from app.db.models import User, UserApiKey, UserOAuthAccount, UserLLMPreferences
 from app.schemas.auth import UserResponse
 from app.services.config_service import config_service
-from app.services.unsupported_models import unsupported_models
+from app.services.model_formats import model_formats
 from app.services.upstream_models_service import list_upstream_models
 
 router = APIRouter()
@@ -118,8 +118,9 @@ _SOURCE_NAMES = {
 class ModelChoice(BaseModel):
     """One pick: who pays, and which model.
 
-    For 'paperstack' a null model means the default; any other source names
-    its model, from that provider's list or typed by hand.
+    For 'paperstack' a null model means the default, and is read back as the
+    default's id; any other source names its model, from that provider's list
+    or typed by hand.
     """
 
     source: ModelSource = "paperstack"
@@ -149,7 +150,7 @@ class SourceModel(BaseModel):
     paid_only: bool = False
     # Whether the provider says it takes tools; decides agent chat. Null: unknown.
     tools: Optional[bool] = None
-    # Known not to work over /chat/completions; can't be picked.
+    # Refused by OpenCode in every format the app speaks; can't be picked.
     unsupported: bool = False
     deprecated: bool = False
 
@@ -220,7 +221,7 @@ def _validate_choice(
             "adding the plan, or pick another model."
         )
         raise HTTPException(status_code=400, detail=detail)
-    if unsupported_models.is_unsupported(choice.source, choice.model):
+    if model_formats.is_unsupported(choice.source, choice.model):
         raise HTTPException(
             status_code=422,
             detail=f"{choice.model} can't be used here yet. Pick another model.",
@@ -242,18 +243,24 @@ async def _get_or_create_prefs(
 
 
 def _choice(prefs: UserLLMPreferences, field: str, tier: str) -> ModelChoice:
-    """A saved pick as the picker should show it.
+    """A saved pick as the picker should show it: always a model.
+
+    A Paperstack pick with no model follows the app-key default (PaperFast
+    unless /admin flags another), and is reported as that model, so the picker
+    names what will answer. It stays null on file, so a new default in /admin
+    still reaches everyone who never picked.
 
     A Paperstack pick is only checked against the tier when it is written, so
     a model that has since become paid-only (or was removed) can still be on
-    file. The request path already serves the default instead; reporting null
-    here makes the picker say so, rather than showing a blank selection.
+    file. The request path already serves the default instead, and so does
+    this.
     """
     source = getattr(prefs, f"{field}_source")
     model = getattr(prefs, f"{field}_model")
-    if source == "paperstack" and model is not None:
-        if model not in config_service.selectable_model_ids_for_tier(tier):
-            model = None
+    if source == "paperstack" and (
+        model is None or model not in config_service.selectable_model_ids_for_tier(tier)
+    ):
+        model = config_service.default_model_for("opencode")
     return ModelChoice(source=source, model=model)
 
 
@@ -303,7 +310,7 @@ async def get_model_sources(
     for source, listing_provider in _LISTING_FOR_SOURCE.items():
         listing = await list_upstream_models(listing_provider, http_client)
         connected = _reaches(keys, source)
-        known_bad = unsupported_models.for_source(source)
+        known_bad = model_formats.unsupported_for_source(source)
         groups.append(
             SourceGroup(
                 source=source,

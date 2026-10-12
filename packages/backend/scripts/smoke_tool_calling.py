@@ -21,10 +21,24 @@ thinking-binding beta is enabled for the account. ``--model`` may name a raw
 Claude id that has no catalog row yet, so the probe can run before /admin
 re-points anything.
 
+OpenCode models are probed through LLMService's OpenCode layer, again called
+directly rather than through the dispatcher, so the run speaks whichever wire
+format the model needs (Chat Completions, Anthropic Messages or OpenAI
+Responses), detecting it on the way when it isn't known. Each gets the same
+checks as Claude: two tool rounds, an edited-history round, a one-shot and a
+stream; the verdict names the format it was served in.
+
+A format detected here is saved to ``upstream_model_formats`` in the database
+the app is configured for, exactly as the app would save it on first use. So
+running the probe on a model OpenCode just added pre-warms it: the admin
+picker shows its format, and no user's first request pays for detecting it.
+Run inside the api container, that is the production database.
+
 OpenRouter has no catalog rows: users pick its models straight from its list.
 ``--provider openrouter --model <id>`` probes a raw OpenRouter id, and
 ``--provider opencode --model <id>`` does the same for an OpenCode id the
-catalog doesn't carry, e.g. one a user might pick on their own Go key.
+catalog doesn't carry, e.g. one a user might pick on their own Go key
+(``grok-4.7`` over Responses, ``claude-haiku-5-5`` over Messages).
 
 Requires OPENCODE_API_KEY, OPENROUTER_API_KEY and/or ANTHROPIC_API_KEY in
 .env. Mirrors smoke_opencode.py: keys and provider flakiness stay out of CI.
@@ -35,6 +49,8 @@ Run from packages/backend:
     uv run python scripts/smoke_tool_calling.py --model paper-fast --model paper-smart
     uv run python scripts/smoke_tool_calling.py --provider anthropic \
         --model claude-haiku-5-5 --model claude-sonnet-5-5
+    uv run python scripts/smoke_tool_calling.py --provider opencode \
+        --model grok-4.7 --model claude-haiku-5-5
     uv run python scripts/smoke_tool_calling.py --provider openrouter \
         --model openai/gpt-5.5
 """
@@ -49,12 +65,12 @@ import httpx
 from app.core.config import settings
 from app.services.config_service import config_service
 from app.services.llm_service import (
-    OPENCODE_BASE_URL,
     OPENROUTER_BASE_URL,
     AppModelRoute,
     LLMService,
     resolve_app_model,
 )
+from app.services.model_formats import model_formats
 
 # The rollout targets, probed when no catalog row is on Claude yet.
 DEFAULT_CLAUDE_MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5")
@@ -97,8 +113,13 @@ async def load_live_catalog() -> None:
 
         async with SessionLocal() as db:
             await config_service.refresh(db)
+            # What the app already knows, so a known format isn't re-detected,
+            # and where a newly learned one is written.
+            await model_formats.refresh(db)
+        model_formats.configure(SessionLocal)
     except Exception as exc:
         print(f"WARN  could not reach the database: {exc.__class__.__name__}: {exc}")
+        print("      formats detected in this run will NOT be saved.")
     if config_service.catalog_source != "database":
         print(
             "WARN  probing the built-in fallback catalog — an upstream_model "
@@ -217,17 +238,67 @@ async def probe_model(
 async def probe_anthropic(route: AppModelRoute) -> tuple[bool, str]:
     """Every Claude request shape the app sends. Returns (ok, detail)."""
     svc = LLMService()
+
+    async def tool_round(messages: list[dict]):
+        return await svc._call_anthropic_with_tools(
+            system_prompt=SYSTEM, messages=messages, tools=TOOLS, route=route
+        )
+
+    async def one_shot(prompt: str) -> str:
+        return await svc.call_anthropic(SYSTEM, prompt, route)
+
+    def stream(messages: list[dict]):
+        return svc.stream_anthropic(SYSTEM, messages, route)
+
+    ok, detail = await probe_every_shape(tool_round, one_shot, stream)
+    return ok, f"{detail} (served by {svc.last_model})" if ok else detail
+
+
+async def probe_opencode(
+    client: httpx.AsyncClient, api_key: str, upstream: str
+) -> tuple[bool, str]:
+    """Every request shape the app sends to an OpenCode model, in its format."""
+    svc = LLMService(http_client=client)
+    session = f"smoke-{upstream}"
+
+    async def tool_round(messages: list[dict]):
+        return await svc._opencode_tool_round(
+            "opencode",
+            upstream,
+            None,
+            system_prompt=SYSTEM,
+            messages=messages,
+            tools=TOOLS,
+            api_key=api_key,
+            session_id=session,
+        )
+
+    async def one_shot(prompt: str) -> str:
+        return await svc._call_opencode_at(
+            "opencode", upstream, None, SYSTEM, prompt, api_key, session
+        )
+
+    def stream(messages: list[dict]):
+        return svc._stream_opencode_at(
+            "opencode", upstream, None, SYSTEM, messages, api_key, session
+        )
+
+    ok, detail = await probe_every_shape(tool_round, one_shot, stream)
+    fmt = model_formats.format_for("opencode-go", upstream)
+    return ok, f"[{fmt}] {detail}"
+
+
+async def probe_every_shape(tool_round, one_shot, stream) -> tuple[bool, str]:
+    """Two tool rounds, an edited-history round, a one-shot and a stream."""
     messages: list[dict] = [{"role": "user", "content": PROMPT}]
 
-    async def tool_round(label: str):
+    async def guarded_round(label: str):
         try:
-            return await svc._call_anthropic_with_tools(
-                system_prompt=SYSTEM, messages=messages, tools=TOOLS, route=route
-            ), ""
+            return await tool_round(messages), ""
         except Exception as exc:
             return None, f"{label} {exc.__class__.__name__}: {str(exc)[:160]}"
 
-    first, err = await tool_round("round 1")
+    first, err = await guarded_round("round 1")
     if first is None:
         return False, err
     if not first.tool_calls:
@@ -238,7 +309,7 @@ async def probe_anthropic(route: AppModelRoute) -> tuple[bool, str]:
         {"role": "tool", "tool_call_id": call.id, "content": TOOL_RESULT},
     ]
 
-    second, err = await tool_round("round 2")
+    second, err = await guarded_round("round 2")
     if second is None:
         return False, err
     if second.tool_calls:
@@ -247,37 +318,33 @@ async def probe_anthropic(route: AppModelRoute) -> tuple[bool, str]:
         return False, "round 2 returned empty content"
 
     # Round 3 after an in-place history edit, the way the agent loop blanks old
-    # tool outputs. Without drop_block this is a 400 on new accounts.
+    # tool outputs. On Claude direct, without drop_block this is a 400 on new
+    # accounts; elsewhere it proves replayed native turns survive the edit.
     messages[2]["content"] = "[older tool output omitted]"
     messages += [
         second.raw_message,
         {"role": "user", "content": "Thanks. In one word: is that warm?"},
     ]
-    third, err = await tool_round("round 3 (edited history)")
+    third, err = await guarded_round("round 3 (edited history)")
     if third is None:
         return False, err
 
     ping = "Reply with the single word: ready"
     try:
-        one_shot = await svc.call_anthropic(SYSTEM, ping, route)
+        answered = await one_shot(ping)
         streamed = "".join(
-            [
-                token
-                async for token in svc.stream_anthropic(
-                    SYSTEM, [{"role": "user", "content": ping}], route
-                )
-            ]
+            [token async for token in stream([{"role": "user", "content": ping}])]
         )
     except Exception as exc:
         return False, f"one-shot/stream {exc.__class__.__name__}: {str(exc)[:160]}"
-    if not one_shot.strip() or not streamed.strip():
+    if not answered.strip() or not streamed.strip():
         return False, "one-shot or stream returned no text"
 
     return (
         True,
         f"called {call.name}({json.dumps(call.arguments)}), answered: "
         f"{second.content.strip()[:40]!r}; edited-history round, one-shot and "
-        f"stream ok (served by {svc.last_model})",
+        "stream ok",
     )
 
 
@@ -318,10 +385,6 @@ async def main() -> int:
         "openrouter": settings.OPENROUTER_API_KEY,
         "anthropic": settings.ANTHROPIC_API_KEY,
     }
-    base_urls = {
-        "opencode": OPENCODE_BASE_URL,
-        "openrouter": OPENROUTER_BASE_URL,
-    }
 
     providers = (
         [args.provider]
@@ -333,6 +396,7 @@ async def main() -> int:
         print(f"FAIL  no API key for: {', '.join(missing_key)} (set in .env)")
         return 1
 
+    known_before = model_formats.all()
     results: dict[str, bool] = {}
     async with httpx.AsyncClient(timeout=90.0) as client:
         for provider in providers:
@@ -362,18 +426,33 @@ async def main() -> int:
                 print(f"      (no models match --model for {provider})")
             for model_id in models:
                 upstream = config_service.upstream_model_for(model_id)
-                ok, detail = await probe_model(
-                    client,
-                    base_url=base_urls[provider],
-                    api_key=keys[provider],
-                    model=upstream,
-                    provider_name=provider,
-                )
+                if provider == "opencode":
+                    ok, detail = await probe_opencode(client, keys[provider], upstream)
+                else:
+                    ok, detail = await probe_model(
+                        client,
+                        base_url=OPENROUTER_BASE_URL,
+                        api_key=keys[provider],
+                        model=upstream,
+                        provider_name=provider,
+                    )
                 results[model_id] = ok
                 shown = (
                     f"{model_id} -> {upstream}" if upstream != model_id else model_id
                 )
                 report(f"{provider:11s} {shown}", ok, detail)
+
+    await model_formats.flush()
+    learned = {
+        f"{source}/{model}": fmt
+        for (source, model), fmt in model_formats.all().items()
+        if known_before.get((source, model)) != fmt
+    }
+    if learned:
+        where = "saved" if model_formats.persists else "NOT saved (no database)"
+        print(f"\nFormats detected and {where}:")
+        for key, fmt in learned.items():
+            print(f"    {key}: {fmt}")
 
     if not results:
         print("No models probed.")

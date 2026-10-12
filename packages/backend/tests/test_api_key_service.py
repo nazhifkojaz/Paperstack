@@ -119,10 +119,10 @@ class TestResolveBySource:
     async def test_a_model_known_not_to_work_is_refused_before_calling(
         self, svc, mock_user
     ):
-        from app.services.unsupported_models import unsupported_models
+        from app.services.model_formats import model_formats
 
-        unsupported_models.reset()
-        unsupported_models.record("opencode-zen", "gpt-6-luna")
+        model_formats.reset()
+        model_formats.record("opencode-zen", "gpt-6-luna", "none")
         try:
             with pytest.raises(ModelUnavailableForUser):
                 await svc.resolve_for_chat(
@@ -132,7 +132,25 @@ class TestResolveBySource:
                     source="opencode-zen",
                 )
         finally:
-            unsupported_models.reset()
+            model_formats.reset()
+
+    @pytest.mark.asyncio
+    async def test_a_model_on_another_format_is_not_refused(self, svc, mock_user):
+        # gpt-6-luna is served over Responses: the dispatcher speaks it.
+        from app.services.model_formats import model_formats
+
+        model_formats.reset()
+        model_formats.record("opencode-zen", "gpt-6-luna", "responses")
+        try:
+            resolution = await svc.resolve_for_chat(
+                mock_user,
+                _db_with_key("user-own-key", plans=["zen"]),
+                preferred_model="gpt-6-luna",
+                source="opencode-zen",
+            )
+        finally:
+            model_formats.reset()
+        assert resolution.model == "gpt-6-luna"
 
     @pytest.mark.asyncio
     async def test_an_own_key_source_with_no_model_serves_the_default(

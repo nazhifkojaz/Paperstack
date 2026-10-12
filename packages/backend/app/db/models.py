@@ -1045,23 +1045,30 @@ class UserLLMPreferences(Base):
     )
 
 
-class UnsupportedUpstreamModel(Base):
-    """A model a provider lists but refused to serve over /chat/completions.
+class UpstreamModelFormat(Base):
+    """The wire format an OpenCode model answers in, when it isn't chat.
 
-    OpenCode serves some model families only over other protocols (Anthropic's
-    /messages, OpenAI's /responses) and says so with ModelProtocolUnsupported.
-    Its model list doesn't tell which, and finding out costs a real call, so
-    the first refusal is recorded here and every picker flags the model after.
-    See app.services.unsupported_models.
+    OpenCode serves each model in one native format (OpenAI Chat Completions,
+    Anthropic Messages, OpenAI Responses) and translates only some models into
+    the others, refusing the rest with ModelProtocolUnsupported. The app speaks
+    all three; a model's format is learned the first time chat is refused and
+    recorded here. No row means chat. 'none' means refused in all three, the
+    only case a picker locks. See app.services.model_formats.
     """
 
-    __tablename__ = "unsupported_upstream_models"
+    __tablename__ = "upstream_model_formats"
+    __table_args__ = (
+        CheckConstraint(
+            "format IN ('chat', 'messages', 'responses', 'none')",
+            name="ck_upstream_model_formats_format",
+        ),
+    )
 
     # 'opencode-go' or 'opencode-zen': the same id can differ by plan.
     source: Mapped[str] = mapped_column(String(20), primary_key=True)
     model_id: Mapped[str] = mapped_column(String(128), primary_key=True)
-    reason: Mapped[str] = mapped_column(String(40), nullable=False)
-    first_seen_at: Mapped[datetime] = mapped_column(
+    format: Mapped[str] = mapped_column(String(12), nullable=False)
+    detected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), nullable=False
     )
     last_seen_at: Mapped[datetime] = mapped_column(

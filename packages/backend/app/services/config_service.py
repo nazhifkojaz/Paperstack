@@ -429,11 +429,11 @@ async def refresh_config_periodically(
             await asyncio.sleep(interval_seconds)
             async with session_factory() as session:
                 await config_service.refresh(session)
-                # Same cadence and the same reason: a model one worker learned
-                # is unsupported reaches the others within one tick.
-                from app.services.unsupported_models import unsupported_models
+                # Same cadence and the same reason: a format one worker
+                # learned reaches the others within one tick.
+                from app.services.model_formats import model_formats
 
-                await unsupported_models.refresh(session)
+                await model_formats.refresh(session)
         except asyncio.CancelledError:
             raise
         except Exception:

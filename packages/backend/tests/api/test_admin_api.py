@@ -964,6 +964,7 @@ class TestUpstreamModels:
                     "name": None,
                     "deprecated": False,
                     "tools": None,
+                    "format": None,
                     "unsupported": False,
                 },
                 {
@@ -971,6 +972,7 @@ class TestUpstreamModels:
                     "name": "Old",
                     "deprecated": True,
                     "tools": None,
+                    "format": None,
                     "unsupported": False,
                 },
             ],
@@ -996,25 +998,30 @@ class TestUpstreamModels:
 
 
 @pytest.mark.asyncio
-class TestUnsupportedModels:
-    """Models OpenCode refused over /chat/completions, as the admin sees them."""
+class TestModelFormats:
+    """The wire format each OpenCode model was found speaking, as the admin sees it."""
 
     @pytest.fixture(autouse=True)
     def _clean(self):
-        from app.services.unsupported_models import unsupported_models
+        from app.services.model_formats import model_formats
 
-        unsupported_models.reset()
+        model_formats.reset()
         yield
-        unsupported_models.reset()
+        model_formats.reset()
 
-    async def test_the_listing_marks_a_refused_model(self, admin_api, monkeypatch):
+    async def test_the_listing_shows_each_models_format(self, admin_api, monkeypatch):
         from app.api import deps
-        from app.services.unsupported_models import unsupported_models
+        from app.services.model_formats import model_formats
         from app.services.upstream_models_service import UpstreamListing, UpstreamModel
 
         async def fake_list(provider, client):
             return UpstreamListing(
-                [UpstreamModel("glm-5.3"), UpstreamModel("claude-haiku-5-5")]
+                [
+                    UpstreamModel("glm-5.3"),
+                    UpstreamModel("claude-haiku-5-5"),
+                    UpstreamModel("grok-4.7"),
+                    UpstreamModel("omen-beta"),
+                ]
             )
 
         async def no_client():
@@ -1025,57 +1032,58 @@ class TestUnsupportedModels:
         )
         app.dependency_overrides[deps.get_llm_http_client] = no_client
         # Learned on our own key: the Go plan's list, which users' Go keys share.
-        unsupported_models.record("opencode", "claude-haiku-5-5")
+        model_formats.record("opencode", "claude-haiku-5-5", "messages")
+        model_formats.record("opencode", "grok-4.7", "responses")
+        model_formats.record("opencode", "omen-beta", "none")
 
         resp = await admin_api.get("/v1/admin/upstream-models/opencode")
 
-        flags = {m["id"]: m["unsupported"] for m in resp.json()["models"]}
-        assert flags == {"glm-5.3": False, "claude-haiku-5-5": True}
+        seen = {m["id"]: (m["format"], m["unsupported"]) for m in resp.json()["models"]}
+        assert seen == {
+            "glm-5.3": (None, False),
+            "claude-haiku-5-5": ("messages", False),
+            "grok-4.7": ("responses", False),
+            "omen-beta": ("none", True),
+        }
 
-    async def test_allow_again_clears_it_and_is_audited(self, admin_api, db_session):
-        from app.db.models import UnsupportedUpstreamModel
-        from app.services.unsupported_models import unsupported_models
+    async def test_detect_again_forgets_it_and_is_audited(self, admin_api, db_session):
+        from app.db.models import UpstreamModelFormat
+        from app.services.model_formats import model_formats
 
         db_session.add(
-            UnsupportedUpstreamModel(
-                source="opencode-go",
-                model_id="minimax-m3",
-                reason="protocol_unsupported",
+            UpstreamModelFormat(
+                source="opencode-go", model_id="omen-beta", format="none"
             )
         )
         await db_session.commit()
-        await unsupported_models.refresh(db_session)
-        assert unsupported_models.is_unsupported("opencode-go", "minimax-m3")
+        await model_formats.refresh(db_session)
+        assert model_formats.is_unsupported("opencode-go", "omen-beta")
 
-        resp = await admin_api.delete(
-            "/v1/admin/unsupported-models/opencode-go/minimax-m3"
-        )
+        resp = await admin_api.delete("/v1/admin/model-formats/opencode-go/omen-beta")
 
         assert resp.status_code == 204
-        assert not unsupported_models.is_unsupported("opencode-go", "minimax-m3")
-        rows = (await db_session.execute(select(UnsupportedUpstreamModel))).all()
+        assert model_formats.format_for("opencode-go", "omen-beta") == "chat"
+        rows = (await db_session.execute(select(UpstreamModelFormat))).all()
         assert rows == []
         audit = (
             (
                 await db_session.execute(
                     select(AdminAuditLog).where(
-                        AdminAuditLog.action == "unsupported_model.allow"
+                        AdminAuditLog.action == "model_format.forget"
                     )
                 )
             )
             .scalars()
             .one()
         )
-        assert audit.target_id == "opencode-go/minimax-m3"
+        assert audit.target_id == "opencode-go/omen-beta"
 
-    async def test_allowing_a_model_that_isnt_flagged_is_404(self, admin_api):
-        resp = await admin_api.delete(
-            "/v1/admin/unsupported-models/opencode-zen/glm-5.3"
-        )
+    async def test_forgetting_a_model_with_no_learned_format_is_404(self, admin_api):
+        resp = await admin_api.delete("/v1/admin/model-formats/opencode-zen/glm-5.3")
         assert resp.status_code == 404
 
-    async def test_non_admins_cannot_allow(self, client, auth_headers):
+    async def test_non_admins_cannot_forget(self, client, auth_headers):
         resp = await client.delete(
-            "/v1/admin/unsupported-models/opencode-go/glm-5.3", headers=auth_headers
+            "/v1/admin/model-formats/opencode-go/glm-5.3", headers=auth_headers
         )
         assert resp.status_code == 403

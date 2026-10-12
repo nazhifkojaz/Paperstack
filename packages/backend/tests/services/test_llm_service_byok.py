@@ -33,10 +33,19 @@ from app.services.llm_service import (
     OPENCODE_ZEN_BASE_URL,
     LLMService,
 )
-from app.services.unsupported_models import unsupported_models
+from app.services.model_formats import model_formats
 
 GO_CHAT = f"{OPENCODE_BASE_URL}/chat/completions"
 ZEN_CHAT = f"{OPENCODE_ZEN_BASE_URL}/chat/completions"
+
+
+def _refuse_other_formats(base: str) -> None:
+    """Inside respx.mock: the Messages and Responses probes refuse too."""
+    for path in ("messages", "responses"):
+        respx.post(f"{base}/{path}").mock(
+            return_value=httpx.Response(400, json=PROTOCOL_UNSUPPORTED)
+        )
+
 
 PROTOCOL_UNSUPPORTED = {
     "type": "error",
@@ -73,9 +82,9 @@ def _sse(tokens: list[str]) -> httpx.Response:
 
 @pytest.fixture(autouse=True)
 def _forget_learned_models():
-    unsupported_models.reset()
+    model_formats.reset()
     yield
-    unsupported_models.reset()
+    model_formats.reset()
 
 
 @pytest.mark.asyncio
@@ -182,11 +191,12 @@ class TestOwnOpenCodeKey:
 
 @pytest.mark.asyncio
 class TestOpenCodeModelErrors:
-    async def test_protocol_unsupported_is_typed_and_learned(self):
+    async def test_refused_in_every_format_is_typed_and_learned(self):
         with respx.mock:
             respx.post(ZEN_CHAT).mock(
                 return_value=httpx.Response(400, json=PROTOCOL_UNSUPPORTED)
             )
+            _refuse_other_formats(OPENCODE_ZEN_BASE_URL)
             async with httpx.AsyncClient() as client:
                 with pytest.raises(ModelUnsupportedError) as exc:
                     await LLMService(http_client=client).call_llm(
@@ -194,9 +204,9 @@ class TestOpenCodeModelErrors:
                     )
 
         assert exc.value.model == "gpt-6-luna"
-        assert unsupported_models.is_unsupported("opencode-zen", "gpt-6-luna")
+        assert model_formats.is_unsupported("opencode-zen", "gpt-6-luna")
         # Learned for the plan it was met on only.
-        assert not unsupported_models.is_unsupported("opencode-go", "gpt-6-luna")
+        assert not model_formats.is_unsupported("opencode-go", "gpt-6-luna")
 
     async def test_model_unavailable_is_typed_but_not_learned(self):
         # A retired model isn't a protocol fact to remember: it may come back,
@@ -211,7 +221,7 @@ class TestOpenCodeModelErrors:
                         "opencode-go", "sys", "user", "user-key", model="ox-alpha-free"
                     )
 
-        assert unsupported_models.all() == frozenset()
+        assert model_formats.all() == {}
 
     async def test_any_other_400_stays_a_request_error(self):
         with respx.mock:
@@ -227,13 +237,14 @@ class TestOpenCodeModelErrors:
                     )
 
         assert type(exc.value) is LLMProviderError
-        assert unsupported_models.all() == frozenset()
+        assert model_formats.all() == {}
 
     async def test_a_refused_stream_is_read_and_recognised(self):
         with respx.mock:
             respx.post(GO_CHAT).mock(
                 return_value=httpx.Response(400, json=PROTOCOL_UNSUPPORTED)
             )
+            _refuse_other_formats(OPENCODE_BASE_URL)
             async with httpx.AsyncClient() as client:
                 svc = LLMService(http_client=client)
                 with pytest.raises(ModelUnsupportedError):
@@ -242,7 +253,7 @@ class TestOpenCodeModelErrors:
                     ):
                         pass
 
-        assert unsupported_models.is_unsupported("opencode-go", "grok-4.7")
+        assert model_formats.is_unsupported("opencode-go", "grok-4.7")
 
 
 @pytest.mark.asyncio
@@ -273,6 +284,8 @@ class TestOurKeyFallsBackFromDeadModels:
         handler, calls = self._primary_then_fallback(httpx.Response(400, json=refusal))
         with respx.mock:
             respx.post(GO_CHAT).mock(side_effect=handler)
+            # A protocol refusal is probed first; refused everywhere, it falls back.
+            _refuse_other_formats(OPENCODE_BASE_URL)
             async with httpx.AsyncClient() as client:
                 text = await LLMService(http_client=client).call_llm(
                     "opencode", "sys", "user", "our-key", model="claude-haiku-5-5"
@@ -288,12 +301,13 @@ class TestOurKeyFallsBackFromDeadModels:
         )
         with respx.mock:
             respx.post(GO_CHAT).mock(side_effect=handler)
+            _refuse_other_formats(OPENCODE_BASE_URL)
             async with httpx.AsyncClient() as client:
                 await LLMService(http_client=client).call_llm(
                     "opencode", "sys", "user", "our-key", model="gpt-6-luna"
                 )
 
-        assert unsupported_models.is_unsupported("opencode-go", "gpt-6-luna")
+        assert model_formats.is_unsupported("opencode-go", "gpt-6-luna")
 
     async def test_a_stream_that_5xxes_before_its_first_token_falls_back(self):
         handler, calls = self._primary_then_fallback(

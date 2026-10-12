@@ -65,8 +65,8 @@ beforeEach(() => {
     vi.mocked(settings.fetchConnectedAccounts).mockResolvedValue([])
     vi.mocked(settings.fetchModelSources).mockResolvedValue(SOURCES)
     vi.mocked(settings.fetchLLMPreferences).mockResolvedValue({
-        conversation: { source: 'paperstack', model: null },
-        analysis: { source: 'paperstack', model: null },
+        conversation: { source: 'paperstack', model: 'paper-fast' },
+        analysis: { source: 'paperstack', model: 'paper-fast' },
     })
     vi.mocked(settings.fetchApiKeys).mockResolvedValue([])
 })

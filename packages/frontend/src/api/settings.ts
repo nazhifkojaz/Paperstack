@@ -26,7 +26,10 @@ export async function fetchConnectedAccounts(): Promise<ConnectedAccount[]> {
  */
 export type ModelSource = 'paperstack' | 'openrouter' | 'opencode-go' | 'opencode-zen'
 
-/** One pick. For 'paperstack' a null model means the default. */
+/**
+ * One pick. The server always names the model: a 'paperstack' pick that was
+ * never made reads back as the default (PaperFast unless /admin says otherwise).
+ */
 export interface ModelChoice {
     source: ModelSource
     model: string | null
@@ -39,8 +42,8 @@ export interface LLMPreferences {
     analysis: ModelChoice
 }
 
-/** Absent leaves a pick alone; null sends it back to the Paperstack default. */
-export type LLMPreferencesUpdate = Partial<Record<keyof LLMPreferences, ModelChoice | null>>
+/** Absent leaves a pick alone. */
+export type LLMPreferencesUpdate = Partial<LLMPreferences>
 
 export interface SourceModel {
     id: string
@@ -54,7 +57,7 @@ export interface SourceModel {
     paid_only: boolean
     /** Whether the provider says it takes tools; null when it doesn't say. */
     tools: boolean | null
-    /** Known not to work here (OpenCode refused it over chat). */
+    /** Known not to work here (OpenCode refused it in every format). */
     unsupported: boolean
     deprecated: boolean
 }

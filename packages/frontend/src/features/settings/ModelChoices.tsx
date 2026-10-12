@@ -94,7 +94,7 @@ export function ModelChoices({
     const keys = useQuery({ queryKey: ['api-keys'], queryFn: fetchApiKeys })
 
     const save = useMutation({
-        mutationFn: ({ pick, choice }: { pick: PickKey; choice: ModelChoice | null }) =>
+        mutationFn: ({ pick, choice }: { pick: PickKey; choice: ModelChoice }) =>
             updateLLMPreferences({ [pick]: choice }),
         onMutate: async ({ pick, choice }) => {
             await queryClient.cancelQueries({ queryKey: ['llm-preferences'] })
@@ -102,7 +102,7 @@ export function ModelChoices({
             if (previous) {
                 queryClient.setQueryData<LLMPreferences>(['llm-preferences'], {
                     ...previous,
-                    [pick]: choice ?? { source: 'paperstack', model: null },
+                    [pick]: choice,
                 })
             }
             return { previous }
@@ -227,7 +227,7 @@ function Pick({
     groups: PickerGroup[]
     sources: SourceGroup[] | undefined
     hasKey: (provider: KeyProvider) => boolean
-    onChange: (choice: ModelChoice | null) => void
+    onChange: (choice: ModelChoice) => void
 }) {
     const base = useId()
     const source = choice?.source ?? 'paperstack'
@@ -250,15 +250,11 @@ function Pick({
                 id={`${base}-picker`}
                 labelId={`${base}-label`}
                 groups={groups}
-                value={
-                    choice && !(choice.source === 'paperstack' && choice.model === null)
-                        ? { group: choice.source, value: choice.model as string }
-                        : null
-                }
-                onChange={(next) =>
-                    onChange(next ? { source: next.group as ModelSource, model: next.value } : null)
-                }
-                none={{ label: 'Paperstack default' }}
+                value={choice?.model ? { group: choice.source, value: choice.model } : null}
+                onChange={(next) => {
+                    // No "none" row, so the picker always hands back a model.
+                    if (next) onChange({ source: next.group as ModelSource, model: next.value })
+                }}
             />
             {keyProvider && !hasKey(keyProvider) ? (
                 <p className="text-xs text-amber-800 dark:text-amber-300">
