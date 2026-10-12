@@ -12,7 +12,7 @@ from app.constants.colors import DEFAULT_COLOR_LABELS, VALID_ANNOTATION_COLORS
 from app.db.models import User, UserApiKey, UserOAuthAccount, UserLLMPreferences
 from app.schemas.auth import UserResponse
 from app.services.config_service import config_service
-from app.services.unsupported_models import unsupported_models
+from app.services.model_formats import model_formats
 from app.services.upstream_models_service import list_upstream_models
 
 router = APIRouter()
@@ -149,7 +149,7 @@ class SourceModel(BaseModel):
     paid_only: bool = False
     # Whether the provider says it takes tools; decides agent chat. Null: unknown.
     tools: Optional[bool] = None
-    # Known not to work over /chat/completions; can't be picked.
+    # Refused by OpenCode in every format the app speaks; can't be picked.
     unsupported: bool = False
     deprecated: bool = False
 
@@ -220,7 +220,7 @@ def _validate_choice(
             "adding the plan, or pick another model."
         )
         raise HTTPException(status_code=400, detail=detail)
-    if unsupported_models.is_unsupported(choice.source, choice.model):
+    if model_formats.is_unsupported(choice.source, choice.model):
         raise HTTPException(
             status_code=422,
             detail=f"{choice.model} can't be used here yet. Pick another model.",
@@ -303,7 +303,7 @@ async def get_model_sources(
     for source, listing_provider in _LISTING_FOR_SOURCE.items():
         listing = await list_upstream_models(listing_provider, http_client)
         connected = _reaches(keys, source)
-        known_bad = unsupported_models.for_source(source)
+        known_bad = model_formats.unsupported_for_source(source)
         groups.append(
             SourceGroup(
                 source=source,

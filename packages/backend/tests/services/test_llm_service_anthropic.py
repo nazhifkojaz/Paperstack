@@ -18,7 +18,7 @@ from anthropic.types import Message
 from anthropic.types.beta import BetaMessage
 
 from app.core.config import settings
-from app.services.anthropic_adapter import NATIVE_CONTENT_KEY
+from app.services.native_turns import NATIVE_KEY
 from app.services.exceptions import LLMProviderError
 from app.services.llm_service import (
     LLMService,
@@ -440,7 +440,14 @@ class TestToolRounds:
         assert [(c.id, c.name, c.arguments) for c in response.tool_calls] == [
             ("toolu_1", "search", {"q": "loss"})
         ]
-        assert response.raw_message[NATIVE_CONTENT_KEY][0]["signature"] == "sig-1"
+        native = response.raw_message[NATIVE_KEY]
+        assert native["items"][0]["signature"] == "sig-1"
+        # Tagged with the model the round asked for: the next round asks it too.
+        assert (native["format"], native["provider"], native["model"]) == (
+            "messages",
+            "anthropic",
+            kwargs["model"],
+        )
 
     async def test_haiku_tool_round_sends_no_server_fallback(self, claude_catalog):
         stub = StubAnthropic()
@@ -543,9 +550,12 @@ class TestToolRounds:
                         "function": {"name": "search", "arguments": "{}"},
                     }
                 ],
-                NATIVE_CONTENT_KEY: [
-                    {"type": "thinking", "thinking": "", "signature": "s"}
-                ],
+                NATIVE_KEY: {
+                    "format": "messages",
+                    "provider": "anthropic",
+                    "model": "claude-sonnet-5-5",
+                    "items": [{"type": "thinking", "thinking": "", "signature": "s"}],
+                },
             },
             {"role": "tool", "tool_call_id": "toolu_1", "content": "found"},
         ]
@@ -562,9 +572,9 @@ class TestToolRounds:
         assert response.content == "answered on OpenCode"
         payload = http.post.await_args.kwargs["json"]
         assert payload["model"] == "glm-5.3"
-        assert NATIVE_CONTENT_KEY not in json.dumps(payload)
+        assert NATIVE_KEY not in json.dumps(payload)
         # The loop's own history keeps the blocks for the next Claude round.
-        assert NATIVE_CONTENT_KEY in history[1]
+        assert NATIVE_KEY in history[1]
 
 
 # --- streaming -----------------------------------------------------------------

@@ -31,9 +31,9 @@ from app.services.llm_service import LLMService
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.smoke_tool_calling import (
-    OPENCODE_BASE_URL,
     OPENROUTER_BASE_URL,
     probe_model,
+    probe_opencode,
 )  # noqa: E402
 
 PAGE_TEXTS = [
@@ -58,18 +58,22 @@ PAGE_TEXTS = [
 @pytest.mark.live
 class TestLiveToolCalling:
     async def test_model_supports_tools(self, live_provider, live_model, live_api_key):
-        """Task 0's probe: the chosen model completes the two-round loop."""
-        base_url = (
-            OPENCODE_BASE_URL if live_provider == "opencode" else OPENROUTER_BASE_URL
-        )
+        """Task 0's probe: the chosen model completes the two-round loop.
+
+        OpenCode models go through the app's own format layer, so a model
+        served over Messages or Responses is probed in that format.
+        """
         async with httpx.AsyncClient(timeout=90.0) as client:
-            ok, detail = await probe_model(
-                client,
-                base_url=base_url,
-                api_key=live_api_key,
-                model=live_model,
-                provider_name=live_provider,
-            )
+            if live_provider == "opencode":
+                ok, detail = await probe_opencode(client, live_api_key, live_model)
+            else:
+                ok, detail = await probe_model(
+                    client,
+                    base_url=OPENROUTER_BASE_URL,
+                    api_key=live_api_key,
+                    model=live_model,
+                    provider_name=live_provider,
+                )
         assert ok, detail
 
 

@@ -232,7 +232,11 @@ class TestModelSources:
                 UpstreamModel("openai/gpt-5.5", "OpenAI: GPT-5.5", tools=True),
                 UpstreamModel("qwen/qwen3.6-plus", "Qwen: Qwen3.6 Plus", tools=False),
             ],
-            "opencode": [UpstreamModel("glm-5.3"), UpstreamModel("claude-haiku-5-5")],
+            "opencode": [
+                UpstreamModel("glm-5.3"),
+                UpstreamModel("claude-haiku-5-5"),
+                UpstreamModel("omen-beta"),
+            ],
             "opencode-zen": [UpstreamModel("deepseek-v4-pro")],
         }
 
@@ -286,17 +290,19 @@ class TestModelSources:
         test_user,
         monkeypatch,
     ) -> None:
-        from app.services.unsupported_models import unsupported_models
+        from app.services.model_formats import model_formats
 
         self._listing(monkeypatch)
         await _connect(db_session, test_user, "openrouter")
         await _connect(db_session, test_user, "opencode", plans=["go"])
-        unsupported_models.reset()
-        unsupported_models.record("opencode-go", "claude-haiku-5-5")
+        model_formats.reset()
+        # Served over Messages: pickable. Refused in every format: locked.
+        model_formats.record("opencode-go", "claude-haiku-5-5", "messages")
+        model_formats.record("opencode-go", "omen-beta", "none")
         try:
             resp = await client.get("/v1/settings/model-sources", headers=auth_headers)
         finally:
-            unsupported_models.reset()
+            model_formats.reset()
 
         groups = self._by_source(resp)
         openrouter = {m["id"]: m for m in groups["openrouter"]["models"]}
@@ -304,8 +310,11 @@ class TestModelSources:
         assert openrouter["openai/gpt-5.5"]["label"] == "OpenAI: GPT-5.5"
         assert openrouter["openai/gpt-5.5"]["tools"] is True
         go = {m["id"]: m for m in groups["opencode-go"]["models"]}
-        assert go["claude-haiku-5-5"]["unsupported"] is True
+        assert go["claude-haiku-5-5"]["unsupported"] is False
+        assert go["omen-beta"]["unsupported"] is True
         assert go["glm-5.3"]["unsupported"] is False
+        # The format is ours to know; users see only whether they can pick it.
+        assert "format" not in go["claude-haiku-5-5"]
         # The key reaches Go only.
         assert groups["opencode-zen"]["connected"] is False
 
@@ -463,11 +472,11 @@ class TestLLMPreferences:
         db_session,
         test_user,
     ) -> None:
-        from app.services.unsupported_models import unsupported_models
+        from app.services.model_formats import model_formats
 
         await _connect(db_session, test_user, "opencode", plans=["go"])
-        unsupported_models.reset()
-        unsupported_models.record("opencode-go", "gpt-6-luna")
+        model_formats.reset()
+        model_formats.record("opencode-go", "gpt-6-luna", "none")
         try:
             resp = await client.patch(
                 "/v1/settings/llm-preferences",
@@ -475,7 +484,7 @@ class TestLLMPreferences:
                 headers=auth_headers,
             )
         finally:
-            unsupported_models.reset()
+            model_formats.reset()
 
         assert resp.status_code == 422
         assert "can't be used here yet" in resp.json()["detail"]

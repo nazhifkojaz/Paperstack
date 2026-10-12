@@ -42,11 +42,13 @@ class AnthropicUnavailableError(LLMProviderError):
 
 
 class ModelUnsupportedError(LLMProviderError):
-    """The provider lists the model but won't serve it over /chat/completions.
+    """The provider lists the model but won't serve it in the format asked.
 
-    OpenCode answers ``ModelProtocolUnsupported`` for model families it serves
-    only over another protocol (Anthropic's /messages, OpenAI's /responses).
-    The model is fine; this route to it isn't, so another model is the fix.
+    OpenCode answers ``ModelProtocolUnsupported`` when a model is asked in a
+    wire format it has no translation for (Chat Completions, Anthropic
+    Messages, OpenAI Responses). The dispatcher detects the format it does
+    speak and retries; this reaches a caller only when it speaks none of them,
+    where another model is the fix.
     """
 
     def __init__(self, provider: str, model: str, detail: str = ""):

@@ -6,8 +6,8 @@ curated BYOK catalog. Every provider publishes its list; this module fetches
 it and caches it for a few minutes, once for everybody.
 
 A listing says what exists, not what a key may use. OpenCode lists kimi-k3,
-which our plan gets 403 on, and lists models it serves only over protocols
-other than /chat/completions (see ``unsupported_models``). Only OpenRouter says
+which our plan gets 403 on, and doesn't say which wire format each model
+speaks (see ``model_formats``). Only OpenRouter says
 which models take tools; for ours, ``scripts/smoke_tool_calling.py`` stays the
 gate for ``supports_tools``.
 """

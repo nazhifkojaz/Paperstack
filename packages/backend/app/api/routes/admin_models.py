@@ -39,7 +39,7 @@ from app.services.config_service import (
     config_service,
     pool_providers,
 )
-from app.services.unsupported_models import source_for_provider, unsupported_models
+from app.services.model_formats import model_formats, source_for_provider
 from app.services.upstream_models_service import list_upstream_models
 
 router = APIRouter()
@@ -172,6 +172,7 @@ async def list_upstream(
     """
     listing = await list_upstream_models(provider, http_client)
     source = source_for_provider(provider)
+    learned = model_formats.for_source(source) if source else {}
     return UpstreamModelListResponse(
         provider=provider,
         models=[
@@ -180,8 +181,10 @@ async def list_upstream(
                 name=m.name,
                 deprecated=m.deprecated,
                 tools=m.tools,
-                unsupported=bool(source)
-                and unsupported_models.is_unsupported(source, m.id),
+                format=learned.get(m.id),
+                unsupported=model_formats.is_unsupported(source, m.id)
+                if source
+                else False,
             )
             for m in listing.models
         ],
@@ -193,28 +196,29 @@ async def list_upstream(
 
 
 @router.delete(
-    "/unsupported-models/{source}/{model_id:path}",
+    "/model-formats/{source}/{model_id:path}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 @limiter.limit(settings.RATE_LIMIT_ADMIN)
-async def allow_unsupported_model(
+async def forget_model_format(
     request: Request,
     source: Literal["opencode-go", "opencode-zen"],
     model_id: str,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    """Clear a learned refusal, so pickers offer the model again.
+    """Forget a model's learned format ("Detect again").
 
-    For when OpenCode starts serving a model over /chat/completions that it
-    once refused. If it still can't, the next call learns that again.
+    The next call speaks chat again and, if refused, detects the format afresh.
+    For a model recorded as answering in no format that OpenCode has since
+    started translating, this is the only way back into the pickers.
     """
-    if not await unsupported_models.forget(db, source, model_id):
-        raise HTTPException(status_code=404, detail="Not flagged as unsupported")
+    if not await model_formats.forget(db, source, model_id):
+        raise HTTPException(status_code=404, detail="No learned format to forget")
     record_admin_action(
         db,
         actor=admin,
-        action="unsupported_model.allow",
+        action="model_format.forget",
         target_type="upstream_model",
         target_id=f"{source}/{model_id}",
     )
