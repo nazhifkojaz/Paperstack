@@ -96,7 +96,7 @@ const KEYS: ApiKeyInfo[] = [
 
 const PREFS: LLMPreferences = {
     conversation: { source: 'paperstack', model: 'paper-fast' },
-    analysis: { source: 'paperstack', model: null },
+    analysis: { source: 'paperstack', model: 'paper-balanced' },
 }
 
 function renderChoices(props: Parameters<typeof ModelChoices>[0] = {}) {
@@ -125,9 +125,7 @@ beforeEach(() => {
     vi.mocked(settings.updateLLMPreferences).mockReset()
     vi.mocked(settings.updateLLMPreferences).mockImplementation(async (update) => ({
         ...PREFS,
-        ...Object.fromEntries(
-            Object.entries(update).map(([k, v]) => [k, v ?? { source: 'paperstack', model: null }]),
-        ),
+        ...update,
     }))
     vi.mocked(toast.error).mockReset()
 })
@@ -140,7 +138,7 @@ describe('ModelChoices', () => {
         await waitFor(() => expect(chat).toHaveTextContent('PaperFast'))
         expect(chat).toHaveTextContent('1× credits')
         const analysis = screen.getByRole('combobox', { name: 'Highlights and summaries' })
-        expect(analysis).toHaveTextContent('Paperstack default')
+        expect(analysis).toHaveTextContent('PaperBalanced')
         expect(screen.getAllByText('Uses your daily credits.')).toHaveLength(2)
     })
 
@@ -247,15 +245,14 @@ describe('ModelChoices', () => {
         )
     })
 
-    it('goes back to the Paperstack default', async () => {
+    it('offers models only, with no "default" row of its own', async () => {
         renderChoices()
         const list = await openPicker('Chat and explain')
 
-        fireEvent.click(within(list).getByRole('option', { name: 'Paperstack default' }))
-
-        await waitFor(() =>
-            expect(settings.updateLLMPreferences).toHaveBeenCalledWith({ conversation: null }),
-        )
+        const options = within(list).getAllByRole('option')
+        expect(options[0]).toHaveTextContent('PaperFast')
+        expect(options[0]).toHaveAttribute('aria-selected', 'true')
+        expect(within(list).queryByRole('option', { name: /default/i })).not.toBeInTheDocument()
     })
 
     it('puts the old pick back when the save fails', async () => {

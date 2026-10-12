@@ -184,7 +184,7 @@ async def test_removing_a_key_sends_its_picks_back_to_paperstack(
     data = (
         await admin_client.get("/v1/settings/llm-preferences", headers=auth_headers)
     ).json()
-    assert data["conversation"] == {"source": "paperstack", "model": None}
+    assert data["conversation"] == {"source": "paperstack", "model": "paper-fast"}
     # The OpenRouter pick wasn't paid by the removed key.
     assert data["analysis"] == {"source": "openrouter", "model": "openai/gpt-5.5"}
 

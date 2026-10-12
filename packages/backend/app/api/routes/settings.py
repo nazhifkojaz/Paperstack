@@ -118,8 +118,9 @@ _SOURCE_NAMES = {
 class ModelChoice(BaseModel):
     """One pick: who pays, and which model.
 
-    For 'paperstack' a null model means the default; any other source names
-    its model, from that provider's list or typed by hand.
+    For 'paperstack' a null model means the default, and is read back as the
+    default's id; any other source names its model, from that provider's list
+    or typed by hand.
     """
 
     source: ModelSource = "paperstack"
@@ -242,18 +243,24 @@ async def _get_or_create_prefs(
 
 
 def _choice(prefs: UserLLMPreferences, field: str, tier: str) -> ModelChoice:
-    """A saved pick as the picker should show it.
+    """A saved pick as the picker should show it: always a model.
+
+    A Paperstack pick with no model follows the app-key default (PaperFast
+    unless /admin flags another), and is reported as that model, so the picker
+    names what will answer. It stays null on file, so a new default in /admin
+    still reaches everyone who never picked.
 
     A Paperstack pick is only checked against the tier when it is written, so
     a model that has since become paid-only (or was removed) can still be on
-    file. The request path already serves the default instead; reporting null
-    here makes the picker say so, rather than showing a blank selection.
+    file. The request path already serves the default instead, and so does
+    this.
     """
     source = getattr(prefs, f"{field}_source")
     model = getattr(prefs, f"{field}_model")
-    if source == "paperstack" and model is not None:
-        if model not in config_service.selectable_model_ids_for_tier(tier):
-            model = None
+    if source == "paperstack" and (
+        model is None or model not in config_service.selectable_model_ids_for_tier(tier)
+    ):
+        model = config_service.default_model_for("opencode")
     return ModelChoice(source=source, model=model)
 
 

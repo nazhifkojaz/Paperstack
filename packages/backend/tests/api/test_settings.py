@@ -327,15 +327,16 @@ class TestModelSources:
 class TestLLMPreferences:
     """GET/PATCH /settings/llm-preferences: one pick per task, with its source."""
 
-    async def test_defaults_to_paperstack(
+    async def test_defaults_to_paperfast(
         self, client: AsyncClient, auth_headers: dict
     ) -> None:
+        """No pick on file reads back as the default model, never as unset."""
         resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
 
         assert resp.status_code == 200
         assert resp.json() == {
-            "conversation": {"source": "paperstack", "model": None},
-            "analysis": {"source": "paperstack", "model": None},
+            "conversation": {"source": "paperstack", "model": "paper-fast"},
+            "analysis": {"source": "paperstack", "model": "paper-fast"},
         }
 
     async def test_paperstack_models_need_no_key(
@@ -379,7 +380,7 @@ class TestLLMPreferences:
     ) -> None:
         await client.patch(
             "/v1/settings/llm-preferences",
-            json={"conversation": {"source": "paperstack", "model": "paper-fast"}},
+            json={"conversation": {"source": "paperstack", "model": "paper-smart"}},
             headers=auth_headers,
         )
         resp = await client.patch(
@@ -388,7 +389,42 @@ class TestLLMPreferences:
             headers=auth_headers,
         )
 
-        assert resp.json()["conversation"] == {"source": "paperstack", "model": None}
+        assert resp.json()["conversation"] == {
+            "source": "paperstack",
+            "model": "paper-fast",
+        }
+
+    async def test_an_unset_pick_follows_the_default_in_admin(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+        monkeypatch,
+    ) -> None:
+        """Nothing is written for an unset pick, so a new default reaches it."""
+        from app.db.models import LLMModelConfig
+        from app.services.config_service import ConfigService
+        from app.api.routes import settings as settings_routes
+
+        service = ConfigService()
+        monkeypatch.setattr(settings_routes, "config_service", service)
+        for model_id, is_default in (("paper-fast", False), ("paper-balanced", True)):
+            db_session.add(
+                LLMModelConfig(
+                    model_id=model_id,
+                    provider="opencode",
+                    label=model_id,
+                    description="",
+                    is_provider_default=is_default,
+                )
+            )
+        await db_session.commit()
+        await service.refresh(db_session)
+
+        resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
+
+        assert resp.json()["conversation"]["model"] == "paper-balanced"
+        assert resp.json()["analysis"]["model"] == "paper-balanced"
 
     async def test_any_model_on_a_connected_key(
         self,
@@ -527,7 +563,7 @@ class TestLLMPreferences:
         test_user,
         monkeypatch,
     ) -> None:
-        """A preference saved before its model went paid-only shows as unset.
+        """A preference saved before its model went paid-only shows the default.
 
         The request path already serves the default for it; the picker should
         say so instead of showing a blank selection.
@@ -538,6 +574,15 @@ class TestLLMPreferences:
 
         service = ConfigService()
         monkeypatch.setattr(settings_routes, "config_service", service)
+        db_session.add(
+            LLMModelConfig(
+                model_id="paper-fast",
+                provider="opencode",
+                label="PaperFast",
+                description="Free",
+                is_provider_default=True,
+            )
+        )
         db_session.add(
             LLMModelConfig(
                 model_id="vendor/premium",
@@ -561,5 +606,8 @@ class TestLLMPreferences:
         resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
 
         assert resp.status_code == 200
-        assert resp.json()["conversation"] == {"source": "paperstack", "model": None}
-        assert resp.json()["analysis"]["model"] is None
+        assert resp.json()["conversation"] == {
+            "source": "paperstack",
+            "model": "paper-fast",
+        }
+        assert resp.json()["analysis"]["model"] == "paper-fast"
