@@ -276,13 +276,18 @@
    On colour: the obvious move for anything bookish is a cream page with a
    high-contrast serif and a terracotta accent. That is the default, not a
    choice. Here the ivory is contained to a 3x5 object and the page itself is
-   the deep green of a reading-room lamp shade and a catalogue drawer's felt,
-   with the accent taken from a date-due stamp and spent in three places only:
-   focus, the claimed handle, and the submit.                                */
+   a cool blue-grey slate, quiet enough that the card is the only warm thing on
+   screen, with the accent taken from a date-due stamp and spent sparingly.
+   /welcome: focus, the claimed handle, and the submit. /login: focus and the
+   call number's @, nothing else.
+
+   Ivory text sits directly on the slate on /welcome. At 0.6 alpha it measures
+   4.54:1 against --field, the lighter stop: AA, with no margin to spare, so
+   don't lighten --field without raising that alpha.                         */
 @layer base {
   .auth-surface {
-    --field: #17352e;
-    --field-deep: #0f2621;
+    --field: #363f45;
+    --field-deep: #21282d;
     --stock: #f2f0e9;
     --rule: #c3bfb2;
     --ink: #23201b;
@@ -307,7 +312,7 @@
   border-radius: 2px;
   box-shadow:
     0 1px 0 rgba(35, 32, 27, 0.18),
-    0 18px 40px -18px rgba(9, 24, 20, 0.75);
+    0 18px 40px -18px rgba(10, 13, 16, 0.75);
 }
 
 .auth-rule {
@@ -373,5 +378,183 @@
     animation: none;
     opacity: 0;
     transition: opacity 120ms linear;
+  }
+}
+
+/* ── /login: the blank card ───────────────────────────────────────────────
+   A real 3x5 card, punched for the drawer rod. The hole is a mask, so the
+   page shows through it rather than a painted circle pretending to.        */
+.auth-surface {
+  --hole: radial-gradient(
+    circle at 50% calc(100% - 1.75rem),
+    transparent 0.6875rem,
+    #000 calc(0.6875rem + 0.75px)
+  );
+  /* One pitch for every ruled line, so the wordmark's rule and the typed
+     lines below it read as the same printed card. */
+  --pitch: 1.75rem;
+  --card-pad-x: 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .auth-surface {
+    --card-pad-x: 2rem;
+  }
+}
+
+.auth-login-lift {
+  position: relative;
+  filter: drop-shadow(0 1px 0 rgba(35, 32, 27, 0.3))
+    drop-shadow(0 22px 22px rgba(10, 13, 16, 0.55));
+}
+
+.auth-login-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 1.5rem var(--card-pad-x) 4.25rem;
+  box-shadow: none;
+  -webkit-mask: var(--hole);
+  mask: var(--hole);
+}
+
+@media (min-width: 640px) {
+  .auth-login-card {
+    aspect-ratio: 5 / 3;
+    padding-top: 1.75rem;
+  }
+}
+
+/* The rest of the stack: solid, darker stock rather than translucent ivory,
+   so they read as paper further back and not as a glow. Punched too — the
+   slivers of them visible through the front card's hole are what makes it a
+   stack rather than one card. */
+.auth-pile-card {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  -webkit-mask: var(--hole);
+  mask: var(--hole);
+}
+
+.auth-pile-card--back {
+  background: #bfb9a8;
+  transform: translate(-7px, 9px) rotate(-3deg);
+}
+
+.auth-pile-card--middle {
+  background: #d9d4c5;
+  transform: translate(6px, 4px) rotate(1.5deg);
+}
+
+.auth-wordmark {
+  margin: 1rem calc(var(--card-pad-x) * -1) 0;
+  padding: 0 var(--card-pad-x) 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--font-display);
+  font-size: 2.5rem;
+  font-weight: 460;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+@media (min-width: 640px) {
+  .auth-wordmark {
+    font-size: 3.25rem;
+  }
+}
+
+/* Typed onto the card's ruled lines. The rules are a background repeating at
+   the line pitch, so a wrapped second line on a phone lands on a rule too.
+   The top padding drops the text onto its rule the way a typewriter's does,
+   rather than floating midway between two. At least three rules: the lines
+   left blank are the ones the next screen fills in. */
+.auth-typed {
+  min-height: calc(var(--pitch) * 3);
+  margin: 0 calc(var(--card-pad-x) * -1);
+  padding: 0.25rem var(--card-pad-x) 0;
+  font-family: var(--font-card);
+  font-size: 0.875rem;
+  line-height: var(--pitch);
+  color: var(--ink);
+  background-image: linear-gradient(
+    to bottom,
+    transparent calc(var(--pitch) - 1px),
+    var(--rule) calc(var(--pitch) - 1px)
+  );
+  background-size: 100% var(--pitch);
+}
+
+.auth-signin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  height: 2.75rem;
+  padding: 0 1rem;
+  border-radius: 2px;
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+/* Side by side only once there is room; stacked, a zero basis would collapse
+   their height instead of sharing width. */
+@media (min-width: 640px) {
+  .auth-signin {
+    flex: 1 1 0;
+  }
+}
+
+.auth-signin:focus-visible {
+  outline: 2px solid var(--stamp);
+  outline-offset: 2px;
+}
+
+.auth-signin--primary {
+  background: var(--ink);
+  color: var(--stock);
+}
+
+.auth-signin--primary:hover {
+  background: #3b362e;
+}
+
+.auth-signin--secondary {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid rgba(35, 32, 27, 0.32);
+}
+
+.auth-signin--secondary:hover {
+  background: rgba(35, 32, 27, 0.05);
+  border-color: rgba(35, 32, 27, 0.55);
+}
+
+/* The one orchestrated moment: the card is drawn up off the stack. Nothing
+   else on the page moves. */
+@keyframes auth-card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(1.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.auth-rise {
+  animation: auth-card-rise 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-rise {
+    animation: none;
   }
 }
