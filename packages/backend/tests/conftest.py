@@ -54,7 +54,7 @@ def postgres_container() -> Generator[PostgresContainer, None, None]:
         return
 
     # Use pgvector-enabled image and enable the extension
-    with PostgresContainer("pgvector/pgvector:pg16") as postgres:
+    with PostgresContainer("pgvector/pgvector:pg17") as postgres:
         # Wait for the container to be ready
         postgres.get_connection_url()
         yield postgres
