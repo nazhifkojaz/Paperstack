@@ -8,7 +8,7 @@ https://paperstack.nazhif.dev
 
 Recommended production shape:
 
-- Neon for PostgreSQL.
+- PostgreSQL with pgvector as a Compose service (`db`) on the same VPS, dumped nightly and before every deploy (see [Backups](#16-backups)).
 - Docker Compose for the Paperstack frontend and backend.
 - Host Nginx as the public reverse proxy.
 - Certbot for Let's Encrypt TLS.
@@ -239,7 +239,10 @@ nano /opt/paperstack/packages/backend/.env
 Use production values:
 
 ```env
-DATABASE_URL=postgresql+asyncpg://<user>:<password>@<neon-host>/<database>?ssl=require
+POSTGRES_USER=paperstack
+POSTGRES_PASSWORD=...
+POSTGRES_DB=paperstack
+DATABASE_URL=postgresql+asyncpg://paperstack:<POSTGRES_PASSWORD>@db:5432/paperstack
 
 GITHUB_CLIENT_ID=...
 GITHUB_CLIENT_SECRET=...
@@ -272,7 +275,7 @@ Important env notes:
 - `ADMIN_EMAILS` is the **only** way the first admin is created. Set it before the first login after deploying the admin console, or `/admin` is unreachable and there is no in-app recovery — see [Admin console access](#admin-console-access) below.
 - `OPENCODE_API_KEY` (OpenCode Go plan) serves free-tier chat completions and must be present **before** deploying the OpenCode provider code — without it every free-tier AI request fails with 402. `OPENROUTER_API_KEY` stays for embeddings, the reranker, and BYOK.
 - `ANTHROPIC_API_KEY` serves any app-key catalog row whose provider is `anthropic`, which is how PaperFast and PaperSmart run on Claude, paid for by the Max plan's monthly API credits. It is optional. Without it, every Claude row silently falls back to its OpenCode `fallback_model`, so it is safe to deploy the code before the key exists. **The spend ceiling lives in the Anthropic Console, not in this app.** Create the key in a dedicated workspace with a monthly spend limit, and leave auto-reload off and buy no credits. When the pool or the limit runs out, Claude starts refusing calls and the app falls back to OpenCode on its own. A healthy fallback logs `Leaving Claude … credit pool exhausted` at WARNING. An ERROR-level `Leaving Claude` line means a request bug, not weather. Before moving a row onto Claude in `/admin`, run `PYTHONPATH=. python scripts/smoke_tool_calling.py --provider anthropic --model claude-haiku-5-5 --model claude-sonnet-5-5` in the api container. It calls Claude without the fallback, so a broken path fails there instead of hiding behind OpenCode.
-- Use your working Neon async SQLAlchemy URL. If the SSL query parameter fails, use Neon's current SQLAlchemy asyncpg format for your connection string.
+- The `db` container reads `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` from this same file, so it stays the one secret to back up. Postgres applies them only when its data volume is first created; changing `POSTGRES_PASSWORD` later does not change the real password, so if you rotate it, run `ALTER ROLE` in the database as well. `DATABASE_URL` must carry the same password, the host `db` and no SSL parameter: the connection never leaves the Compose network. Use `openssl rand -hex 24` for the password, since hex needs no URL escaping. Because `db` reads this file too, any edit to it changes `db`'s config, and the next `up -d` or `up -d api` restarts Postgres along with the api (a few seconds; the data volume is untouched). To pick up an edit in the api alone, use `up -d --no-deps --force-recreate api`.
 
 Generate secrets on the VPS if needed:
 
@@ -343,7 +346,10 @@ The Compose file exposes containers only on localhost:
 ```text
 Frontend container: 127.0.0.1:3001 -> container port 80
 Backend container:  127.0.0.1:8001 -> container port 8000
+Database container: no host port; reachable only as `db` from this project's containers
 ```
+
+To open a SQL shell, exec into the container: `docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`. The database lives in the `paperstack_postgres-data` Docker volume. **Never run `docker compose down -v`** or prune volumes on this box: deleting that volume deletes the production database.
 
 That pattern works well for multiple projects on one VPS. Each project gets its own localhost ports, and host Nginx routes public domains to the right project.
 
@@ -361,13 +367,13 @@ Build images:
 docker compose -f docker-compose.prod.yml build
 ```
 
-Run database migrations against Neon:
+Run database migrations:
 
 ```bash
 docker compose -f docker-compose.prod.yml run --rm api uv run alembic upgrade head
 ```
 
-Run this even when the database is hosted by Neon. Neon provides PostgreSQL, but Alembic still creates and updates this app's schema inside that database. The command is safe to re-run when the database is already at the latest migration; Alembic will report that there is nothing new to apply.
+`run` starts the `db` service first and waits for it to report healthy. On a fresh volume this creates the whole schema in an empty database; if you are rebuilding the box with existing data, restore the latest dump first (see [Restore](#restore)) and then run this. The command is safe to re-run when the database is already at the latest migration; Alembic will report that there is nothing new to apply.
 
 Start the app:
 
@@ -541,11 +547,7 @@ production at the same time. After the internal health check passes, superseded
 Docker images carrying Paperstack's project label are pruned without affecting
 images from other VPS applications.
 
-The workflow applies migrations automatically but never downgrades them. Before
-merging a destructive or difficult-to-reverse migration, create a Neon snapshot
-or branch. A migration failure stops the deployment before the new containers
-replace the running application, but a successful migration is not rolled back
-if a later health check fails.
+The workflow applies migrations automatically but never downgrades them. Just before it migrates, it dumps the database with `scripts/backup-db.sh pre-deploy`, and a failed dump stops the deploy before anything changes. A migration failure stops the deployment before the new containers replace the running application, but a successful migration is not rolled back if a later health check fails: restore the `paperstack-pre-deploy-*` dump (see [Restore](#restore)) if you need the old schema back.
 
 ### GitHub production environment
 
@@ -637,11 +639,11 @@ This release includes onboarding UX improvements, contextual retrieval, auto-hig
 
 ### Pre-deploy backup
 
-Before deploying this update, create a Neon snapshot or branch. The embedding migration truncates the `pdf_chunks` table and resets PDF index status, so existing PDFs must be re-indexed lazily on next access.
+Before deploying this update, take a dump. The embedding migration truncates the `pdf_chunks` table and resets PDF index status, so existing PDFs must be re-indexed lazily on next access.
 
 ```bash
 cd /opt/paperstack
-pg_dump "$DATABASE_URL" > paperstack-pre-update-$(date +%F-%H%M).sql
+bash scripts/backup-db.sh pre-update
 ```
 
 ### Pull and build
@@ -736,7 +738,7 @@ promoted to `admin` when their *provider-verified* email matches an entry in
 ```bash
 # On the VPS, before the first post-deploy login
 nano /opt/paperstack/packages/backend/.env   # ADMIN_EMAILS=you@example.com
-docker compose -f docker-compose.prod.yml up -d --force-recreate api
+docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate api
 ```
 
 Then log out and back in — promotion happens during the OAuth callback, so an
@@ -858,7 +860,7 @@ docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-Only run database migrations forward. Do not casually downgrade production migrations unless you have a database backup and a tested rollback plan.
+Only run database migrations forward. Do not casually downgrade production migrations. If old code cannot run against the newer schema, restore the `paperstack-pre-deploy-*` dump taken just before that deploy (see [Restore](#restore)); anything written since that dump is lost.
 
 Return to the branch later:
 
@@ -869,23 +871,53 @@ git pull --ff-only origin main
 
 ## 16. Backups
 
-Neon stores the production database, so configure backups/snapshots in Neon.
+The production database lives on this VPS, in the `paperstack_postgres-data` volume, so the box is no longer disposable. PDFs are not at risk: they stay in each user's own GitHub repo.
 
-Before risky migrations:
+`scripts/backup-db.sh [label]` writes a `pg_dump -Fc` of the `db` service to `~/backups/paperstack/paperstack-<label>-<UTC time>.dump`, mode 600, and prunes dumps older than 14 days (`PAPERSTACK_BACKUP_KEEP_DAYS`). It only prunes after a successful dump, so a broken backup job never eats the last good copies. Two things call it:
 
-```text
-Create a Neon branch or snapshot
-Run migrations
-Smoke test login, upload, library, viewer, chat
+- The deploy job, with the label `pre-deploy`, just before migrations.
+- Cron, nightly. Install it once per box as `deploy` (`crontab -e`):
+
+```cron
+17 3 * * * bash /opt/paperstack/scripts/backup-db.sh nightly >>"$HOME/backups/paperstack/backup.log" 2>&1
 ```
 
-The VPS stores only app code, Docker images, logs, and env files. Back up this file securely:
+### Off-box copies
+
+A dump that only exists on the VPS dies with the VPS, and this box has died before. Set `PAPERSTACK_BACKUP_REMOTE` and the script also copies each dump there with `rclone copy`:
+
+1. `sudo apt install rclone`, then `rclone config` a remote, for example Backblaze B2 or Cloudflare R2 (both have free tiers far beyond a dump this size). Give the key write access to a single bucket only.
+2. Put the variable in front of the cron command: `17 3 * * * PAPERSTACK_BACKUP_REMOTE=b2:my-bucket/paperstack bash /opt/paperstack/scripts/backup-db.sh nightly >>…`.
+3. Run that command once by hand and check the file arrived.
+
+The remote only receives files, so prune it with a lifecycle rule on the bucket. Never put dumps in a GitHub repository: they contain user data. Until a remote is set up, pull a copy from your own machine now and then: `scp deploy@<your-vps-ip>:backups/paperstack/<file>.dump .`.
+
+### Restore
+
+The same steps cover rolling back a migration and rebuilding a lost box (on a new box, after §§3–9, with the dump copied to the box first):
+
+```bash
+cd /opt/paperstack
+compose=(docker compose -f docker-compose.prod.yml)
+"${compose[@]}" stop api
+"${compose[@]}" up -d --wait db
+"${compose[@]}" exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+"${compose[@]}" exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error --single-transaction' < ~/backups/paperstack/<file>.dump
+"${compose[@]}" exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c ANALYZE'
+"${compose[@]}" up -d api
+```
+
+`dropdb` deletes the current data, so take a dump of it first if there is anything in it you might still want. Restore a dump only into the same Postgres major version (17) or a newer one.
+
+### The env file
+
+Back up this file securely, separately from the dumps:
 
 ```text
 /opt/paperstack/packages/backend/.env
 ```
 
-Do not store this env file in GitHub.
+It holds the database password as well as every API key, and a dump is no use if `ENCRYPTION_KEY` is lost, because the encrypted OAuth and API tokens inside it cannot be read without it. Do not store this env file in GitHub.
 
 ## 17. Running More Projects On The Same VPS
 
@@ -979,9 +1011,9 @@ docker compose -f docker-compose.prod.yml run --rm api uv run python -c "from ap
 If migrations fail, check:
 
 ```text
-DATABASE_URL
-Neon SSL settings
-Neon pgvector support
+docker compose -f docker-compose.prod.yml ps db      (should be healthy)
+docker compose -f docker-compose.prod.yml logs db
+DATABASE_URL host is db and its password matches POSTGRES_PASSWORD
 Alembic migration output
 ```
 

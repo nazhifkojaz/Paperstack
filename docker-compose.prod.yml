@@ -1,4 +1,26 @@
 services:
+  # Production Postgres. No host port: only this project's containers reach it,
+  # as host `db`. It reads POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB from
+  # the backend env file, so that file stays the one secret to back up; the
+  # password only takes effect when the volume is first initialised.
+  # pg17 matches the Neon server the data came from. Never `down -v`: the
+  # volume IS the database. Backups: scripts/backup-db.sh.
+  db:
+    image: pgvector/pgvector:pg17
+    env_file:
+      - ${PAPERSTACK_ENV_FILE:-packages/backend/.env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    # Docker's 64 MB default is too small for parallel index builds.
+    shm_size: 256mb
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   api:
     build:
       context: .
@@ -9,6 +31,9 @@ services:
       - ${PAPERSTACK_ENV_FILE:-packages/backend/.env}
     ports:
       - "127.0.0.1:8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "uv", "run", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
@@ -31,3 +56,6 @@ services:
       api:
         condition: service_started
     restart: unless-stopped
+
+volumes:
+  postgres-data:

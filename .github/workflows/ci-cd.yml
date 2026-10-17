@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: paperstack
           POSTGRES_PASSWORD: paperstack
@@ -199,6 +199,11 @@ jobs:
 
           compose=(docker compose -f docker-compose.prod.yml)
           "${compose[@]}" build
+
+          # Migrations only run forward, so dump the database before they touch
+          # it. A failed dump stops the deploy here, before anything changes.
+          "${compose[@]}" up -d --wait db </dev/null
+          bash scripts/backup-db.sh pre-deploy </dev/null
 
           # This whole script arrives on stdin (ssh ... bash -se <<'DEPLOY').
           # "docker compose run" attaches stdin by default, so without -T and an
