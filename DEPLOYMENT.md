@@ -884,13 +884,22 @@ The production database lives on this VPS, in the `paperstack_postgres-data` vol
 
 ### Off-box copies
 
-A dump that only exists on the VPS dies with the VPS, and this box has died before. Set `PAPERSTACK_BACKUP_REMOTE` and the script also copies each dump there with `rclone copy`:
+A dump that only exists on the VPS dies with the VPS, and this box has died before. With `PAPERSTACK_BACKUP_REMOTE` set, the script also encrypts each dump and copies it there. It encrypts with a public key, so the server can make backups but can't read them, and neither can the storage provider or anyone who breaks into either.
 
-1. `sudo apt install rclone`, then `rclone config` a remote, for example Backblaze B2 or Cloudflare R2 (both have free tiers far beyond a dump this size). Give the key write access to a single bucket only.
-2. Put the variable in front of the cron command: `17 3 * * * PAPERSTACK_BACKUP_REMOTE=b2:my-bucket/paperstack bash /opt/paperstack/scripts/backup-db.sh nightly >>…`.
-3. Run that command once by hand and check the file arrived.
+1. **On your own computer**, not on the VPS, install [age](https://github.com/FiloSottile/age) and run `age-keygen -o paperstack-backup.key`. It prints the public key (`age1...`). Keep the file in your password manager and in one more place: without it, no off-box backup can be opened.
+2. In Cloudflare R2, create a second private bucket, for example `paperstack-backups`, and an API token with **Object Read & Write** for that bucket only. Under the bucket's settings, add a lifecycle rule that deletes objects after 90 days, and a bucket lock rule that keeps them for 30, so that a stolen token can't delete recent backups.
+3. On the VPS, as `deploy`: `sudo apt install age rclone`, then
 
-The remote only receives files, so prune it with a lifecycle rule on the bucket. Never put dumps in a GitHub repository: they contain user data. Until a remote is set up, pull a copy from your own machine now and then: `scp deploy@<your-vps-ip>:backups/paperstack/<file>.dump .`.
+```bash
+rclone config create r2 s3 provider=Cloudflare region=auto no_check_bucket=true \
+  endpoint=https://<account id>.r2.cloudflarestorage.com \
+  access_key_id=... secret_access_key=...
+```
+
+4. Put both variables in front of the cron command: `17 3 * * * PAPERSTACK_BACKUP_REMOTE=r2:paperstack-backups PAPERSTACK_BACKUP_AGE_KEY=age1... bash /opt/paperstack/scripts/backup-db.sh nightly >>…`.
+5. Run that command once by hand. Then, on your own computer, download the newest file from the bucket, decrypt it with `age --decrypt -i paperstack-backup.key -o paperstack.dump <file>.dump.age`, and check that `pg_restore --list paperstack.dump` prints a table of contents. **A backup counts only once you have opened one.**
+
+Never put dumps in a GitHub repository: they contain user data. Until a remote is set up, pull a copy from your own machine now and then: `scp deploy@<your-vps-ip>:backups/paperstack/<file>.dump .`.
 
 ### Restore
 
