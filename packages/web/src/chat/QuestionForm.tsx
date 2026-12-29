@@ -16,6 +16,7 @@ export function QuestionForm({ chat }: { chat: Chat }) {
     if (quote) ref.current?.focus()
   }, [quote])
 
+  const prompt = chat.subject.kind === 'paper' ? 'Ask about this paper' : 'Ask these papers'
   const send = () => {
     const question = draft.trim()
     if (!question || isBusy) return
@@ -57,8 +58,8 @@ export function QuestionForm({ chat }: { chat: Chat }) {
       <div className="flex items-end gap-2">
         <textarea
           ref={ref}
-          aria-label="Ask about this paper"
-          placeholder="Ask about this paper"
+          aria-label={prompt}
+          placeholder={prompt}
           rows={1}
           value={draft}
           maxLength={LONGEST_QUESTION}

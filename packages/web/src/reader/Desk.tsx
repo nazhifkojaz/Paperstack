@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouterState } from '@tanstack/react-router'
 import type { Highlight, NewHighlight, Paper } from 'api-client'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { messageOf } from '@/api'
 import { Chat } from '@/chat/Chat'
 import { ChatPanel } from '@/chat/ChatPanel'
@@ -27,12 +28,12 @@ import type { Pdf } from '@/reader/pdf/openPdf'
 import type { PaperView } from '@/reader/pdf/PaperView'
 import { useIsWide, usePanel } from '@/reader/panel'
 import { Message } from '@/reader/ReaderPage'
-import { PanelBody, SidePanel } from '@/reader/SidePanel'
 import { SummaryPanel } from '@/reader/SummaryPanel'
 import { Toolbar } from '@/reader/Toolbar'
 import { usePdf } from '@/reader/usePdf'
 import { paperRoute } from '@/router'
 import { buttonClass } from '@/ui/Button'
+import { PanelBody, SidePanel } from '@/ui/SidePanel'
 
 /** The marker: with it on, whatever is selected gets its colour at once. */
 export type Marker = { isOn: boolean; color: ColorName; draws: 'text' | 'box' }
@@ -109,7 +110,7 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
 
   const isScan = paper.problem === 'no_text'
   const queryClient = useQueryClient()
-  const [chat] = useState(() => new Chat(paper.id, queryClient))
+  const [chat] = useState(() => new Chat({ kind: 'paper', id: paper.id }, queryClient))
   useEffect(() => () => chat.stop(), [chat])
   const auto = useAutoHighlighting(paper.id)
   const [flash, setFlash] = useState<Evidence | null>(null)
@@ -155,6 +156,18 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
     setFlash(found)
   }
   const onCite = (citation: Citation) => void showCited(citation)
+
+  // Coming from an answer about several papers, to a place that it cites.
+  const claim = useRouterState({ select: ({ location }) => location.state.claim })
+  const isShown = useRef(false)
+  const showClaim = useEffectEvent(() => {
+    if (isShown.current || !claim) return
+    isShown.current = true
+    void showCited({ first: start, last: start, claim })
+  })
+  useEffect(() => {
+    if (view) showClaim()
+  }, [view])
 
   return (
     <div className="flex h-dvh flex-col">

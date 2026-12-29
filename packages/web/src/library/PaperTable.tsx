@@ -2,10 +2,10 @@ import type { Paper } from 'api-client'
 import type { ReactNode } from 'react'
 import { HighlightMarks, PaperLink } from '@/library/PaperParts'
 import { authorLine, readingPlace } from '@/library/papers'
-import type { LibrarySearch } from '@/library/search'
+import type { PaperSearch } from '@/library/search'
 import type { Selection } from '@/library/selection'
 
-type Order = Pick<LibrarySearch, 'sort' | 'reverse'>
+type Order = Pick<PaperSearch, 'sort' | 'reverse'>
 
 type Props = {
   papers: Paper[]

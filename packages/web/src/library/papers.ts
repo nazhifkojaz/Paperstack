@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { findPassages, listPapers, type Paper } from 'api-client'
 import { ask } from '@/api'
-import type { LibrarySearch } from '@/library/search'
+import type { PaperSearch } from '@/library/search'
 import { libraryQuery } from '@/queries'
 
 export const PAGE_SIZE = 24
@@ -15,7 +15,10 @@ export const MIN_PASSAGE_SEARCH = 3
 
 const LOOK_AGAIN_MS = 3000
 
-export function papersQuery({ show, collection, q, sort, reverse }: LibrarySearch) {
+export function papersQuery(
+  { show, q, sort, reverse }: PaperSearch,
+  collection: string | undefined,
+) {
   const query = { show, collection_id: collection, q, sort, reverse }
   return infiniteQueryOptions({
     queryKey: ['papers', query],
@@ -47,6 +50,7 @@ export async function refreshPapers(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['papers'] }),
     queryClient.invalidateQueries({ queryKey: ['paper'] }),
+    queryClient.invalidateQueries({ queryKey: ['collection'] }),
     queryClient.invalidateQueries({ queryKey: ['details'] }),
     queryClient.invalidateQueries({ queryKey: ['bibtex'] }),
     queryClient.invalidateQueries({ queryKey: libraryQuery.queryKey }),

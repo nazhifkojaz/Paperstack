@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-/** What is open next to the paper. On a narrow screen, it goes over it. */
+/** What is open next to the page. On a narrow screen, it goes over it. */
 export function SidePanel({ label, children }: { label: string; children: ReactNode }) {
   return (
     <aside

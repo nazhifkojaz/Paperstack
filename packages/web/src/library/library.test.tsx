@@ -4,7 +4,7 @@ import type { Paper } from 'api-client'
 import { expect, test, vi } from 'vitest'
 import { asTree, withInner } from '@/library/collections'
 import { authorLine, readingPlace } from '@/library/papers'
-import { readLibrarySearch } from '@/library/search'
+import { readPaperSearch } from '@/library/search'
 import { library, openApp, page, paper, Refusal } from '@/test/app'
 
 const RAG = '11111111-1111-4111-8111-111111111111'
@@ -13,7 +13,14 @@ const collections = [
   { id: RAG, name: 'RAG', parent_id: null, papers: 7 },
   { id: EVAL, name: 'Evaluation', parent_id: RAG, papers: 0 },
 ]
-const other = paper({ id: '00000000-0000-4000-8000-000000000002', title: 'Self-RAG', collections: [RAG] })
+const other = paper({
+  id: '00000000-0000-4000-8000-000000000002',
+  title: 'Self-RAG',
+  collections: [RAG],
+})
+const rag = {
+  [`GET /v2/collections/${RAG}`]: { id: RAG, name: 'RAG', papers: [paper()] },
+}
 
 const select = (title: string) => screen.findByRole('button', { name: `Select ${title}` })
 
@@ -21,10 +28,10 @@ const select = (title: string) => screen.findByRole('button', { name: `Select ${
 
 test('an address only keeps what makes sense', () => {
   expect(
-    readLibrarySearch({ show: 'reading', sort: 'year', reverse: true, view: 'list', q: 2017 }),
+    readPaperSearch({ show: 'reading', sort: 'year', reverse: true, view: 'list', q: 2017 }),
   ).toEqual({ show: 'reading', sort: 'year', reverse: true, view: 'list', q: '2017' })
   expect(
-    readLibrarySearch({ show: 'all', sort: 'x', reverse: 'yes', view: 'cards', q: '', collection: '1' }),
+    readPaperSearch({ show: 'all', sort: 'x', reverse: 'yes', view: 'cards', q: '' }),
   ).toEqual({})
 })
 
@@ -43,7 +50,9 @@ test('what a card says about authors and reading', () => {
 
 test('collections are shown below the one they are in', () => {
   const lost = { id: 'x', name: 'Lost', parent_id: 'gone', papers: 0 }
-  expect(asTree([...collections.toReversed(), lost]).map(({ name, depth }) => [name, depth])).toEqual([
+  expect(
+    asTree([...collections.toReversed(), lost]).map(({ name, depth }) => [name, depth]),
+  ).toEqual([
     ['RAG', 0],
     ['Evaluation', 1],
     ['Lost', 0],
@@ -72,7 +81,7 @@ test('shows papers as cards, and what is wrong with them', async () => {
 
 test('filters, sorting and the view live in the address', async () => {
   const user = userEvent.setup()
-  const app = openApp('/', { 'GET /v2/library': library({ collections }) })
+  const app = openApp('/', { 'GET /v2/library': library({ collections }), ...rag })
   await user.click(await screen.findByRole('button', { name: 'Unread' }))
   await user.selectOptions(screen.getByLabelText('Sort'), 'Title, A to Z')
   await user.click(screen.getByRole('button', { name: 'List' }))
@@ -91,8 +100,7 @@ test('filters, sorting and the view live in the address', async () => {
   // Another shelf keeps the order and the view, but not the filter.
   await user.click(screen.getByRole('link', { name: /^RAG/ }))
   expect(await screen.findByRole('heading', { name: 'RAG' })).toBeVisible()
-  expect(app.address()).toBe(`/?view=list&sort=title&reverse=true&collection=${RAG}`)
-  expect(screen.getByRole('link', { name: /^RAG/ })).toHaveAttribute('aria-current', 'page')
+  expect(app.address()).toBe(`/collections/${RAG}?view=list&sort=title&reverse=true`)
 })
 
 test('shows more papers on request', async () => {
@@ -143,7 +151,9 @@ test('searches in titles and inside papers, after a pause in typing', async () =
 test('says when papers could not be loaded', async () => {
   const user = userEvent.setup()
   let works = false
-  openApp('/', { 'GET /v2/papers': () => (works ? page(paper()) : new Refusal(400, 'Not now.')) })
+  openApp('/', {
+    'GET /v2/papers': () => (works ? page(paper()) : new Refusal(400, 'Not now.')),
+  })
   expect(await screen.findByRole('alert')).toHaveTextContent('Not now.')
   works = true
   await user.click(screen.getByRole('button', { name: 'Try again' }))
@@ -245,8 +255,9 @@ test('goes on adding while someone opens a paper', async () => {
 
 test('adds a link to the collection that is open', async () => {
   const user = userEvent.setup()
-  const app = openApp(`/?collection=${RAG}`, {
+  const app = openApp(`/collections/${RAG}`, {
     'GET /v2/library': library({ collections }),
+    ...rag,
     'POST /v2/papers/from-address': new Refusal(422, 'No free PDF found there.'),
   })
   await user.click(await screen.findByRole('button', { name: 'Add a paper' }))
@@ -295,7 +306,9 @@ test('deletes only after asking', async () => {
   const dialog = within(screen.getByRole('dialog', { name: 'Delete 1 paper?' }))
   expect(app.callsTo('POST /v2/papers/delete')).toHaveLength(0)
   await user.click(dialog.getByRole('button', { name: 'Delete' }))
-  await waitFor(() => expect(screen.queryByRole('region', { name: 'Selected papers' })).toBeNull())
+  await waitFor(() =>
+    expect(screen.queryByRole('region', { name: 'Selected papers' })).toBeNull(),
+  )
   expect(app.callsTo('POST /v2/papers/delete')[0]?.body).toEqual({ paper_ids: [paper().id] })
 
   // The next paper someone picks must not be asked about right away.
@@ -318,7 +331,12 @@ test('corrects the details of a paper', async () => {
   const path = `/v2/papers/${paper().id}/details`
   const app = openApp('/', {
     [`GET ${path}`]: { title: 'rag final', authors: null, year: null, doi: null },
-    [`POST ${path}/look-up`]: { title: 'RAG', authors: 'Patrick Lewis', year: 2020, doi: '10.1/x' },
+    [`POST ${path}/look-up`]: {
+      title: 'RAG',
+      authors: 'Patrick Lewis',
+      year: 2020,
+      doi: '10.1/x',
+    },
     [`PUT ${path}`]: { title: 'RAG' },
   })
   await user.click(await select('Retrieval-Augmented Generation'))
@@ -339,8 +357,9 @@ test('corrects the details of a paper', async () => {
 
 test('makes, moves and deletes collections', async () => {
   const user = userEvent.setup()
-  const app = openApp(`/?collection=${RAG}`, {
+  const app = openApp('/', {
     'GET /v2/library': library({ collections }),
+    ...rag,
     'POST /v1/collections': collections[0],
     [`PATCH /v1/collections/${RAG}`]: collections[0],
     [`DELETE /v1/collections/${RAG}`]: {},
@@ -356,7 +375,8 @@ test('makes, moves and deletes collections', async () => {
     position: 2,
   })
 
-  await user.click(screen.getByRole('button', { name: 'Change' }))
+  await user.click(screen.getByRole('link', { name: /^RAG/ }))
+  await user.click(await screen.findByRole('button', { name: 'Change' }))
   expect(screen.queryByLabelText('Inside')).toBeNull() // only itself and what is in it
   await user.type(screen.getByLabelText('Name'), '!')
   await user.click(screen.getByRole('button', { name: 'Save' }))

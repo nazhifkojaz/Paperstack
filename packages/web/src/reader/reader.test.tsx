@@ -6,7 +6,7 @@ import type { Heading } from '@/reader/pdf/openPdf'
 import { readPageText } from '@/reader/pdf/pageText'
 import type { ViewState } from '@/reader/pdf/PaperView'
 import { readable, type SelectedText } from '@/reader/pdf/selection'
-import { type Call, openApp, page, paper, Refusal } from '@/test/app'
+import { answering, type Call, openApp, page, paper, Refusal } from '@/test/app'
 
 // jsdom can't draw or lay out a page. These stand in for pdf.js: the paper has three
 // pages with one line of text on each, and tests set what is on the screen.
@@ -449,22 +449,6 @@ test('selected text reads like it was typed', () => {
 const CHAT = '/v1/chat/conversations'
 const conversation = { id: 'talk', title: null, pdf_id: PAPER, created_at: '', updated_at: '' }
 
-/** An answer that comes in piece by piece, and what is still to come. */
-function answering() {
-  const encoder = new TextEncoder()
-  let to: ReadableStreamDefaultController<Uint8Array>
-  const body = new ReadableStream<Uint8Array>({ start: (controller) => void (to = controller) })
-  return {
-    response: () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
-    send: (event: object) =>
-      act(async () => {
-        to.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`))
-        await new Promise((done) => setTimeout(done))
-      }),
-    end: () => act(() => to.close()),
-  }
-}
-
 /** The chat, once the paper is there too. */
 async function chatPanel() {
   await screen.findByRole('textbox', { name: 'Page' })
@@ -518,6 +502,19 @@ test('answers a question, and jumps to the passage it cites', async () => {
   await userEvent.click(await chat.findByRole('button', { name: 'p. 3' }))
   await waitFor(() => expect(fake.view?.shown.at(-1)).toEqual([{ page: 3, y: 0.2 }, 'middle']))
   expect(screen.getByTestId('marks').querySelectorAll('.flash')).toHaveLength(1)
+})
+
+test('shows the sentence that an answer about several papers refers to', async () => {
+  const app = openPaper([])
+  await screen.findByRole('textbox', { name: 'Page' })
+  act(() => {
+    app.history.push('/')
+  })
+  await screen.findByRole('searchbox')
+  act(() => {
+    app.history.push(`/papers/${PAPER}?page=3`, { claim: 'Its BLEU score is 28.4' })
+  })
+  await waitFor(() => expect(fake.view?.shown.at(-1)).toEqual([{ page: 3, y: 0.2 }, 'middle']))
 })
 
 const fakeLayer = () => fake.view?.layer ?? document.body
