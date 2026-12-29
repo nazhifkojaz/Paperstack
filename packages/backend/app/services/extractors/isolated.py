@@ -1,6 +1,6 @@
 """Read a PDF in a process of its own.
 
-Reading blocks for seconds and can take around 1 GB of memory for a long paper,
+Reading blocks for seconds and can take hundreds of MB of memory for one paper,
 which Python doesn't give back. In a separate process it can't freeze anything
 else, the memory is freed when it ends, and a PDF that crashes the parser or
 runs out of memory fails alone.

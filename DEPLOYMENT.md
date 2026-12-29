@@ -557,7 +557,7 @@ The workflow applies migrations automatically but never downgrades them. Just be
 
 CI builds the `paperstack-api` and `paperstack-web` images and, on a push to `main`, uploads them to GitHub's registry as `ghcr.io/nazhifkojaz/paperstack-api:<commit>` and `paperstack-web:<commit>`. The deploy job then runs `scripts/fetch-images.sh` on the VPS, which pulls that pair and names it `paperstack-api:latest` and `paperstack-web:latest`, the names Compose runs. If the pull fails, the script builds the images on the VPS instead and the deploy log shows a warning. The pair that was running before is kept as `:previous` for [Rollback](#15-rollback).
 
-The registry packages are private, and nothing needs setting up: the workflow uses its own `GITHUB_TOKEN`, which expires when the job ends and is never saved on the VPS. Keep the packages private while the API image contains `pymupdf-layout`, whose licence allows only non-commercial use.
+The registry packages are private, and nothing needs setting up: the workflow uses its own `GITHUB_TOKEN`, which expires when the job ends and is never saved on the VPS. Keep the packages private: older API images contain `pymupdf-layout`, whose licence allows only non-commercial use. Newer ones don't.
 
 ### The worker
 
