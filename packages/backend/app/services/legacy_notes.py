@@ -8,16 +8,10 @@ the annotation's metadata, but the old notes are still in the database.
 
 import re
 
-_AI_BLOCK = re.compile(
-    r"(?:^|\n{2,})\[AI Explanation\s*[—-]\s*([^\]]+)\]\s*"
-    r"([\s\S]*?)(?=\n{2,}\[AI Explanation\s*[—-]|\s*$)"
-)
+_HEADING = re.compile(r"^\[AI Explanation {0,4}[—-][^\]\n]{1,100}\]", re.MULTILINE)
 
 
 def split_note(note: str | None) -> tuple[str | None, str | None]:
     """The user's own note, and the last explanation that was added to it."""
-    if not note:
-        return None, None
-    explanations = [block[2].strip() for block in _AI_BLOCK.finditer(note)]
-    own = _AI_BLOCK.sub("", note).strip()
+    own, *explanations = (part.strip() for part in _HEADING.split(note or ""))
     return own or None, next((text for text in reversed(explanations) if text), None)

@@ -1,5 +1,6 @@
 """The new app's reader: highlights and notes on a paper."""
 
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -76,6 +77,11 @@ def test_old_notes_with_an_explanation_in_them():
     assert split_note(OLD_EXPLANATION) == (None, "Because of recall.")
     assert split_note("Mine.") == ("Mine.", None)
     assert split_note(None) == (None, None)
+
+    started = time.perf_counter()
+    for hostile in ("\n", " ", "[AI Explanation -", "\n\n[AI Explanation - x]"):
+        split_note(OLD_EXPLANATION + hostile * 100_000 + "x")
+    assert time.perf_counter() - started < 1
 
 
 async def test_everything_the_reader_shows(browser, paper, marks, test_user):
