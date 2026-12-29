@@ -12,7 +12,14 @@ import pytest
 import pytest_asyncio
 import respx
 from httpx import AsyncClient, ASGITransport, Response
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from pgqueuer.db import AsyncpgDriver
+from pgqueuer.queries import Queries
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy import delete, text
 from testcontainers.postgres import PostgresContainer
 
@@ -86,6 +93,12 @@ def test_engine(postgres_container: PostgresContainer):
     # or we can run it in an event loop if needed
 
 
+async def queue_tables(conn: AsyncConnection) -> Queries:
+    """PgQueuer on this connection, to manage or inspect the queue's tables."""
+    raw = await conn.get_raw_connection()
+    return Queries(AsyncpgDriver(raw.driver_connection))
+
+
 @pytest_asyncio.fixture(scope="session")
 async def _db_tables(test_engine):
     """Create all database tables once per test session.
@@ -97,8 +110,10 @@ async def _db_tables(test_engine):
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.execute(text("CREATE SCHEMA IF NOT EXISTS training_data"))
         await conn.run_sync(Base.metadata.create_all)
+        await (await queue_tables(conn)).install()
     yield
     async with test_engine.begin() as conn:
+        await (await queue_tables(conn)).uninstall()
         await conn.run_sync(Base.metadata.drop_all)
 
 
@@ -142,6 +157,24 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 async def concurrent_session_factory(test_engine, _db_tables):
     """Create independent committed sessions for lock/concurrency tests."""
     return async_sessionmaker(test_engine, expire_on_commit=False, autoflush=False)
+
+
+@pytest.fixture
+def job_sessions(concurrent_session_factory, monkeypatch):
+    """Point the sessions that background jobs open for themselves at the test database."""
+    for module in (
+        "auto_highlight_service",
+        "graph_service",
+        "indexing_service",
+        "insight_service",
+        "job_access",
+        "runtime",
+        "summary_service",
+    ):
+        monkeypatch.setattr(
+            f"app.services.{module}.SessionLocal", concurrent_session_factory
+        )
+    return concurrent_session_factory
 
 
 @pytest_asyncio.fixture
@@ -194,6 +227,7 @@ async def concurrent_user(concurrent_session_factory) -> AsyncGenerator[User, No
     finally:
         async with concurrent_session_factory() as session:
             await session.execute(delete(User).where(User.id == user.id))
+            await session.execute(text("DELETE FROM pgqueuer"))
             await session.commit()
 
 

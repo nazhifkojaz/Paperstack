@@ -47,6 +47,33 @@ services:
       retries: 3
       start_period: 30s
 
+  # Runs the slow work the api queues in the database: indexing, summaries,
+  # insights, graphs and highlights. Same image as the api.
+  worker:
+    image: paperstack-api
+    pull_policy: never
+    command: [".venv/bin/python", "-m", "app.worker"]
+    env_file:
+      - ${PAPERSTACK_ENV_FILE:-packages/backend/.env}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    # Reading a long paper can take 1 GB. Over this limit only that paper fails.
+    mem_limit: 1200m
+    # Gives way to the other containers (1024 each) when the CPU is busy. Not a
+    # `cpus` limit, which makes reading a paper take twice as long.
+    cpu_shares: 256
+    # On a deploy it finishes its running jobs first. Whatever is still running
+    # after this is started again by the new worker.
+    stop_grace_period: 2m
+    healthcheck:
+      test: ["CMD-SHELL", "test $$(( $$(date +%s) - $$(stat -c %Y /tmp/worker-alive) )) -lt 60"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
   web:
     build:
       context: .

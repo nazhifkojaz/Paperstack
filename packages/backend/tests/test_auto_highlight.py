@@ -11,7 +11,6 @@ from tests.fixtures import (
     create_test_annotation_set,
 )
 
-from tests.helpers import make_resolve_result as _make_resolve_result, init_http_clients
 
 _Passage = namedtuple("_Passage", ["content"])
 
@@ -21,7 +20,7 @@ def _patched_session(cache_row=None, mock_session=None):
     """Patch SessionLocal so auto-highlight helpers use a deterministic session."""
     if mock_session is None:
         mock_session = _mock_session(return_scalars=cache_row)
-    with patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl:
+    with patch("app.services.auto_highlight_service.SessionLocal") as mock_sl:
         mock_sl.return_value.__aenter__ = AsyncMock(return_value=mock_session)
         mock_sl.return_value.__aexit__ = AsyncMock(return_value=None)
         yield mock_session
@@ -111,129 +110,6 @@ async def test_cache_delete_not_found(client: AsyncClient, auth_headers):
     assert resp.status_code == 404
 
 
-class TestAutoHighlightOpenRouterRateLimit:
-    """Tests for OpenRouter error handling in auto-highlight."""
-
-    async def test_analyze_openrouter_429_returns_202(
-        self, client: AsyncClient, auth_headers, db_session, test_user
-    ):
-        """When OpenRouter 429s in background, POST still returns 202."""
-        init_http_clients()
-
-        from app.services.exceptions import LLMRateLimitError
-
-        pdf = await create_test_pdf(
-            db_session,
-            user_id=test_user.id,
-            title="Analyze Rate Limit PDF",
-            filename="analyze_rl.pdf",
-            github_sha="sha_analyze_rl",
-        )
-        await db_session.commit()
-
-        with (
-            patch(
-                "app.api.routes.auto_highlight.resolve_api_key_with_quota",
-                new_callable=AsyncMock,
-            ) as mock_resolve,
-            patch(
-                "app.api.routes.auto_highlight.LLMService",
-            ) as mock_llm_cls,
-            patch(
-                "app.api.routes.auto_highlight.IndexingService",
-            ) as mock_idx_cls,
-        ):
-            mock_resolve.return_value = _make_resolve_result(
-                provider="openrouter",
-                api_key="openrouter-key",
-            )
-
-            mock_llm = MagicMock()
-            mock_llm.extract_highlights_from_passages = AsyncMock(
-                side_effect=LLMRateLimitError("openrouter")
-            )
-            mock_llm_cls.return_value = mock_llm
-
-            mock_idx_svc = MagicMock()
-            mock_idx_status = MagicMock()
-            mock_idx_status.status = "indexed"
-            mock_idx_svc.get_or_create_status = AsyncMock(return_value=mock_idx_status)
-            mock_idx_svc.ensure_indexed = AsyncMock(return_value=mock_idx_status)
-            mock_idx_cls.return_value = mock_idx_svc
-
-            resp = await client.post(
-                "/v1/auto-highlight/analyze",
-                json={"pdf_id": str(pdf.id), "categories": ["findings"]},
-                headers=auth_headers,
-            )
-
-            assert resp.status_code == 202
-
-    async def test_analyze_user_own_key_skips_openrouter(
-        self, client: AsyncClient, auth_headers, db_session, test_user
-    ):
-        """When user has their own key, OpenRouter is never tried for auto-highlight."""
-        init_http_clients()
-
-        pdf = await create_test_pdf(
-            db_session,
-            user_id=test_user.id,
-            title="Analyze User Key PDF",
-            filename="analyze_userkey.pdf",
-            github_sha="sha_analyze_userkey",
-        )
-        await db_session.commit()
-
-        mock_highlights = [
-            {
-                "text": "User key finding",
-                "page": 1,
-                "category": "findings",
-                "reason": "Found by user's model",
-            },
-        ]
-
-        with (
-            patch(
-                "app.api.routes.auto_highlight.resolve_api_key_with_quota",
-                new_callable=AsyncMock,
-            ) as mock_resolve,
-            patch(
-                "app.api.routes.auto_highlight.LLMService",
-            ) as mock_llm_cls,
-            patch(
-                "app.api.routes.auto_highlight.IndexingService",
-            ) as mock_idx_cls,
-        ):
-            mock_resolve.return_value = _make_resolve_result(
-                provider="openrouter",
-                api_key="user-own-key",
-                is_in_house=False,
-                remaining=-1,
-            )
-
-            mock_llm = MagicMock()
-            mock_llm.extract_highlights_from_passages = AsyncMock(
-                return_value=mock_highlights
-            )
-            mock_llm_cls.return_value = mock_llm
-
-            mock_idx_svc = MagicMock()
-            mock_idx_status = MagicMock()
-            mock_idx_status.status = "indexed"
-            mock_idx_svc.get_or_create_status = AsyncMock(return_value=mock_idx_status)
-            mock_idx_svc.ensure_indexed = AsyncMock(return_value=mock_idx_status)
-            mock_idx_cls.return_value = mock_idx_svc
-
-            resp = await client.post(
-                "/v1/auto-highlight/analyze",
-                json={"pdf_id": str(pdf.id), "categories": ["findings"]},
-                headers=auth_headers,
-            )
-
-            assert resp.status_code == 202
-
-
 # ---------------------------------------------------------------------------
 # _validate_highlights_against_chunks
 # ---------------------------------------------------------------------------
@@ -241,7 +117,9 @@ class TestAutoHighlightOpenRouterRateLimit:
 
 class TestValidateHighlightsAgainstChunks:
     def test_exact_match_passes(self):
-        from app.api.routes.auto_highlight import _validate_highlights_against_chunks
+        from app.services.auto_highlight_service import (
+            _validate_highlights_against_chunks,
+        )
 
         passages = [_Passage("The algorithm achieves 95% accuracy on the test set.")]
         highlights = [{"text": "The algorithm achieves 95% accuracy on the test set."}]
@@ -252,7 +130,9 @@ class TestValidateHighlightsAgainstChunks:
         assert result[0]["text"] == highlights[0]["text"]
 
     def test_fuzzy_match_passes(self):
-        from app.api.routes.auto_highlight import _validate_highlights_against_chunks
+        from app.services.auto_highlight_service import (
+            _validate_highlights_against_chunks,
+        )
 
         passages = [
             _Passage("  The algorithm  achieves\n95% accuracy on the   test set.  ")
@@ -264,7 +144,9 @@ class TestValidateHighlightsAgainstChunks:
         assert len(result) == 1
 
     def test_short_quote_rejected(self):
-        from app.api.routes.auto_highlight import _validate_highlights_against_chunks
+        from app.services.auto_highlight_service import (
+            _validate_highlights_against_chunks,
+        )
 
         passages = [_Passage("This is a short quote")]
         highlights = [{"text": "short"}]
@@ -274,7 +156,9 @@ class TestValidateHighlightsAgainstChunks:
         assert len(result) == 0
 
     def test_unmatched_quote_rejected(self):
-        from app.api.routes.auto_highlight import _validate_highlights_against_chunks
+        from app.services.auto_highlight_service import (
+            _validate_highlights_against_chunks,
+        )
 
         passages = [_Passage("The results show significant improvement.")]
         highlights = [
@@ -286,7 +170,9 @@ class TestValidateHighlightsAgainstChunks:
         assert len(result) == 0
 
     def test_mixed_valid_and_invalid(self):
-        from app.api.routes.auto_highlight import _validate_highlights_against_chunks
+        from app.services.auto_highlight_service import (
+            _validate_highlights_against_chunks,
+        )
 
         passages = [
             _Passage("The model achieves state-of-the-art performance on benchmark X.")
@@ -303,14 +189,18 @@ class TestValidateHighlightsAgainstChunks:
         assert result[0]["text"] == "state-of-the-art performance on benchmark X"
 
     def test_empty_highlights_returns_empty(self):
-        from app.api.routes.auto_highlight import _validate_highlights_against_chunks
+        from app.services.auto_highlight_service import (
+            _validate_highlights_against_chunks,
+        )
 
         result = _validate_highlights_against_chunks([], [_Passage("some text")])
 
         assert result == []
 
     def test_empty_passages_returns_empty(self):
-        from app.api.routes.auto_highlight import _validate_highlights_against_chunks
+        from app.services.auto_highlight_service import (
+            _validate_highlights_against_chunks,
+        )
 
         result = _validate_highlights_against_chunks([{"text": "some text"}], [])
 
@@ -324,7 +214,7 @@ class TestValidateHighlightsAgainstChunks:
 
 @pytest.mark.asyncio
 async def test_run_llm_analysis_filters_hallucinated_highlights():
-    from app.api.routes.auto_highlight import _run_llm_analysis
+    from app.services.auto_highlight_service import _run_llm_analysis
 
     cache_id = uuid.uuid4()
     llm_svc = MagicMock()
@@ -369,7 +259,7 @@ async def test_run_llm_analysis_filters_hallucinated_highlights():
 
 @pytest.mark.asyncio
 async def test_run_llm_analysis_marks_cache_failed_on_llm_error():
-    from app.api.routes.auto_highlight import _run_llm_analysis
+    from app.services.auto_highlight_service import _run_llm_analysis
 
     cache_id = uuid.uuid4()
     llm_svc = MagicMock()
@@ -378,7 +268,7 @@ async def test_run_llm_analysis_marks_cache_failed_on_llm_error():
     )
 
     with patch(
-        "app.api.routes.auto_highlight._mark_cache_failed",
+        "app.services.auto_highlight_service._mark_cache_failed",
         new_callable=AsyncMock,
     ) as mock_mark_failed:
         result = await _run_llm_analysis(
@@ -398,7 +288,7 @@ async def test_run_llm_analysis_marks_cache_failed_on_llm_error():
 
 @pytest.mark.asyncio
 async def test_run_llm_analysis_retries_transient_provider_error():
-    from app.api.routes.auto_highlight import _run_llm_analysis
+    from app.services.auto_highlight_service import _run_llm_analysis
     from app.services.exceptions import LLMProviderError
 
     cache_id = uuid.uuid4()
@@ -418,7 +308,9 @@ async def test_run_llm_analysis_retries_transient_provider_error():
         ]
     )
 
-    with patch("app.api.routes.auto_highlight.asyncio.sleep", new_callable=AsyncMock):
+    with patch(
+        "app.services.auto_highlight_service.asyncio.sleep", new_callable=AsyncMock
+    ):
         result = await _run_llm_analysis(
             llm_svc,
             [_Passage("In the trial, the treatment reduced symptoms.")],
@@ -443,7 +335,7 @@ async def test_run_llm_analysis_retries_transient_provider_error():
 
 @pytest.mark.asyncio
 async def test_run_llm_analysis_does_not_retry_auth_error():
-    from app.api.routes.auto_highlight import _run_llm_analysis
+    from app.services.auto_highlight_service import _run_llm_analysis
     from app.services.exceptions import LLMProviderError
 
     cache_id = uuid.uuid4()
@@ -453,7 +345,7 @@ async def test_run_llm_analysis_does_not_retry_auth_error():
     )
 
     with patch(
-        "app.api.routes.auto_highlight._mark_cache_failed",
+        "app.services.auto_highlight_service._mark_cache_failed",
         new_callable=AsyncMock,
     ) as mock_mark_failed:
         result = await _run_llm_analysis(
@@ -478,7 +370,7 @@ async def test_run_llm_analysis_does_not_retry_auth_error():
 
 @pytest.mark.asyncio
 async def test_parse_and_store_results_no_highlights_marks_cache_failed():
-    from app.api.routes.auto_highlight import _parse_and_store_results
+    from app.services.auto_highlight_service import _parse_and_store_results
 
     cache_id = uuid.uuid4()
     cache_row = MagicMock()
@@ -488,9 +380,9 @@ async def test_parse_and_store_results_no_highlights_marks_cache_failed():
     mock_session = _mock_session()
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
         patch(
-            "app.api.routes.auto_highlight._get_cache_row",
+            "app.services.auto_highlight_service._get_cache_row",
             new_callable=AsyncMock,
         ) as mock_get_cache_row,
     ):
@@ -519,15 +411,17 @@ async def test_parse_and_store_results_no_highlights_marks_cache_failed():
 
 @pytest.mark.asyncio
 async def test_augment_shortlist_with_custom_queries_falls_back_to_original():
-    from app.api.routes.auto_highlight import _augment_shortlist_with_custom_queries
+    from app.services.auto_highlight_service import (
+        _augment_shortlist_with_custom_queries,
+    )
 
     original_shortlist = [_Passage("original shortlist passage")]
     mock_session = _mock_session()
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
         patch(
-            "app.api.routes.auto_highlight._chunk_for_analysis",
+            "app.services.auto_highlight_service._chunk_for_analysis",
             new_callable=AsyncMock,
         ) as mock_chunk_for_analysis,
     ):
@@ -580,14 +474,14 @@ def _mock_session(return_scalars=None):
 
 @pytest.mark.asyncio
 async def test_mark_cache_running_updates_status():
-    from app.api.routes.auto_highlight import _mark_cache_running
+    from app.services.auto_highlight_service import _mark_cache_running
 
     cache_row = MagicMock()
     cache_row.status = "pending"
     cache_row.progress_pct = 0
     mock_session = _mock_session(return_scalars=cache_row)
 
-    with patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl:
+    with patch("app.services.auto_highlight_service.SessionLocal") as mock_sl:
         mock_sl.return_value.__aenter__ = AsyncMock(return_value=mock_session)
         mock_sl.return_value.__aexit__ = AsyncMock(return_value=None)
 
@@ -601,14 +495,14 @@ async def test_mark_cache_running_updates_status():
 
 @pytest.mark.asyncio
 async def test_mark_cache_running_does_not_override_cancelled():
-    from app.api.routes.auto_highlight import _mark_cache_running
+    from app.services.auto_highlight_service import _mark_cache_running
 
     cache_row = MagicMock()
     cache_row.status = "cancelled"
     cache_row.progress_pct = 100
     mock_session = _mock_session(return_scalars=cache_row)
 
-    with patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl:
+    with patch("app.services.auto_highlight_service.SessionLocal") as mock_sl:
         mock_sl.return_value.__aenter__ = AsyncMock(return_value=mock_session)
         mock_sl.return_value.__aexit__ = AsyncMock(return_value=None)
 
@@ -621,7 +515,7 @@ async def test_mark_cache_running_does_not_override_cancelled():
 
 @pytest.mark.asyncio
 async def test_mark_cache_failed_stores_user_visible_error():
-    from app.api.routes.auto_highlight import _mark_cache_failed
+    from app.services.auto_highlight_service import _mark_cache_failed
 
     cache_row = MagicMock()
     cache_row.status = "running"
@@ -629,7 +523,7 @@ async def test_mark_cache_failed_stores_user_visible_error():
     cache_row.llm_response = None
     mock_session = _mock_session(return_scalars=cache_row)
 
-    with patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl:
+    with patch("app.services.auto_highlight_service.SessionLocal") as mock_sl:
         mock_sl.return_value.__aenter__ = AsyncMock(return_value=mock_session)
         mock_sl.return_value.__aexit__ = AsyncMock(return_value=None)
 
@@ -643,7 +537,7 @@ async def test_mark_cache_failed_stores_user_visible_error():
 
 @pytest.mark.asyncio
 async def test_mark_cache_failed_does_not_override_cancelled():
-    from app.api.routes.auto_highlight import _mark_cache_failed
+    from app.services.auto_highlight_service import _mark_cache_failed
 
     cache_row = MagicMock()
     cache_row.status = "cancelled"
@@ -651,7 +545,7 @@ async def test_mark_cache_failed_does_not_override_cancelled():
     cache_row.llm_response = {"error": "Analysis cancelled."}
     mock_session = _mock_session(return_scalars=cache_row)
 
-    with patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl:
+    with patch("app.services.auto_highlight_service.SessionLocal") as mock_sl:
         mock_sl.return_value.__aenter__ = AsyncMock(return_value=mock_session)
         mock_sl.return_value.__aexit__ = AsyncMock(return_value=None)
 
@@ -663,8 +557,8 @@ async def test_mark_cache_failed_does_not_override_cancelled():
 
 
 @pytest.mark.asyncio
-async def test_mark_cache_cancelled_updates_status():
-    from app.api.routes.auto_highlight import _mark_cache_cancelled
+async def test_cancel_analysis_updates_status():
+    from app.services.auto_highlight_service import cancel_analysis
 
     cache_row = MagicMock()
     cache_row.id = uuid.uuid4()
@@ -674,11 +568,7 @@ async def test_mark_cache_cancelled_updates_status():
     cache_row.annotation_set_id = uuid.uuid4()
     mock_session = _mock_session(return_scalars=cache_row)
 
-    with patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl:
-        mock_sl.return_value.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_sl.return_value.__aexit__ = AsyncMock(return_value=None)
-
-        result = await _mark_cache_cancelled(cache_row.id)
+    result = await cancel_analysis(mock_session, cache_row)
 
     assert result == cache_row
     assert cache_row.status == "cancelled"
@@ -691,14 +581,14 @@ async def test_mark_cache_cancelled_updates_status():
 
 @pytest.mark.asyncio
 async def test_run_quick_analysis_stops_before_llm_when_cancelled():
-    from app.api.routes.auto_highlight import _run_quick_analysis
+    from app.services.auto_highlight_service import _run_quick_analysis
 
     cache_id = uuid.uuid4()
     llm_svc = MagicMock()
     llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[])
 
     with patch(
-        "app.api.routes.auto_highlight._is_cache_cancelled",
+        "app.services.auto_highlight_service._is_cache_cancelled",
         new_callable=AsyncMock,
     ) as mock_is_cancelled:
         mock_is_cancelled.return_value = True
@@ -721,7 +611,7 @@ async def test_run_quick_analysis_stops_before_llm_when_cancelled():
 
 @pytest.mark.asyncio
 async def test_run_analysis_background_quick_success():
-    from app.api.routes.auto_highlight import _run_analysis_background
+    from app.services.auto_highlight_service import _run_analysis_background
 
     pdf_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -755,15 +645,15 @@ async def test_run_analysis_background_quick_success():
     }
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
-        patch("app.api.routes.auto_highlight.IndexingService") as mock_idx_cls,
-        patch("app.api.routes.auto_highlight.LLMService") as mock_llm_cls,
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.IndexingService") as mock_idx_cls,
+        patch("app.services.auto_highlight_service.LLMService") as mock_llm_cls,
         patch(
-            "app.api.routes.auto_highlight.highlight_shortlist_service.shortlist_chunks",
+            "app.services.auto_highlight_service.highlight_shortlist_service.shortlist_chunks",
             new_callable=AsyncMock,
         ) as mock_shortlist,
         patch(
-            "app.api.routes.auto_highlight.extract_abstract_text",
+            "app.services.auto_highlight_service.extract_abstract_text",
             new_callable=AsyncMock,
         ) as mock_extract_abstract,
     ):
@@ -842,7 +732,7 @@ async def test_run_analysis_background_quick_success():
 
 @pytest.mark.asyncio
 async def test_run_analysis_background_thorough_combines_non_empty_reasoning_traces():
-    from app.api.routes.auto_highlight import _run_analysis_background
+    from app.services.auto_highlight_service import _run_analysis_background
 
     pdf_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -873,15 +763,15 @@ async def test_run_analysis_background_thorough_combines_non_empty_reasoning_tra
         shortlist.append(passage)
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
-        patch("app.api.routes.auto_highlight.IndexingService") as mock_idx_cls,
-        patch("app.api.routes.auto_highlight.LLMService") as mock_llm_cls,
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.IndexingService") as mock_idx_cls,
+        patch("app.services.auto_highlight_service.LLMService") as mock_llm_cls,
         patch(
-            "app.api.routes.auto_highlight.highlight_shortlist_service.shortlist_chunks",
+            "app.services.auto_highlight_service.highlight_shortlist_service.shortlist_chunks",
             new_callable=AsyncMock,
         ) as mock_shortlist,
         patch(
-            "app.api.routes.auto_highlight.extract_abstract_text",
+            "app.services.auto_highlight_service.extract_abstract_text",
             new_callable=AsyncMock,
         ) as mock_extract_abstract,
     ):
@@ -974,7 +864,7 @@ async def test_run_thorough_analysis_concurrent_preserves_order(monkeypatch):
     drive progress monotonically to 100, regardless of completion order."""
     import asyncio as _asyncio
 
-    from app.api.routes import auto_highlight as ah
+    from app.services import auto_highlight_service as ah
 
     # Opt into concurrency for this test (default is 1 = sequential).
     monkeypatch.setattr(ah.settings, "AUTO_HIGHLIGHT_THOROUGH_CONCURRENCY", 3)
@@ -1023,9 +913,9 @@ async def test_run_thorough_analysis_concurrent_preserves_order(monkeypatch):
         return svc
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
         patch(
-            "app.api.routes.auto_highlight.LLMService",
+            "app.services.auto_highlight_service.LLMService",
             side_effect=_make_llm_svc,
         ),
     ):
@@ -1071,7 +961,7 @@ async def test_run_thorough_analysis_concurrent_preserves_order(monkeypatch):
 async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
     """The on_rate_limit callback fires on a provider 429 so the caller can
     back off concurrent batches before the retry lands."""
-    from app.api.routes.auto_highlight import _run_llm_analysis
+    from app.services.auto_highlight_service import _run_llm_analysis
     from app.services.exceptions import LLMRateLimitError, LLMProviderError
 
     cache_id = uuid.uuid4()
@@ -1092,7 +982,9 @@ async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
     )
     on_rate_limit = AsyncMock()
 
-    with patch("app.api.routes.auto_highlight.asyncio.sleep", new_callable=AsyncMock):
+    with patch(
+        "app.services.auto_highlight_service.asyncio.sleep", new_callable=AsyncMock
+    ):
         result = await _run_llm_analysis(
             llm_svc,
             [_Passage("The paper says the model improves accuracy")],
@@ -1133,7 +1025,9 @@ async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
         ]
     )
     other_cb = AsyncMock()
-    with patch("app.api.routes.auto_highlight.asyncio.sleep", new_callable=AsyncMock):
+    with patch(
+        "app.services.auto_highlight_service.asyncio.sleep", new_callable=AsyncMock
+    ):
         await _run_llm_analysis(
             other_svc,
             [_Passage("The paper says the model improves accuracy")],
@@ -1156,7 +1050,7 @@ async def test_run_thorough_analysis_stops_when_the_pool_runs_dry(monkeypatch):
     shortlist was fifteen calls a user might be able to afford one of. Each
     batch re-gates as its turn comes up, exactly like bulk summarize.
     """
-    from app.api.routes import auto_highlight as ah
+    from app.services import auto_highlight_service as ah
     from app.services.exceptions import QuotaExhaustedError
 
     cache_id = uuid.uuid4()
@@ -1179,8 +1073,8 @@ async def test_run_thorough_analysis_stops_when_the_pool_runs_dry(monkeypatch):
     llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[])
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
-        patch("app.api.routes.auto_highlight.LLMService", return_value=llm_svc),
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.LLMService", return_value=llm_svc),
         patch.object(
             ah.quota_service,
             "check_credits",
@@ -1225,7 +1119,7 @@ async def test_run_thorough_analysis_stops_when_the_pool_runs_dry(monkeypatch):
 async def test_run_thorough_analysis_survives_transient_rate_limit(monkeypatch):
     """A provider 429 during a concurrent thorough run is retried (and the
     rate-limit backoff engaged); the run still completes."""
-    from app.api.routes import auto_highlight as ah
+    from app.services import auto_highlight_service as ah
     from app.services.exceptions import LLMRateLimitError
 
     monkeypatch.setattr(ah.settings, "AUTO_HIGHLIGHT_THOROUGH_CONCURRENCY", 2)
@@ -1277,12 +1171,14 @@ async def test_run_thorough_analysis_survives_transient_rate_limit(monkeypatch):
         return svc
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
         patch(
-            "app.api.routes.auto_highlight.LLMService",
+            "app.services.auto_highlight_service.LLMService",
             side_effect=_make_llm_svc,
         ),
-        patch("app.api.routes.auto_highlight.asyncio.sleep", new_callable=AsyncMock),
+        patch(
+            "app.services.auto_highlight_service.asyncio.sleep", new_callable=AsyncMock
+        ),
     ):
         mock_session = _mock_session()
 
@@ -1317,7 +1213,7 @@ async def test_run_thorough_analysis_survives_transient_rate_limit(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_analysis_background_setup_failure_no_shortlist():
-    from app.api.routes.auto_highlight import _run_analysis_background
+    from app.services.auto_highlight_service import _run_analysis_background
 
     pdf_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -1337,18 +1233,18 @@ async def test_run_analysis_background_setup_failure_no_shortlist():
     mock_idx_status.status = "not_indexed"
 
     with (
-        patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
-        patch("app.api.routes.auto_highlight.IndexingService") as mock_idx_cls,
+        patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
+        patch("app.services.auto_highlight_service.IndexingService") as mock_idx_cls,
         patch(
-            "app.api.routes.auto_highlight.highlight_shortlist_service.shortlist_chunks",
+            "app.services.auto_highlight_service.highlight_shortlist_service.shortlist_chunks",
             new_callable=AsyncMock,
         ) as mock_shortlist,
         patch(
-            "app.api.routes.auto_highlight.extract_abstract_text",
+            "app.services.auto_highlight_service.extract_abstract_text",
             new_callable=AsyncMock,
         ) as mock_extract_abstract,
         patch(
-            "app.api.routes.auto_highlight._mark_cache_failed",
+            "app.services.auto_highlight_service._mark_cache_failed",
             new_callable=AsyncMock,
         ) as mock_mark_failed,
     ):
@@ -1415,7 +1311,7 @@ async def test_run_analysis_background_setup_failure_no_shortlist():
 
 @pytest.mark.asyncio
 async def test_persist_thorough_batch_adds_annotations_and_progress():
-    from app.api.routes.auto_highlight import _persist_thorough_batch
+    from app.services.auto_highlight_service import _persist_thorough_batch
     from app.db.models import Annotation
 
     cache_id = uuid.uuid4()
@@ -1452,7 +1348,7 @@ async def test_persist_thorough_batch_adds_annotations_and_progress():
 
 @pytest.mark.asyncio
 async def test_persist_thorough_batch_returns_false_when_cancelled():
-    from app.api.routes.auto_highlight import _persist_thorough_batch
+    from app.services.auto_highlight_service import _persist_thorough_batch
 
     cache_row = MagicMock()
     cache_row.status = "cancelled"
@@ -1472,7 +1368,7 @@ async def test_persist_thorough_batch_returns_false_when_cancelled():
 
 @pytest.mark.asyncio
 async def test_persist_thorough_batch_returns_false_on_db_error():
-    from app.api.routes.auto_highlight import _persist_thorough_batch
+    from app.services.auto_highlight_service import _persist_thorough_batch
 
     cache_row = MagicMock()
     cache_row.status = "running"
@@ -1483,7 +1379,7 @@ async def test_persist_thorough_batch_returns_false_on_db_error():
     with (
         _patched_session(mock_session=mock_session),
         patch(
-            "app.api.routes.auto_highlight._mark_cache_failed",
+            "app.services.auto_highlight_service._mark_cache_failed",
             new_callable=AsyncMock,
         ) as mock_mark_failed,
     ):
@@ -1508,7 +1404,7 @@ async def test_persist_thorough_batch_returns_false_on_db_error():
 
 @pytest.mark.asyncio
 async def test_finalize_thorough_results_marks_complete():
-    from app.api.routes.auto_highlight import _finalize_thorough_results
+    from app.services.auto_highlight_service import _finalize_thorough_results
 
     cache_id = uuid.uuid4()
     cache_row = MagicMock()
@@ -1536,7 +1432,7 @@ async def test_finalize_thorough_results_marks_complete():
 
 @pytest.mark.asyncio
 async def test_finalize_thorough_results_no_highlights_marks_failed():
-    from app.api.routes.auto_highlight import _finalize_thorough_results
+    from app.services.auto_highlight_service import _finalize_thorough_results
 
     cache_row = MagicMock()
     cache_row.status = "running"
@@ -1557,7 +1453,7 @@ async def test_finalize_thorough_results_no_highlights_marks_failed():
 
 @pytest.mark.asyncio
 async def test_finalize_thorough_results_returns_false_when_cancelled():
-    from app.api.routes.auto_highlight import _finalize_thorough_results
+    from app.services.auto_highlight_service import _finalize_thorough_results
 
     cache_row = MagicMock()
     cache_row.status = "cancelled"
@@ -1580,7 +1476,7 @@ async def test_finalize_thorough_results_returns_false_when_cancelled():
 
 @pytest.mark.asyncio
 async def test_run_analysis_background_stops_when_cancelled_before_start():
-    from app.api.routes.auto_highlight import _run_analysis_background
+    from app.services.auto_highlight_service import _run_analysis_background
 
     cache_id = uuid.uuid4()
     mock_cache = MagicMock()
@@ -1590,7 +1486,7 @@ async def test_run_analysis_background_stops_when_cancelled_before_start():
     with (
         _patched_session(mock_cache),
         patch(
-            "app.api.routes.auto_highlight._is_cache_cancelled",
+            "app.services.auto_highlight_service._is_cache_cancelled",
             new_callable=AsyncMock,
         ) as mock_is_cancelled,
     ):
@@ -1644,7 +1540,7 @@ class TestUsageEventWiring:
     async def test_run_llm_analysis_records_ok_event(
         self, db_session, test_user, monkeypatch
     ):
-        from app.api.routes.auto_highlight import _run_llm_analysis
+        from app.services.auto_highlight_service import _run_llm_analysis
         from app.db.models import UsageEvent
         from app.services.llm_service import TokenUsage
 
@@ -1657,7 +1553,7 @@ class TestUsageEventWiring:
         llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[_HIGHLIGHT])
 
         with patch(
-            "app.api.routes.auto_highlight.SessionLocal",
+            "app.services.auto_highlight_service.SessionLocal",
             return_value=_UsageSessionCtx(db_session),
         ):
             result = await _run_llm_analysis(
@@ -1689,7 +1585,7 @@ class TestUsageEventWiring:
     async def test_run_llm_analysis_thorough_feature_lands(
         self, db_session, test_user, monkeypatch
     ):
-        from app.api.routes.auto_highlight import _run_llm_analysis
+        from app.services.auto_highlight_service import _run_llm_analysis
         from app.db.models import UsageEvent
 
         monkeypatch.setattr(db_session, "commit", db_session.flush)
@@ -1698,7 +1594,7 @@ class TestUsageEventWiring:
         llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[_HIGHLIGHT])
 
         with patch(
-            "app.api.routes.auto_highlight.SessionLocal",
+            "app.services.auto_highlight_service.SessionLocal",
             return_value=_UsageSessionCtx(db_session),
         ):
             await _run_llm_analysis(
@@ -1723,7 +1619,7 @@ class TestUsageEventWiring:
     async def test_run_llm_analysis_error_records_error_event(
         self, db_session, test_user, monkeypatch
     ):
-        from app.api.routes.auto_highlight import _run_llm_analysis
+        from app.services.auto_highlight_service import _run_llm_analysis
         from app.db.models import UsageEvent
         from app.services.exceptions import LLMProviderError
 
@@ -1735,11 +1631,11 @@ class TestUsageEventWiring:
 
         with (
             patch(
-                "app.api.routes.auto_highlight.SessionLocal",
+                "app.services.auto_highlight_service.SessionLocal",
                 return_value=_UsageSessionCtx(db_session),
             ),
             patch(
-                "app.api.routes.auto_highlight._mark_cache_failed",
+                "app.services.auto_highlight_service._mark_cache_failed",
                 new_callable=AsyncMock,
             ),
         ):
@@ -1766,16 +1662,16 @@ class TestUsageEventWiring:
     async def test_run_llm_analysis_without_telemetry_context_records_nothing(
         self, monkeypatch
     ):
-        from app.api.routes.auto_highlight import _run_llm_analysis
+        from app.services.auto_highlight_service import _run_llm_analysis
 
         llm_svc = MagicMock()
         llm_svc.last_usage = None
         llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[_HIGHLIGHT])
 
         with (
-            patch("app.api.routes.auto_highlight.SessionLocal") as mock_sl,
+            patch("app.services.auto_highlight_service.SessionLocal") as mock_sl,
             patch(
-                "app.api.routes.auto_highlight.charge_and_record",
+                "app.services.auto_highlight_service.charge_and_record",
                 new_callable=AsyncMock,
             ) as mock_record,
         ):
@@ -1796,7 +1692,7 @@ class TestUsageEventWiring:
     async def test_custom_queries_records_paper_queries_event(
         self, db_session, test_user, monkeypatch
     ):
-        from app.api.routes.auto_highlight import _generate_custom_queries
+        from app.services.auto_highlight_service import _generate_custom_queries
         from app.db.models import UsageEvent
         from app.services.llm_service import TokenUsage
 
@@ -1812,7 +1708,7 @@ class TestUsageEventWiring:
         )
 
         with patch(
-            "app.api.routes.auto_highlight.SessionLocal",
+            "app.services.auto_highlight_service.SessionLocal",
             return_value=_UsageSessionCtx(db_session),
         ):
             result = await _generate_custom_queries(
@@ -1844,7 +1740,7 @@ class TestUsageEventWiring:
         nothing usable, and the `finally` recorded ok with null tokens — which
         charges the unreported-call estimate.
         """
-        from app.api.routes.auto_highlight import _generate_custom_queries
+        from app.services.auto_highlight_service import _generate_custom_queries
         from app.db.models import UsageEvent, UserUsageQuota
         from app.services.exceptions import LLMRateLimitError
         from app.services.quota_service import quota_service
@@ -1872,7 +1768,7 @@ class TestUsageEventWiring:
         )
 
         with patch(
-            "app.api.routes.auto_highlight.SessionLocal",
+            "app.services.auto_highlight_service.SessionLocal",
             return_value=_UsageSessionCtx(db_session),
         ):
             result = await _generate_custom_queries(
@@ -1903,7 +1799,7 @@ class TestUsageEventWiring:
         self, db_session, test_user, monkeypatch
     ):
         """Cache-guard style early return: no LLM call, no event."""
-        from app.api.routes.auto_highlight import _generate_custom_queries
+        from app.services.auto_highlight_service import _generate_custom_queries
         from app.db.models import UsageEvent
 
         monkeypatch.setattr(db_session, "commit", db_session.flush)
@@ -1913,7 +1809,7 @@ class TestUsageEventWiring:
         setup.pdf_title = ""  # fails the title/abstract guard — no LLM call
 
         with patch(
-            "app.api.routes.auto_highlight.SessionLocal",
+            "app.services.auto_highlight_service.SessionLocal",
             return_value=_UsageSessionCtx(db_session),
         ):
             result = await _generate_custom_queries(

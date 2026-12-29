@@ -1,25 +1,28 @@
 """PDF indexing service for managing index status and coordinating indexing workflow.
 
-This service handles:
-1. Index status management (get, create, stale detection)
-2. Full indexing workflow (download → extract → chunk → embed)
-3. Retry logic for failed indexes
-4. Lazy indexing (index on demand when needed)
+Indexing (download → extract → chunk → embed) runs only in the worker, as an
+``IndexPdf`` job: ``run_indexing``. Anything that needs an indexed PDF calls
+``ensure_indexed``, which queues that job if needed and waits for it.
 
 Services raise custom exceptions. Route handlers translate to HTTP status codes.
 """
 
+import asyncio
 import logging
+import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 from typing import Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.db.engine import SessionLocal
 from app.db.models import Pdf, PdfChunk, PdfIndexStatus, User
+from app.modules.jobs import IndexPdf, Priority, enqueue
 from app.services.chunking_service import chunk_document
 from app.services.contextualizer import build_embed_inputs
 from app.services.embedding_service import EmbeddingService
@@ -30,8 +33,12 @@ from app.services.exceptions import (
     IndexingError,
     TextExtractionError,
 )
-from app.services.extractors import get_extractor
-from app.services.pdf_download_service import PdfDownloadService, PdfSource
+from app.services.extractors.isolated import extract_in_own_process
+from app.services.pdf_download_service import (
+    PdfDownloadService,
+    PdfSource,
+    pdf_download_service,
+)
 from app.services.storage.factory import get_storage_backend
 from app.services.text_extractor import validate_extraction
 
@@ -39,8 +46,11 @@ from app.services.text_extractor import validate_extraction
 logger = logging.getLogger(__name__)
 
 
-# Stale indexing threshold (minutes)
-STALE_INDEXING_MINUTES = 10
+# How long ensure_indexed waits for the worker. A web request gives up well before
+# the proxy does (300 s) and tells the user to try again; a job can wait out a queue.
+REQUEST_WAIT_SECONDS = 120
+JOB_WAIT_SECONDS = 1800
+_POLL_SECONDS = 0.5
 
 
 @dataclass
@@ -88,35 +98,6 @@ class IndexingService:
 
         return row
 
-    async def reset_if_stale(
-        self,
-        index_status: PdfIndexStatus,
-        db: AsyncSession,
-        stale_minutes: int = STALE_INDEXING_MINUTES,
-    ) -> bool:
-        """Reset status to 'not_indexed' if stale. Raises IndexInProgressError if actively indexing."""
-        if index_status.status != "indexing":
-            return False
-
-        stale_cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)
-
-        if index_status.updated_at and index_status.updated_at >= stale_cutoff:
-            # Still actively indexing
-            raise IndexInProgressError(
-                pdf_id=str(index_status.pdf_id),
-                updated_at=index_status.updated_at,
-            )
-
-        # Stale - reset to not_indexed
-        index_status.status = "not_indexed"
-        await db.flush()
-        logger.info(
-            "Reset stale indexing status for PDF %s (user %s)",
-            index_status.pdf_id,
-            index_status.user_id,
-        )
-        return True
-
     async def index_pdf(
         self,
         pdf_row: Pdf,
@@ -127,18 +108,17 @@ class IndexingService:
         """Full indexing workflow: download → extract → chunk → embed."""
         index_status.status = "indexing"
         index_status.updated_at = datetime.now(timezone.utc)
-        await db.flush()
+        await db.commit()  # so everyone watching the status sees it
 
         tmp_path: Path | None = None
         try:
             tmp_path = await self.download_pdf_for_row(pdf_row, user, db)
+            await db.commit()  # hold no connection while reading and embedding
 
             # Extraction backend is selected by the EXTRACTION_BACKEND setting
             # (Phase 4 wiring). Both backends speak the ExtractedDocument
             # contract; chunk_document walks the typed block stream.
-            pdf_bytes = tmp_path.read_bytes()
-            extractor = get_extractor(settings.EXTRACTION_BACKEND)
-            doc = extractor.extract(pdf_bytes)
+            doc = await extract_in_own_process(tmp_path)
 
             # Quality gate on the joined block stream. The legacy text with
             # ``--- PAGE N ---`` markers is gone; validate_extraction's
@@ -164,7 +144,7 @@ class IndexingService:
                     quality.warnings,
                 )
 
-            chunks = chunk_document(doc)
+            chunks = await asyncio.to_thread(chunk_document, doc)
             if not chunks:
                 raise ChunkingError("No chunks produced from PDF text.")
 
@@ -285,27 +265,74 @@ class IndexingService:
         user: User,
         index_status: PdfIndexStatus,
         db: AsyncSession,
+        *,
+        wait_seconds: float = JOB_WAIT_SECONDS,
     ) -> PdfIndexStatus:
-        """Ensure PDF is indexed, triggering lazy index if needed.
+        """Return once the PDF is indexed, having the worker index it if needed.
 
-        Main entry point for chat/explain features.
-        Handles stale checks, failed retries, and in-progress waits.
+        Commits, so that the worker can see the job and no database connection is
+        held while waiting.
+
+        Raises:
+            IndexInProgressError: still not done after ``wait_seconds``
+            IndexingError: indexing failed
         """
         if index_status.status == "indexed":
             return index_status
 
-        await self.reset_if_stale(index_status, db)
-
-        # Handle failed indexing - reset to retry
+        queued = await enqueue(
+            db, IndexPdf(user_id=user.id, pdf_id=pdf_row.id), Priority.WAITING
+        )
         if index_status.status == "failed":
+            if not queued:  # it failed just now, and its job is still closing
+                raise IndexingError(index_status.error_message or "Indexing failed.")
             index_status.status = "not_indexed"
             index_status.error_message = None
-            await db.flush()
+        await db.commit()
 
-        if index_status.status == "not_indexed":
-            await self.index_pdf(pdf_row, user, index_status, db)
+        deadline = monotonic() + wait_seconds
+        while monotonic() < deadline:
+            await asyncio.sleep(_POLL_SECONDS)
+            await db.refresh(index_status)
+            await db.commit()
+            if index_status.status == "indexed":
+                return index_status
+            if index_status.status == "failed":
+                raise IndexingError(index_status.error_message or "Indexing failed.")
 
-        return index_status
+        raise IndexInProgressError(
+            pdf_id=str(index_status.pdf_id), updated_at=index_status.updated_at
+        )
+
+
+async def run_indexing(pdf_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """Worker job: index one PDF. The outcome is recorded in its index status."""
+    async with SessionLocal() as db:
+        pdf = await db.get(Pdf, pdf_id)
+        user = await db.get(User, user_id)
+        if not pdf or not user:
+            return  # deleted since it was queued
+        service = IndexingService(download_service=pdf_download_service)
+        status = await service.get_or_create_status(str(pdf_id), str(user_id), db)
+        await db.commit()
+        if status.status == "indexed":
+            return
+        try:
+            await service.index_pdf(pdf, user, status, db)
+            await db.commit()
+        except (IndexingError, EmbeddingError) as exc:
+            await db.rollback()
+            await mark_index_failed(pdf_id, user_id, str(exc))
+
+
+async def mark_index_failed(pdf_id: uuid.UUID, user_id: uuid.UUID, error: str) -> None:
+    async with SessionLocal() as db:
+        status = await db.get(PdfIndexStatus, (pdf_id, user_id))
+        if status and status.status != "indexed":
+            status.status = "failed"
+            status.error_message = error[:500]
+            status.updated_at = datetime.now(timezone.utc)
+            await db.commit()
 
 
 # Singleton instance for use in routes

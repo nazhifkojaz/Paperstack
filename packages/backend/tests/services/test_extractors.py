@@ -10,12 +10,14 @@ import pytest
 
 from app.services.extractors import (
     ExtractedDocument,
-    PyMuPdf4LlmExtractor,
-    PyMuPdfExtractor,
     RawBlock,
     get_extractor,
 )
-from app.services.extractors.pymupdf4llm_extractor import _clean_inline
+from app.services.extractors.pymupdf4llm_extractor import (
+    PyMuPdf4LlmExtractor,
+    _clean_inline,
+)
+from app.services.extractors.pymupdf_extractor import PyMuPdfExtractor
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,80 @@
+"""Which function runs each kind of job, and how many of a kind run at once.
+
+A job whose process died is started again by the next worker, so every function
+here has to cope with running twice.
+"""
+
+from collections.abc import Awaitable, Callable
+from datetime import timedelta
+
+import httpx
+from pgqueuer import PgQueuer
+from pgqueuer.errors import RetryRequested
+from pgqueuer.models import Job
+
+from app.modules.jobs import (
+    AutoHighlight,
+    BuildGraph,
+    BuildInsight,
+    IndexPdf,
+    JobPayload,
+    SummarizePdf,
+)
+from app.services.auto_highlight_service import run_auto_highlight_job
+from app.services.graph_service import run_graph_build
+from app.services.indexing_service import run_indexing
+from app.services.insight_service import run_insight_job
+from app.services.summary_service import run_summary_job
+
+MAX_ATTEMPTS = 3
+RETRY_DELAY = timedelta(seconds=30)
+
+
+def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
+    async def index_pdf(job: IndexPdf) -> None:
+        await run_indexing(job.pdf_id, job.user_id)
+
+    async def summarize_pdf(job: SummarizePdf) -> None:
+        await run_summary_job(job.pdf_id, job.user_id, llm_client)
+
+    async def build_insight(job: BuildInsight) -> None:
+        await run_insight_job(job.collection_id, job.user_id, job.insight, llm_client)
+
+    async def build_graph(job: BuildGraph) -> None:
+        await run_graph_build(job.collection_id, job.user_id)
+
+    async def auto_highlight(job: AutoHighlight) -> None:
+        await run_auto_highlight_job(job.cache_id, job.user_id, llm_client)
+
+    # Summaries and highlights wait for their paper's index job, so indexing has
+    # to keep a limit of its own: under a shared one they could fill every slot
+    # and wait for each other forever.
+    _register(pgq, IndexPdf, index_pdf, at_once=3)
+    _register(pgq, SummarizePdf, summarize_pdf, at_once=4)
+    _register(pgq, AutoHighlight, auto_highlight, at_once=4)
+    _register(pgq, BuildInsight, build_insight, at_once=4)
+    _register(pgq, BuildGraph, build_graph, at_once=2)
+
+
+def _register[Payload: JobPayload](
+    pgq: PgQueuer,
+    payload_type: type[Payload],
+    run: Callable[[Payload], Awaitable[None]],
+    *,
+    at_once: int,
+) -> None:
+    async def handle(job: Job) -> None:
+        payload = payload_type.model_validate_json(job.payload or b"")
+        try:
+            await run(payload)
+        except Exception as exc:
+            # The functions record their own failures. What still gets here is
+            # trouble around them, such as the database restarting.
+            if job.attempts + 1 >= MAX_ATTEMPTS:
+                raise
+            raise RetryRequested(delay=RETRY_DELAY, reason=repr(exc)) from exc
+
+    # "hold" keeps a job that failed for good in the queue table, to look into.
+    pgq.entrypoint(payload_type.kind, concurrency_limit=at_once, on_failure="hold")(
+        handle
+    )

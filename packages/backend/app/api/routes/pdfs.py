@@ -1,7 +1,5 @@
-import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import List, Optional
 
 import httpx
@@ -20,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.config import settings
-from app.db.engine import SessionLocal
 from app.db.models import (
     Annotation,
     AnnotationSet,
@@ -28,10 +25,10 @@ from app.db.models import (
     Pdf,
     PdfCollection,
     PdfTag,
-    PdfIndexStatus,
     User,
 )
 from app.middleware.rate_limit import limiter
+from app.modules.jobs import IndexPdf, enqueue, is_active
 from app.schemas.pdf import (
     PdfIndexStatusResponse,
     PdfLinkCreate,
@@ -50,43 +47,6 @@ from app.services.storage.factory import get_storage_backend
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-async def _run_index_background(pdf_id: uuid.UUID, user_id: uuid.UUID) -> None:
-    """Fire-and-forget background indexing task."""
-    async with SessionLocal() as db:
-        try:
-            pdf_row = await db.get(Pdf, pdf_id)
-            user_row = await db.get(User, user_id)
-            if not pdf_row or not user_row:
-                return
-            svc = IndexingService(download_service=pdf_download_service)
-            status = await svc.get_or_create_status(str(pdf_id), str(user_id), db)
-            await db.commit()
-            if status.status == "indexed":
-                return
-            await svc.index_pdf(pdf_row, user_row, status, db)
-            await db.commit()
-        except Exception as exc:
-            logger.exception("Background indexing failed for pdf %s", pdf_id)
-            try:
-                await db.rollback()
-                result = await db.execute(
-                    select(PdfIndexStatus).where(
-                        PdfIndexStatus.pdf_id == pdf_id,
-                        PdfIndexStatus.user_id == user_id,
-                    )
-                )
-                row = result.scalar_one_or_none()
-                if row and row.status != "failed":
-                    row.status = "failed"
-                    row.error_message = str(exc)[:500]
-                    row.updated_at = datetime.now(timezone.utc)
-                    await db.commit()
-            except Exception:
-                logger.exception(
-                    "Failed to mark indexing status=failed for pdf %s", pdf_id
-                )
 
 
 def _has_stored_content(pdf: Pdf) -> bool:
@@ -150,15 +110,15 @@ async def _persist_pdf_with_defaults(
     collection_ids: list[uuid.UUID],
 ) -> Pdf:
     """Persist a Pdf row, create its default annotation set, attach collections,
-    commit, and start background indexing.
+    and queue its indexing, all in one commit.
     """
     db.add(pdf)
     await db.flush()
     db.add(_create_default_set(pdf.id, user_id))
     await _attach_pdf_to_collections(db, pdf.id, user_id, collection_ids)
+    await enqueue(db, IndexPdf(user_id=user_id, pdf_id=pdf.id))
     await db.commit()
     await db.refresh(pdf)
-    asyncio.create_task(_run_index_background(pdf.id, user_id))
     return pdf
 
 
@@ -426,14 +386,14 @@ async def reindex_pdf(
 
     svc = IndexingService(download_service=pdf_download_service)
     status = await svc.get_or_create_status(str(pdf_id), str(current_user.id), db)
-    if status.status == "indexing":
+    job = IndexPdf(user_id=current_user.id, pdf_id=pdf_id)
+    if await is_active(db, job):
         raise HTTPException(status_code=409, detail="Indexing already in progress.")
 
     status.status = "not_indexed"
     status.error_message = None
+    await enqueue(db, job)
     await db.commit()
-
-    asyncio.create_task(_run_index_background(pdf.id, current_user.id))
     return {"status": "accepted"}
 
 

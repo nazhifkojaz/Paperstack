@@ -275,7 +275,7 @@ Important env notes:
 - `ADMIN_EMAILS` is the **only** way the first admin is created. Set it before the first login after deploying the admin console, or `/admin` is unreachable and there is no in-app recovery — see [Admin console access](#admin-console-access) below.
 - `OPENCODE_API_KEY` (OpenCode Go plan) serves free-tier chat completions and must be present **before** deploying the OpenCode provider code — without it every free-tier AI request fails with 402. `OPENROUTER_API_KEY` stays for embeddings, the reranker, and BYOK.
 - `ANTHROPIC_API_KEY` serves any app-key catalog row whose provider is `anthropic`, which is how PaperFast and PaperSmart run on Claude, paid for by the Max plan's monthly API credits. It is optional. Without it, every Claude row silently falls back to its OpenCode `fallback_model`, so it is safe to deploy the code before the key exists. **The spend ceiling lives in the Anthropic Console, not in this app.** Create the key in a dedicated workspace with a monthly spend limit, and leave auto-reload off and buy no credits. When the pool or the limit runs out, Claude starts refusing calls and the app falls back to OpenCode on its own. A healthy fallback logs `Leaving Claude … credit pool exhausted` at WARNING. An ERROR-level `Leaving Claude` line means a request bug, not weather. Before moving a row onto Claude in `/admin`, run `PYTHONPATH=. python scripts/smoke_tool_calling.py --provider anthropic --model claude-haiku-5-5 --model claude-sonnet-5-5` in the api container. It calls Claude without the fallback, so a broken path fails there instead of hiding behind OpenCode.
-- The `db` container reads `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` from this same file, so it stays the one secret to back up. Postgres applies them only when its data volume is first created; changing `POSTGRES_PASSWORD` later does not change the real password, so if you rotate it, run `ALTER ROLE` in the database as well. `DATABASE_URL` must carry the same password, the host `db` and no SSL parameter: the connection never leaves the Compose network. Use `openssl rand -hex 24` for the password, since hex needs no URL escaping. Because `db` reads this file too, any edit to it changes `db`'s config, and the next `up -d` or `up -d api` restarts Postgres along with the api (a few seconds; the data volume is untouched). To pick up an edit in the api alone, use `up -d --no-deps --force-recreate api`.
+- The `db` container reads `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` from this same file, so it stays the one secret to back up. Postgres applies them only when its data volume is first created; changing `POSTGRES_PASSWORD` later does not change the real password, so if you rotate it, run `ALTER ROLE` in the database as well. `DATABASE_URL` must carry the same password, the host `db` and no SSL parameter: the connection never leaves the Compose network. Use `openssl rand -hex 24` for the password, since hex needs no URL escaping. Because `db` reads this file too, any edit to it changes `db`'s config, and the next `up -d` or `up -d api` restarts Postgres along with the api (a few seconds; the data volume is untouched). To pick up an edit without that, use `up -d --no-deps --force-recreate api worker`: both read this file.
 
 Generate secrets on the VPS if needed:
 
@@ -347,6 +347,7 @@ The Compose file exposes containers only on localhost:
 Frontend container: 127.0.0.1:3001 -> container port 80
 Backend container:  127.0.0.1:8001 -> container port 8000
 Database container: no host port; reachable only as `db` from this project's containers
+Worker container:   no port; it takes its work from the database
 ```
 
 To open a SQL shell, exec into the container: `docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`. The database lives in the `paperstack_postgres-data` Docker volume. **Never run `docker compose down -v`** or prune volumes on this box: deleting that volume deletes the production database.
@@ -399,6 +400,7 @@ Check logs:
 
 ```bash
 docker compose -f docker-compose.prod.yml logs -f api
+docker compose -f docker-compose.prod.yml logs -f worker
 docker compose -f docker-compose.prod.yml logs -f web
 ```
 
@@ -556,6 +558,18 @@ The workflow applies migrations automatically but never downgrades them. Just be
 CI builds the `paperstack-api` and `paperstack-web` images and, on a push to `main`, uploads them to GitHub's registry as `ghcr.io/nazhifkojaz/paperstack-api:<commit>` and `paperstack-web:<commit>`. The deploy job then runs `scripts/fetch-images.sh` on the VPS, which pulls that pair and names it `paperstack-api:latest` and `paperstack-web:latest`, the names Compose runs. If the pull fails, the script builds the images on the VPS instead and the deploy log shows a warning. The pair that was running before is kept as `:previous` for [Rollback](#15-rollback).
 
 The registry packages are private, and nothing needs setting up: the workflow uses its own `GITHUB_TOKEN`, which expires when the job ends and is never saved on the VPS. Keep the packages private while the API image contains `pymupdf-layout`, whose licence allows only non-commercial use.
+
+### The worker
+
+The `worker` container runs everything slow: indexing, summaries, insights, graphs and highlights. The api writes a job to the `pgqueuer` table in the same transaction as the change that needs it, and the worker picks it up. It uses the `paperstack-api` image, so there is nothing extra to build or roll back.
+
+- **Deploys:** the old worker stops taking jobs, finishes the ones it is running for up to 2 minutes, and then the new one starts. A job that was cut off is started again about a minute later. The one exception is an auto-highlight analysis: its finished parts are already charged, so it is marked as interrupted and the user runs it again.
+- **Memory:** each PDF is read in a process of its own, one at a time, and the container is capped at 1.2 GB. A PDF that needs more fails with "too large or complex to read", and nothing else is affected.
+- **Failed jobs:** a job that keeps failing for a reason of its own (not a bad PDF or a refused model, which are shown to the user) stays in the table with status `failed`. To list them:
+
+```bash
+docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, entrypoint, dedupe_key, created FROM pgqueuer WHERE status = '"'"'failed'"'"'"'
+```
 
 ### GitHub production environment
 
@@ -746,7 +760,7 @@ promoted to `admin` when their *provider-verified* email matches an entry in
 ```bash
 # On the VPS, before the first post-deploy login
 nano /opt/paperstack/packages/backend/.env   # ADMIN_EMAILS=you@example.com
-docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate api
+docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate api worker
 ```
 
 Then log out and back in — promotion happens during the OAuth callback, so an
@@ -917,12 +931,12 @@ The same steps cover rolling back a migration and rebuilding a lost box (on a ne
 ```bash
 cd /opt/paperstack
 compose=(docker compose -f docker-compose.prod.yml)
-"${compose[@]}" stop api
+"${compose[@]}" stop api worker
 "${compose[@]}" up -d --wait db
 "${compose[@]}" exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
 "${compose[@]}" exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error --single-transaction' < ~/backups/paperstack/<file>.dump
 "${compose[@]}" exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c ANALYZE'
-"${compose[@]}" up -d api
+"${compose[@]}" up -d api worker
 ```
 
 `dropdb` deletes the current data, so take a dump of it first if there is anything in it you might still want. Restore a dump only into the same Postgres major version (17) or a newer one.
@@ -1024,6 +1038,13 @@ If backend fails to start:
 ```bash
 docker compose -f docker-compose.prod.yml logs -f api
 docker compose -f docker-compose.prod.yml run --rm api uv run python -c "from app.core.config import settings; print(settings.FRONTEND_URL)"
+```
+
+If the site works but PDFs stay "Not indexed" or summaries never finish, look at the worker:
+
+```bash
+docker compose -f docker-compose.prod.yml ps worker      # should be healthy
+docker compose -f docker-compose.prod.yml logs --tail=100 worker
 ```
 
 If migrations fail, check:

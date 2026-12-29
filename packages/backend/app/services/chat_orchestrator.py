@@ -50,7 +50,11 @@ from app.services.exceptions import (
     QuotaExhaustedError,
     RerankError,
 )
-from app.services.indexing_service import IndexingService, get_indexing_service
+from app.services.indexing_service import (
+    REQUEST_WAIT_SECONDS,
+    IndexingService,
+    get_indexing_service,
+)
 from app.services.llm_service import LLMService, default_model_for
 from app.services.pdf_download_service import pdf_download_service
 from app.services.quota_service import DEFAULT_TIER, quota_service
@@ -193,7 +197,9 @@ class ChatOrchestrator:
         )
 
         try:
-            await self._indexing_service.ensure_indexed(pdf_row, user, index_status, db)
+            await self._indexing_service.ensure_indexed(
+                pdf_row, user, index_status, db, wait_seconds=REQUEST_WAIT_SECONDS
+            )
             await db.commit()
         except IndexInProgressError:
             raise
@@ -836,7 +842,7 @@ class ChatOrchestrator:
             )
             try:
                 await self._indexing_service.ensure_indexed(
-                    pdf_row, user, index_status, db
+                    pdf_row, user, index_status, db, wait_seconds=REQUEST_WAIT_SECONDS
                 )
                 await db.commit()
             except IndexInProgressError:

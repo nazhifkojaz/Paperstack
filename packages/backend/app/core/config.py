@@ -90,7 +90,7 @@ class Settings(BaseSettings):
 
     # Auto-highlight thorough-mode batch concurrency. 1 preserves the historic
     # sequential behavior. Raising it overlaps LLM network calls across batches
-    # (bounded by _MAX_THOROUGH_CONCURRENCY in the route module).
+    # (bounded by _MAX_THOROUGH_CONCURRENCY in auto_highlight_service).
     AUTO_HIGHLIGHT_THOROUGH_CONCURRENCY: int = 1
     RATE_LIMIT_API_KEYS: str = "10/minute"
     # Admin console. Higher than the user-facing limits because the console
@@ -117,9 +117,6 @@ class Settings(BaseSettings):
     # large guess would punish users for a provider's omission. A flat ~1K
     # tokens is the order of magnitude of the smallest real call here.
     DEFAULT_UNREPORTED_CALL_TOKENS: int = 1000
-    # Bulk collection summarization: papers processed concurrently (VPS is
-    # 2 vCPU — mirror the auto-highlight thorough cap rationale).
-    SUMMARY_BULK_CONCURRENCY: int = 2
 
     # Near-duplicate detection threshold (cosine similarity) for collections.
     DUPLICATE_SIMILARITY_THRESHOLD: float = 0.95

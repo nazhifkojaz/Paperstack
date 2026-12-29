@@ -1,4 +1,4 @@
-from typing import AsyncGenerator, Literal
+from typing import AsyncGenerator
 import logging
 import uuid
 import httpx
@@ -10,7 +10,8 @@ from sqlalchemy import select
 from app.core import security
 from app.core.http_client import HTTPClientState
 from app.db.engine import SessionLocal
-from app.db.models import User, UserLLMPreferences
+from app.db.models import User
+from app.services.api_key_service import LLMFeature
 
 logger = logging.getLogger(__name__)
 
@@ -108,43 +109,17 @@ async def get_embedding_http_client(
     yield client
 
 
-# Which pick a feature uses: chat-like work reads the conversation pick,
-# background analysis the analysis pick. Each is a (source, model) pair.
-_PREFERENCE_MAP = {
-    "chat": "conversation",
-    "explain_paraphrase": "conversation",
-    "auto_highlight_quick": "analysis",
-    "auto_highlight_thorough": "analysis",
-    "summary": "analysis",
-}
-
-_RESOLVER_MAP = {
-    "chat": "resolve_for_chat",
-    "explain_paraphrase": "resolve_for_explain",
-    "auto_highlight_quick": "resolve_for_auto_highlight",
-    "auto_highlight_thorough": "resolve_for_auto_highlight",
-    "summary": "resolve_for_auto_highlight",
-}
-
-
 async def resolve_api_key_with_quota(
     user: User,
     db: AsyncSession,
-    feature: Literal[
-        "chat",
-        "explain_paraphrase",
-        "auto_highlight_quick",
-        "auto_highlight_thorough",
-        "summary",
-    ],
+    feature: LLMFeature,
     *,
     commit: bool = True,
 ):
     """Resolve an API key for a feature and gate on remaining credits.
 
-    Queries UserLLMPreferences for the feature's pick (source and model) and
-    resolves the key via api_key_service. ``feature`` selects the pick and the
-    resolver — not a quota counter, because there is only one pool.
+    ``feature`` selects the user's pick (source and model), not a quota counter,
+    because there is only one pool.
 
     The gate is pre-flight and only asks whether the balance is above zero:
     what the call actually costs is unknown until it returns, and is settled by
@@ -162,22 +137,8 @@ async def resolve_api_key_with_quota(
     )
     from app.services.quota_service import quota_service
 
-    pick = _PREFERENCE_MAP[feature]
-    prefs_result = await db.execute(
-        select(UserLLMPreferences).where(UserLLMPreferences.user_id == user.id)
-    )
-    prefs = prefs_result.scalar_one_or_none()
-    preferred_model = getattr(prefs, f"{pick}_model") if prefs else None
-    source = getattr(prefs, f"{pick}_source") if prefs else "paperstack"
-
-    resolve_fn = getattr(api_key_service, _RESOLVER_MAP[feature])
     try:
-        resolution = await resolve_fn(
-            user,
-            db,
-            preferred_model=preferred_model,
-            source=source,
-        )
+        resolution = await api_key_service.resolve_for_feature(user, db, feature)
     except (QuotaExhaustedError, ApiKeyNotFoundError) as e:
         raise HTTPException(status_code=402, detail=str(e))
     except ModelUnavailableForUser as e:

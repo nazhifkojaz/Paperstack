@@ -1,9 +1,8 @@
-import asyncio
 import logging
 import re
 import uuid
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import List, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -13,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.api.deps import resolve_api_key_with_quota
-from app.core.http_client import HTTPClientState
 from app.db.models import (
     Collection,
     CollectionInsight,
@@ -23,6 +21,15 @@ from app.db.models import (
     User,
     Citation,
     PdfIndexStatus,
+)
+from app.modules.jobs import (
+    BuildGraph,
+    BuildInsight,
+    JobPayload,
+    Priority,
+    SummarizePdf,
+    enqueue,
+    is_active,
 )
 from app.schemas.collection import (
     CollectionCreate,
@@ -37,7 +44,7 @@ from app.schemas.summary import (
     ComparisonRow,
     PdfSummaryResponse,
 )
-from app.services import graph_service, insight_service, summary_service
+from app.services import insight_service
 from app.utils.db_utils import handle_unique_violation
 from app.api.routes.citations import build_bibtex_export
 
@@ -586,10 +593,10 @@ async def bulk_summarize_collection(
             candidates.append(pid)
         elif row.status == "complete":
             skipped_complete += 1
-        elif summary_service.is_summary_stale_generating(row):
-            # Stuck mid-generation (e.g. process died on restart) — retryable.
+        elif not await is_active(db, SummarizePdf(user_id=current_user.id, pdf_id=pid)):
+            # 'generating' with no job behind it: its job was lost, so retry.
             candidates.append(pid)
-        # A fresh 'generating' row is silently skipped (still in progress).
+        # Otherwise it is still in progress: skipped silently.
 
     if not candidates:
         return BulkSummarizeResponse(
@@ -600,40 +607,23 @@ async def bulk_summarize_collection(
 
     # One gate for the run: credits are charged per call from real token
     # counts, so there is nothing to reserve up front and no way to know what
-    # a collection of papers will cost. Every candidate is queued, and
-    # run_bulk_generation re-checks the budget before each paper — a run that
-    # goes dry stops there and marks the rest failed.
-    resolution, _quota_result = await resolve_api_key_with_quota(
-        current_user, db, "summary", commit=False
-    )
-    queued: list[uuid.UUID] = list(candidates)
+    # a collection of papers will cost. Every candidate is queued, and each job
+    # checks the budget again before its paper — a run that goes dry stops
+    # there and marks the rest failed.
+    await resolve_api_key_with_quota(current_user, db, "summary", commit=False)
 
-    # Upsert queued rows to 'generating' in the request session, commit, then
-    # spawn ONE background task for the whole collection.
-    for pid in queued:
+    for pid in candidates:
         row = summaries[pid]
         row.status = "generating"
         row.progress_pct = 0
         row.error_message = None
+        await enqueue(
+            db, SummarizePdf(user_id=current_user.id, pdf_id=pid), Priority.BULK
+        )
     await db.commit()
 
-    if queued:
-        llm_client = HTTPClientState.get_llm_client(request.app)
-        asyncio.create_task(
-            summary_service.run_bulk_generation(
-                pdf_ids=queued,
-                user_id=current_user.id,
-                provider=resolution.provider,
-                api_key=resolution.api_key,
-                model=resolution.model,
-                llm_client=llm_client,
-                key_mode="app" if resolution.is_in_house else "byok",
-                user_tier=current_user.tier,
-            )
-        )
-
     return BulkSummarizeResponse(
-        queued=queued,
+        queued=candidates,
         skipped_complete=skipped_complete,
         total_papers=total_papers,
     )
@@ -708,38 +698,33 @@ async def get_collection_comparison(
 
 # --- Phase 3: Collection insights (synthesis + gaps) ---
 
-_INSIGHT_STALE_THRESHOLD = timedelta(minutes=10)
-
 
 async def _reserve_insight_row(
     db: AsyncSession,
     collection_id: uuid.UUID,
     user_id: uuid.UUID,
     kind: str,
+    job: JobPayload,
 ) -> CollectionInsight:
-    """Insert-or-lock the ``(collection, kind)`` insight row and mark it as the
-    active generating reservation.
+    """Insert-or-lock the ``(collection, kind)`` insight row, mark it as the
+    active generating reservation, and queue its job.
 
     Uses ``pg_insert ... on_conflict_do_nothing`` then a ``with_for_update()``
     re-select so concurrent triggers serialize on the row lock. Raises 409 when
-    a generation is already in progress and fresher than
-    ``_INSIGHT_STALE_THRESHOLD``. Resets the row's generation fields but does
-    NOT commit — the caller owns the transaction (and any later step, e.g. quota
-    resolution, may still roll it back).
+    the same job is already waiting or running. Resets the row's generation
+    fields but does NOT commit — the caller owns the transaction (and any later
+    step, e.g. quota resolution, may still roll it back, job included).
     """
-    inserted_id = (
-        await db.execute(
-            pg_insert(CollectionInsight)
-            .values(
-                collection_id=collection_id,
-                user_id=user_id,
-                kind=kind,
-                status="generating",
-            )
-            .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
-            .returning(CollectionInsight.id)
+    await db.execute(
+        pg_insert(CollectionInsight)
+        .values(
+            collection_id=collection_id,
+            user_id=user_id,
+            kind=kind,
+            status="generating",
         )
-    ).scalar_one_or_none()
+        .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
+    )
     row = (
         await db.execute(
             select(CollectionInsight)
@@ -750,22 +735,18 @@ async def _reserve_insight_row(
             .with_for_update()
         )
     ).scalar_one()
-    if inserted_id is None and row.status == "generating":
-        if row.updated_at and row.updated_at < (
-            datetime.now(timezone.utc) - _INSIGHT_STALE_THRESHOLD
-        ):
-            pass  # stale generating row — allow re-trigger
-        else:
-            raise HTTPException(
-                status_code=409,
-                detail="Insight generation already in progress.",
-            )
+    if await is_active(db, job):
+        raise HTTPException(
+            status_code=409,
+            detail="Insight generation already in progress.",
+        )
 
     row.status = "generating"
     row.progress_pct = 0
     row.is_stale = False
     row.error_message = None
     row.payload = None
+    await enqueue(db, job)
     return row
 
 
@@ -773,78 +754,28 @@ async def _trigger_insight(
     collection_id: uuid.UUID,
     current_user: User,
     db: AsyncSession,
-    request: Request,
-    kind: str,
+    kind: Literal["synthesis", "gaps"],
 ) -> CollectionInsightResponse:
     """Shared implementation for POST synthesize / gaps."""
-    collection = await _load_owned_collection(db, collection_id, current_user.id)
+    await _load_owned_collection(db, collection_id, current_user.id)
 
-    # Step 1: load complete member summaries ordered by title (stable index).
-    rows = await db.execute(
-        select(Pdf, Citation, PdfSummary)
-        .join(PdfCollection, PdfCollection.pdf_id == Pdf.id)
-        .outerjoin(Citation, Citation.pdf_id == Pdf.id)
-        .join(
-            PdfSummary,
-            (PdfSummary.pdf_id == Pdf.id) & (PdfSummary.user_id == current_user.id),
-        )
-        .where(
-            PdfCollection.collection_id == collection_id,
-            Pdf.user_id == current_user.id,
-            PdfSummary.status == "complete",
-        )
-        .order_by(Pdf.title)
+    papers = await insight_service.load_summarized_papers(
+        db, collection_id, current_user.id
     )
-    complete_members = rows.all()
-    if len(complete_members) < 2:
-        raise HTTPException(
-            status_code=400,
-            detail="Generate summaries for at least 2 papers first.",
-        )
+    if len(papers) < insight_service.MIN_SUMMARIZED_PAPERS:
+        raise HTTPException(status_code=400, detail=insight_service.TOO_FEW_SUMMARIES)
 
-    paper_refs = [
-        (pdf.id, pdf.title, citation.year if citation else None)
-        for pdf, citation, _ in complete_members
-    ]
-
-    # Total member count (for skipped_no_summary in the payload).
-    total_result = await db.execute(
-        select(func.count(PdfCollection.pdf_id)).where(
-            PdfCollection.collection_id == collection_id
-        )
+    job = BuildInsight(
+        user_id=current_user.id, collection_id=collection_id, insight=kind
     )
-    total_members = total_result.scalar() or 0
+    row = await _reserve_insight_row(db, collection_id, current_user.id, kind, job)
 
-    # Step 2: reserve the insight row (insert-or-lock, 409 guard, field reset).
-    row = await _reserve_insight_row(db, collection_id, current_user.id, kind)
-
-    # Step 3: resolve API key (reuse the "summary" quota bucket). A 402 here
-    # rolls back the reservation via the request session.
-    resolution, _ = await resolve_api_key_with_quota(
-        current_user, db, "summary", commit=False
-    )
+    # Refuse now what the job would refuse: no key, no credits. A 402 here rolls
+    # back the reservation via the request session.
+    await resolve_api_key_with_quota(current_user, db, "summary", commit=False)
 
     await db.commit()
     await db.refresh(row)
-
-    # Step 5: spawn background task.
-    llm_client = HTTPClientState.get_llm_client(request.app)
-    asyncio.create_task(
-        insight_service.run_insight(
-            collection_id=collection_id,
-            user_id=current_user.id,
-            collection_name=collection.name,
-            kind=kind,
-            paper_refs=paper_refs,
-            total_members=total_members,
-            provider=resolution.provider,
-            api_key=resolution.api_key,
-            model=resolution.model,
-            llm_client=llm_client,
-            key_mode="app" if resolution.is_in_house else "byok",
-            user_tier=current_user.tier,
-        )
-    )
     return row
 
 
@@ -855,14 +786,11 @@ async def _trigger_insight(
 )
 async def synthesize_collection(
     collection_id: uuid.UUID,
-    request: Request,
     db: AsyncSession = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> CollectionInsightResponse:
     """Trigger (or re-trigger) cross-paper synthesis generation."""
-    return await _trigger_insight(
-        collection_id, current_user, db, request, kind="synthesis"
-    )
+    return await _trigger_insight(collection_id, current_user, db, kind="synthesis")
 
 
 @router.post(
@@ -872,12 +800,11 @@ async def synthesize_collection(
 )
 async def generate_collection_gaps(
     collection_id: uuid.UUID,
-    request: Request,
     db: AsyncSession = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> CollectionInsightResponse:
     """Trigger (or re-trigger) gap/contradiction/lineage analysis."""
-    return await _trigger_insight(collection_id, current_user, db, request, kind="gaps")
+    return await _trigger_insight(collection_id, current_user, db, kind="gaps")
 
 
 @router.get(
@@ -931,16 +858,10 @@ async def build_collection_graph(
             detail="Add at least 2 papers to build a graph.",
         )
 
-    row = await _reserve_insight_row(db, collection_id, current_user.id, "graph")
+    job = BuildGraph(user_id=current_user.id, collection_id=collection_id)
+    row = await _reserve_insight_row(db, collection_id, current_user.id, "graph", job)
     await db.commit()
     await db.refresh(row)
-
-    asyncio.create_task(
-        graph_service.run_graph_build(
-            collection_id=collection_id,
-            user_id=current_user.id,
-        )
-    )
     return row
 
 

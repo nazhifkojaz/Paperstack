@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.security import decrypt_token
-from app.db.models import User, UserApiKey
+from app.db.models import User, UserApiKey, UserLLMPreferences
 from app.services.config_service import config_service
 from app.services.exceptions import (
     ApiKeyNotFoundError,
@@ -36,6 +36,32 @@ logger = logging.getLogger(__name__)
 
 
 ModelSource = Literal["paperstack", "openrouter", "opencode-go", "opencode-zen"]
+
+LLMFeature = Literal[
+    "chat",
+    "explain_paraphrase",
+    "auto_highlight_quick",
+    "auto_highlight_thorough",
+    "summary",
+]
+
+# Which pick a feature uses: chat-like work reads the conversation pick,
+# background analysis the analysis pick. Each is a (source, model) pair.
+_PICK_FOR_FEATURE: dict[LLMFeature, str] = {
+    "chat": "conversation",
+    "explain_paraphrase": "conversation",
+    "auto_highlight_quick": "analysis",
+    "auto_highlight_thorough": "analysis",
+    "summary": "analysis",
+}
+
+_RESOLVER_FOR_FEATURE: dict[LLMFeature, str] = {
+    "chat": "resolve_for_chat",
+    "explain_paraphrase": "resolve_for_explain",
+    "auto_highlight_quick": "resolve_for_auto_highlight",
+    "auto_highlight_thorough": "resolve_for_auto_highlight",
+    "summary": "resolve_for_auto_highlight",
+}
 
 # Which stored key pays for each of the user's own sources. One OpenCode key
 # serves both of its plans.
@@ -69,6 +95,22 @@ class ApiKeyResolution:
 
 class ApiKeyService:
     """Service for resolving API keys."""
+
+    async def resolve_for_feature(
+        self, user: User, db: AsyncSession, feature: LLMFeature
+    ) -> ApiKeyResolution:
+        """Resolve the key and model from the user's saved pick for a feature."""
+        prefs = await db.scalar(
+            select(UserLLMPreferences).where(UserLLMPreferences.user_id == user.id)
+        )
+        pick = _PICK_FOR_FEATURE[feature]
+        resolve = getattr(self, _RESOLVER_FOR_FEATURE[feature])
+        return await resolve(
+            user,
+            db,
+            preferred_model=getattr(prefs, f"{pick}_model") if prefs else None,
+            source=getattr(prefs, f"{pick}_source") if prefs else "paperstack",
+        )
 
     async def resolve_for_chat(
         self,
