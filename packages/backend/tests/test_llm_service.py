@@ -94,7 +94,7 @@ def test_category_colors():
 
 
 @pytest.mark.asyncio
-async def test_extract_highlights_from_passages_openrouter():
+async def test_extract_highlights_from_passages():
     service = LLMService()
     mock_response = json.dumps(
         [
@@ -110,14 +110,14 @@ async def test_extract_highlights_from_passages_openrouter():
         "P", (), {"content": "some text", "page_number": 1, "categories": ["findings"]}
     )()
     with patch.object(
-        service, "call_openrouter", new=AsyncMock(return_value=mock_response)
+        service, "call_opencode", new=AsyncMock(return_value=mock_response)
     ):
         highlights = await service.extract_highlights_from_passages(
             [passage],
             ["findings"],
-            "openrouter",
+            "opencode",
             "fake-key",
-            model="openai/gpt-5.5",
+            model="glm-5.3",
         )
     assert len(highlights) == 1
     assert highlights[0]["text"] == "Key result"
@@ -129,7 +129,7 @@ async def test_extract_highlights_from_passages_empty():
     result = await service.extract_highlights_from_passages(
         [],
         ["findings"],
-        "openrouter",
+        "opencode",
         "fake-key",
     )
     assert result == []
@@ -148,183 +148,6 @@ async def test_extract_highlights_from_passages_unknown_provider():
             "unknown_provider",
             "key",
         )
-
-
-# --- Direct OpenRouter method tests (Phase 7.1) ---
-
-
-class TestCallOpenRouter:
-    """Direct unit tests for LLMService.call_openrouter."""
-
-    @pytest.mark.asyncio
-    async def test_success_returns_text(self):
-        """Successful call returns the content from the response."""
-        import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
-
-        async with httpx.AsyncClient() as client:
-            service = LLMService(http_client=client)
-            with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
-                    return_value=httpx.Response(
-                        200,
-                        json={
-                            "choices": [
-                                {"message": {"content": "Hello from OpenRouter"}}
-                            ]
-                        },
-                    )
-                )
-                result = await service.call_openrouter(
-                    "sys", "user", "test-key", model="openai/gpt-5.5"
-                )
-        assert result == "Hello from OpenRouter"
-
-    @pytest.mark.asyncio
-    async def test_429_raises_rate_limit_error(self):
-        """429 response should raise LLMRateLimitError."""
-        import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
-        from app.services.exceptions import LLMRateLimitError
-
-        async with httpx.AsyncClient() as client:
-            service = LLMService(http_client=client)
-            with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
-                    return_value=httpx.Response(429, text="Rate limited")
-                )
-                with pytest.raises(LLMRateLimitError):
-                    await service.call_openrouter(
-                        "sys", "user", "test-key", model="openai/gpt-5.5"
-                    )
-
-    @pytest.mark.asyncio
-    async def test_timeout_raises_provider_error(self):
-        """Timeout should raise LLMProviderError."""
-        import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
-        from app.services.exceptions import LLMProviderError
-
-        async with httpx.AsyncClient() as client:
-            service = LLMService(http_client=client)
-            with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
-                    side_effect=httpx.TimeoutException("timed out")
-                )
-                with pytest.raises(LLMProviderError, match="timed out"):
-                    await service.call_openrouter(
-                        "sys", "user", "test-key", model="openai/gpt-5.5"
-                    )
-
-    @pytest.mark.asyncio
-    async def test_500_raises_provider_error(self):
-        """500 response should raise LLMProviderError."""
-        import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
-        from app.services.exceptions import LLMProviderError
-
-        async with httpx.AsyncClient() as client:
-            service = LLMService(http_client=client)
-            with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
-                    return_value=httpx.Response(500, text="Internal Server Error")
-                )
-                with pytest.raises(LLMProviderError) as exc_info:
-                    await service.call_openrouter(
-                        "sys", "user", "test-key", model="openai/gpt-5.5"
-                    )
-                assert exc_info.value.status_code == 500
-
-
-class TestStreamOpenRouter:
-    """Direct unit tests for LLMService.stream_openrouter."""
-
-    @pytest.mark.asyncio
-    async def test_yields_tokens(self):
-        """Should yield content tokens from SSE stream."""
-        import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
-
-        sse_body = (
-            'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n'
-            'data: {"choices":[{"delta":{"content":"world"}}]}\n\n'
-            "data: [DONE]\n\n"
-        )
-
-        async with httpx.AsyncClient() as client:
-            service = LLMService(http_client=client)
-            with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
-                    return_value=httpx.Response(
-                        200,
-                        text=sse_body,
-                        headers={"content-type": "text/event-stream"},
-                    )
-                )
-                tokens = []
-                async for token in service.stream_openrouter(
-                    "sys",
-                    [{"role": "user", "content": "hi"}],
-                    "test-key",
-                    model="openai/gpt-5.5",
-                ):
-                    tokens.append(token)
-        assert tokens == ["Hello ", "world"]
-
-    @pytest.mark.asyncio
-    async def test_skips_empty_delta(self):
-        """Should skip SSE chunks with empty content."""
-        import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
-
-        sse_body = (
-            'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
-            'data: {"choices":[{"delta":{"content":"token"}}]}\n\n'
-            "data: [DONE]\n\n"
-        )
-
-        async with httpx.AsyncClient() as client:
-            service = LLMService(http_client=client)
-            with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
-                    return_value=httpx.Response(
-                        200,
-                        text=sse_body,
-                        headers={"content-type": "text/event-stream"},
-                    )
-                )
-                tokens = []
-                async for token in service.stream_openrouter(
-                    "sys",
-                    [{"role": "user", "content": "hi"}],
-                    "test-key",
-                    model="openai/gpt-5.5",
-                ):
-                    tokens.append(token)
-        assert tokens == ["token"]
-
-    @pytest.mark.asyncio
-    async def test_429_before_stream_raises_http_error(self):
-        """429 on streaming endpoint should raise LLMRateLimitError."""
-        import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
-        from app.services.exceptions import LLMRateLimitError
-
-        async with httpx.AsyncClient() as client:
-            service = LLMService(http_client=client)
-            with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
-                    return_value=httpx.Response(429, text="Rate limited")
-                )
-                with pytest.raises(LLMRateLimitError) as exc_info:
-                    async for _ in service.stream_openrouter(
-                        "sys",
-                        [{"role": "user", "content": "hi"}],
-                        "test-key",
-                        model="openai/gpt-5.5",
-                    ):
-                        pass
-                assert "OPENROUTER" in str(exc_info.value)
 
 
 # --- TokenUsage parsing (Phase A2) ---
@@ -362,12 +185,12 @@ class TestLastUsage:
     async def test_success_sets_last_usage(self):
         """Successful call captures the usage block on self.last_usage."""
         import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
+        from app.services.llm_service import OPENCODE_BASE_URL
 
         async with httpx.AsyncClient() as client:
             service = LLMService(http_client=client)
             with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
                     return_value=httpx.Response(
                         200,
                         json={
@@ -380,8 +203,8 @@ class TestLastUsage:
                         },
                     )
                 )
-                result = await service.call_openrouter(
-                    "sys", "user", "key", model="openai/gpt-5.5"
+                result = await service.call_opencode(
+                    "sys", "user", "key", model="glm-5.3"
                 )
         assert result == "Hi"
         assert service.last_usage == TokenUsage(12, 3, 4)
@@ -411,39 +234,35 @@ class TestLastUsage:
     async def test_missing_usage_block_leaves_last_usage_null(self):
         """No usage in the response body → last_usage stays None."""
         import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
+        from app.services.llm_service import OPENCODE_BASE_URL
 
         async with httpx.AsyncClient() as client:
             service = LLMService(http_client=client)
             with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
                     return_value=httpx.Response(
                         200, json={"choices": [{"message": {"content": "Hi"}}]}
                     )
                 )
-                await service.call_openrouter(
-                    "sys", "user", "key", model="openai/gpt-5.5"
-                )
+                await service.call_opencode("sys", "user", "key", model="glm-5.3")
         assert service.last_usage is None
 
     @pytest.mark.asyncio
     async def test_failure_clears_stale_last_usage(self):
         """A failed call must not leave a previous call's usage behind."""
         import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
+        from app.services.llm_service import OPENCODE_BASE_URL
         from app.services.exceptions import LLMRateLimitError
 
         async with httpx.AsyncClient() as client:
             service = LLMService(http_client=client)
             service.last_usage = TokenUsage(999, 999, None)  # stale from before
             with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
                     return_value=httpx.Response(429, text="Rate limited")
                 )
                 with pytest.raises(LLMRateLimitError):
-                    await service.call_openrouter(
-                        "sys", "user", "key", model="openai/gpt-5.5"
-                    )
+                    await service.call_opencode("sys", "user", "key", model="glm-5.3")
         assert service.last_usage is None
 
 
@@ -453,12 +272,9 @@ class TestLastUsage:
 class TestStreamUsage:
     @pytest.mark.asyncio
     async def test_payload_requests_include_usage(self):
-        """Both stream payloads must carry stream_options.include_usage."""
+        """The payload must carry stream_options.include_usage."""
         import respx
-        from app.services.llm_service import (
-            OPENCODE_BASE_URL,
-            OPENROUTER_BASE_URL,
-        )
+        from app.services.llm_service import OPENCODE_BASE_URL
 
         async with httpx.AsyncClient() as client:
             service = LLMService(http_client=client)
@@ -466,21 +282,13 @@ class TestStreamUsage:
                 'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n'
             )
             with respx.mock:
-                for base in (OPENROUTER_BASE_URL, OPENCODE_BASE_URL):
-                    respx.post(f"{base}/chat/completions").mock(
-                        return_value=httpx.Response(
-                            200,
-                            text=sse_body,
-                            headers={"content-type": "text/event-stream"},
-                        )
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
+                    return_value=httpx.Response(
+                        200,
+                        text=sse_body,
+                        headers={"content-type": "text/event-stream"},
                     )
-                async for _ in service.stream_openrouter(
-                    "sys",
-                    [{"role": "user", "content": "hi"}],
-                    "key",
-                    model="openai/gpt-5.5",
-                ):
-                    pass
+                )
                 async for _ in service.stream_opencode(
                     "sys", [{"role": "user", "content": "hi"}], "key"
                 ):
@@ -494,7 +302,7 @@ class TestStreamUsage:
     async def test_terminal_usage_chunk_captured(self):
         """Terminal usage chunk (empty choices) populates last_stream_usage."""
         import respx
-        from app.services.llm_service import OPENROUTER_BASE_URL
+        from app.services.llm_service import OPENCODE_BASE_URL
 
         sse_body = (
             'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n'
@@ -507,7 +315,7 @@ class TestStreamUsage:
         async with httpx.AsyncClient() as client:
             service = LLMService(http_client=client)
             with respx.mock:
-                respx.post(f"{OPENROUTER_BASE_URL}/chat/completions").mock(
+                respx.post(f"{OPENCODE_BASE_URL}/chat/completions").mock(
                     return_value=httpx.Response(
                         200,
                         text=sse_body,
@@ -516,11 +324,11 @@ class TestStreamUsage:
                 )
                 tokens = [
                     token
-                    async for token in service.stream_openrouter(
+                    async for token in service.stream_opencode(
                         "sys",
                         [{"role": "user", "content": "hi"}],
                         "test-key",
-                        model="openai/gpt-5.5",
+                        model="glm-5.3",
                     )
                 ]
         # Content stream is unchanged by the usage chunk.

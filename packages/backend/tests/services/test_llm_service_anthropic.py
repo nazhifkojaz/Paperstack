@@ -168,7 +168,7 @@ class TestRouting:
             "anthropic",
             _HAIKU,
             "paper-fast",
-            "deepseek-v4-flash",
+            "deepseek-v4.1-flash",
         )
 
     def test_opencode_rows_and_raw_ids_stay_on_opencode(self, claude_catalog):
@@ -319,9 +319,9 @@ class TestSilentFallback:
             )
 
         assert result == "fallback reply"
-        assert http.post.await_args.kwargs["json"]["model"] == "deepseek-v4-flash"
+        assert http.post.await_args.kwargs["json"]["model"] == "deepseek-v4.1-flash"
         assert svc.last_provider == "opencode"
-        assert svc.last_model == "deepseek-v4-flash"
+        assert svc.last_model == "deepseek-v4.1-flash"
         # Fallback calls carry no alias, so they price at the neutral 1.0x.
         assert svc.last_model_alias is None
         leaving = [r for r in caplog.records if "Leaving Claude" in r.getMessage()]
@@ -353,7 +353,7 @@ class TestSilentFallback:
         )
 
         assert result == "fallback reply"
-        assert http.post.await_args.kwargs["json"]["model"] == "deepseek-v4-flash"
+        assert http.post.await_args.kwargs["json"]["model"] == "deepseek-v4.1-flash"
 
     async def test_row_without_a_fallback_uses_the_global_one(self, claude_catalog):
         for entry in claude_catalog:
@@ -388,7 +388,7 @@ class TestSilentFallback:
 
         assert result == "second fallback"
         models = [c.kwargs["model"] for c in svc.call_opencode.await_args_list]
-        assert models == ["deepseek-v4-flash", "ox-alpha-free"]
+        assert models == ["deepseek-v4.1-flash", "ox-alpha-free"]
 
 
 # --- agent tool rounds -------------------------------------------------------
@@ -631,7 +631,7 @@ class TestStreaming:
         )
 
         assert text == "from OpenCode"
-        assert svc.stream_opencode.call_args.kwargs["model"] == "deepseek-v4-flash"
+        assert svc.stream_opencode.call_args.kwargs["model"] == "deepseek-v4.1-flash"
 
     async def test_error_before_first_token_falls_back(self, claude_catalog):
         stub = StubAnthropic()
@@ -689,8 +689,8 @@ class TestEffectiveProvider:
     def test_falls_back_to_the_call_site_value(self):
         assert effective_provider(MagicMock(), "opencode") == "opencode"
         assert (
-            effective_provider(SimpleNamespace(last_provider=None), "openrouter")
-            == "openrouter"
+            effective_provider(SimpleNamespace(last_provider=None), "opencode-go")
+            == "opencode-go"
         )
 
 
@@ -700,7 +700,7 @@ class TestOpenCodeRowFallback:
     async def test_an_opencode_row_retries_on_its_own_fallback(self, claude_catalog):
         for entry in claude_catalog:
             if entry["id"] == "paper-balanced":
-                entry["fallback_model"] = "deepseek-v4-flash"
+                entry["fallback_model"] = "deepseek-v4.1-flash"
         svc = LLMService(http_client=AsyncMock())
         svc.call_opencode = AsyncMock(
             side_effect=[LLMProviderError("opencode", 503, "down"), "rescued"]
@@ -712,7 +712,7 @@ class TestOpenCodeRowFallback:
 
         assert result == "rescued"
         models = [c.kwargs["model"] for c in svc.call_opencode.await_args_list]
-        assert models == ["paper-balanced", "deepseek-v4-flash"]
+        assert models == ["paper-balanced", "deepseek-v4.1-flash"]
 
     async def test_an_opencode_row_without_one_keeps_the_global_fallback(
         self, claude_catalog

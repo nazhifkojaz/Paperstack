@@ -10,6 +10,7 @@ Routes handle error translation and HTTP concerns.
 """
 
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -70,6 +71,7 @@ _HYBRID_SQL = """
         WHERE pc.user_id = :user_id
           {where_extra}
           AND pc.search_vector @@ plainto_tsquery('english', :query)
+        ORDER BY keyword_score DESC, pc.id
         LIMIT :limit1
     )
     SELECT COALESCE(v.id, k.id) as id{coalesce_pdf_cols},
@@ -97,6 +99,24 @@ _VECTOR_SQL = """
     ORDER BY pc.embedding <=> CAST(:vec AS halfvec)
     LIMIT :limit1
 """
+
+
+# How many passages to look at for each one that a collection search returns.
+_POOL_PER_PLACE = 5
+
+
+def _spread(results: list[SearchResult], top_k: int) -> list[SearchResult]:
+    """The best ``top_k``, with at most half of them from one paper if possible."""
+    most = (top_k + 1) // 2
+    per_paper: Counter[str | None] = Counter()
+    chosen: list[SearchResult] = []
+    left: list[SearchResult] = []
+    for result in results:
+        per_paper[result.pdf_id] += 1
+        (chosen if per_paper[result.pdf_id] <= most else left).append(result)
+    chosen = chosen[:top_k]
+    chosen += left[: top_k - len(chosen)]
+    return sorted(chosen, key=lambda result: result.score, reverse=True)
 
 
 class VectorSearchService:
@@ -225,7 +245,12 @@ class VectorSearchService:
         query_text: str | None = None,
         chunk_type_filter: list[str] | None = None,
     ) -> list[SearchResult]:
-        """Search across all indexed PDFs in a collection."""
+        """Search across all indexed PDFs in a collection.
+
+        One paper gets at most half of the places if others have something too:
+        else a long one often takes them all.
+        """
+        pool = top_k * _POOL_PER_PLACE
         vec_str = f"[{','.join(str(x) for x in query_vector)}]"
 
         where_extra = "AND pcol.collection_id = :collection_id"
@@ -249,8 +274,8 @@ class VectorSearchService:
                 {
                     "vec": vec_str,
                     "user_id": str(user_id),
-                    "limit1": top_k,
-                    "limit2": top_k * 2,
+                    "limit1": pool,
+                    "limit2": pool * 2,
                     "query": query_text,
                     "sem_weight": settings.HYBRID_SEMANTIC_WEIGHT,
                     "kw_weight": settings.HYBRID_KEYWORD_WEIGHT,
@@ -263,12 +288,12 @@ class VectorSearchService:
                 {
                     "vec": vec_str,
                     "user_id": str(user_id),
-                    "limit1": top_k,
+                    "limit1": pool,
                     **scope.scope_params,
                 },
             )
 
-        return [
+        results = [
             SearchResult(
                 chunk_id=str(r.id),
                 pdf_id=str(r.pdf_id),
@@ -282,6 +307,7 @@ class VectorSearchService:
             )
             for r in rows
         ]
+        return _spread(results, top_k)
 
     async def search_all(
         self,

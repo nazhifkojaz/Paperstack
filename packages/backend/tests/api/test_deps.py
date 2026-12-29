@@ -84,7 +84,7 @@ class TestResolveApiKeyWithQuota:
     async def test_byok_key_skips_the_credit_gate(self, monkeypatch):
         # A user's own key (is_in_house=False) is neither gated nor charged.
         resolution = ApiKeyResolution(
-            provider="openrouter", api_key="sk-or-user", is_in_house=False
+            provider="opencode-go", api_key="sk-or-user", is_in_house=False
         )
         _, quota_service, _ = _patch_services(monkeypatch, resolver_return=resolution)
 
@@ -161,7 +161,7 @@ class TestResolveApiKeyWithQuota:
         # The gate keys off is_in_house alone: every provider served with a
         # server-side key spends the per-user daily budget.
         resolution = ApiKeyResolution(
-            provider="openrouter", api_key="sk-or-app", is_in_house=True
+            provider="opencode-go", api_key="sk-or-app", is_in_house=True
         )
         _, quota_service, check_result = _patch_services(
             monkeypatch, resolver_return=resolution
@@ -178,13 +178,13 @@ class TestResolveApiKeyWithQuota:
         # feature="chat" reads the conversation pick (source and model) and
         # forwards it; the analysis pick is someone else's business.
         resolution = ApiKeyResolution(
-            provider="openrouter", api_key="k", is_in_house=False
+            provider="opencode-go", api_key="k", is_in_house=False
         )
         api_key_service, _, _ = _patch_services(monkeypatch, resolver_return=resolution)
         user = _make_user()
         db = _make_db(
             prefs=_make_prefs(
-                model="org/selected", source="openrouter", analysis_source="paperstack"
+                model="org/selected", source="opencode-go", analysis_source="paperstack"
             )
         )
 
@@ -193,7 +193,7 @@ class TestResolveApiKeyWithQuota:
         api_key_service.resolve_for_chat.assert_awaited_once()
         _, kwargs = api_key_service.resolve_for_chat.call_args
         assert kwargs["preferred_model"] == "org/selected"
-        assert kwargs["source"] == "openrouter"
+        assert kwargs["source"] == "opencode-go"
 
     async def test_summary_uses_the_analysis_pick(self, monkeypatch):
         resolution = ApiKeyResolution(
@@ -226,7 +226,7 @@ class TestResolveApiKeyWithQuota:
     async def test_missing_prefs_defaults_to_paperstack(self, monkeypatch):
         # No UserLLMPreferences row -> preferred_model=None, source="paperstack".
         resolution = ApiKeyResolution(
-            provider="openrouter", api_key="k", is_in_house=False
+            provider="opencode-go", api_key="k", is_in_house=False
         )
         api_key_service, _, _ = _patch_services(monkeypatch, resolver_return=resolution)
 

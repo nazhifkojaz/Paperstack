@@ -371,8 +371,8 @@ export function AdminModelsPage() {
                             )}
 
                             <p className="text-xs text-[hsl(var(--admin-quiet))]">
-                                Models on people’s own OpenRouter or OpenCode keys aren’t listed
-                                here: they pick those from the provider’s own list in Settings.
+                                Models on people’s own OpenCode keys aren’t listed here:
+                                they pick those from OpenCode’s own list in Settings.
                                 Their usage shows on the dashboard under each provider.
                             </p>
                         </section>

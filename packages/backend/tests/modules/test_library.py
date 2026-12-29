@@ -158,7 +158,7 @@ async def test_a_card_has_everything_it_shows(browser, paper, collection, db_ses
 async def test_a_card_says_how_far_indexing_is(browser, paper, db_session):
     scan = "PDF has no extractable text (may be image-only)."
     await paper("scan", index="failed", problem=scan)
-    await paper("broken", index="failed", problem="OpenRouter returned 402")
+    await paper("broken", index="failed", problem="OpenCode returned 402")
     await paper("never", index=None)
     await paper("stuck", index="indexing")
     for title, index in (("waiting", None), ("again", "failed")):
@@ -272,8 +272,8 @@ async def test_passages_by_words_and_by_meaning(
     assert len(by_words) == 2 and {title for title, _ in by_words} == {RAG}
     assert await find("zebra") == []
 
-    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "key")
-    respx_mock.post("https://openrouter.ai/api/v1/embeddings").respond(
+    monkeypatch.setattr(settings, "OPENCODE_API_KEY", "key")
+    respx_mock.post("https://opencode.ai/inference/go/openai/v1/embeddings").respond(
         json={"data": [{"index": 0, "embedding": _vector(1.0)}]}
     )
     found = await find("language")

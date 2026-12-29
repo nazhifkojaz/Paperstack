@@ -601,7 +601,6 @@ def set_test_env_vars(monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test_github_client_secret")
     monkeypatch.setenv("FRONTEND_URL", "http://localhost:5173")
     # Clear LLM API keys to prevent real API calls during tests
-    monkeypatch.setenv("OPENROUTER_API_KEY", "")
     monkeypatch.setenv("OPENCODE_API_KEY", "")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -609,7 +608,6 @@ def set_test_env_vars(monkeypatch) -> None:
     # Also patch the settings object directly since pydantic-settings may cache values
     from app.core.config import settings
 
-    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", None)
     monkeypatch.setattr(settings, "OPENCODE_API_KEY", None)
     # A key in a developer's local .env would otherwise reach the process-wide
     # Claude client; tests that exercise Claude inject a stub client instead.
@@ -637,7 +635,7 @@ def claude_catalog(monkeypatch):
             entry.update(
                 provider="anthropic",
                 upstream_model="claude-haiku-5-5",
-                fallback_model="deepseek-v4-flash",
+                fallback_model="deepseek-v4.1-flash",
             )
         elif entry["id"] == "paper-smart":
             entry.update(

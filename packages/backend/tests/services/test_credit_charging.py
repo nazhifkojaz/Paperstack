@@ -157,7 +157,7 @@ class TestChargeAndRecord:
             user_id=test_user.id,
             tier="free",
             feature="chat",
-            provider="openrouter",
+            provider="opencode-go",
             model="qwen/qwen3.7-plus",
             key_mode="byok",
             usage=TokenUsage(input_tokens=50_000, output_tokens=10_000),

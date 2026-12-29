@@ -13,7 +13,6 @@ import { toast } from 'sonner';
 import { UNLIMITED_CREDITS, formatCredits } from '@/lib/credits';
 
 const OWN_SOURCE_NAMES: Record<string, string> = {
-    openrouter: 'OpenRouter key',
     'opencode-go': 'OpenCode Go plan',
     'opencode-zen': 'OpenCode Zen balance',
 };

@@ -259,7 +259,6 @@ BACKEND_URL=https://paperstack.nazhif.dev
 ENCRYPTION_KEY=...
 
 OPENCODE_API_KEY=...
-OPENROUTER_API_KEY=...
 # Optional: Claude-served Paper* models (see the note below)
 ANTHROPIC_API_KEY=...
 
@@ -273,7 +272,7 @@ Important env notes:
 - Keep `ENCRYPTION_KEY` stable. Rotating it breaks encrypted OAuth/API tokens unless you migrate them.
 - Keep `packages/backend/.env` only on the VPS. Do not commit it.
 - `ADMIN_EMAILS` is the **only** way the first admin is created. Set it before the first login after deploying the admin console, or `/admin` is unreachable and there is no in-app recovery — see [Admin console access](#admin-console-access) below.
-- `OPENCODE_API_KEY` (OpenCode Go plan) serves free-tier chat completions and must be present **before** deploying the OpenCode provider code — without it every free-tier AI request fails with 402. `OPENROUTER_API_KEY` stays for embeddings, the reranker, and BYOK.
+- `OPENCODE_API_KEY` (OpenCode Go plan) serves our own models and all embeddings. Without it, no paper can be indexed and every request on our models fails with 402. The Go plan has a monthly limit for each model, the embedding model included, so check its usage in the OpenCode console now and then. The app no longer uses OpenRouter: `OPENROUTER_API_KEY` and everything that starts with `OPENROUTER_`, `RERANKER_` or `COLLECTION_RERANK_` can go from this file. If `OPENCODE_FALLBACK_MODEL` is set, it has to be a model that the Go plan still has (`deepseek-v4-flash` is gone) and that none of the Paper models uses.
 - `ANTHROPIC_API_KEY` serves any app-key catalog row whose provider is `anthropic`, which is how PaperFast and PaperSmart run on Claude, paid for by the Max plan's monthly API credits. It is optional. Without it, every Claude row silently falls back to its OpenCode `fallback_model`, so it is safe to deploy the code before the key exists. **The spend ceiling lives in the Anthropic Console, not in this app.** Create the key in a dedicated workspace with a monthly spend limit, and leave auto-reload off and buy no credits. When the pool or the limit runs out, Claude starts refusing calls and the app falls back to OpenCode on its own. A healthy fallback logs `Leaving Claude … credit pool exhausted` at WARNING. An ERROR-level `Leaving Claude` line means a request bug, not weather. Before moving a row onto Claude in `/admin`, run `PYTHONPATH=. python scripts/smoke_tool_calling.py --provider anthropic --model claude-haiku-5-5 --model claude-sonnet-5-5` in the api container. It calls Claude without the fallback, so a broken path fails there instead of hiding behind OpenCode.
 - The `db` container reads `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` from this same file, so it stays the one secret to back up. Postgres applies them only when its data volume is first created; changing `POSTGRES_PASSWORD` later does not change the real password, so if you rotate it, run `ALTER ROLE` in the database as well. `DATABASE_URL` must carry the same password, the host `db` and no SSL parameter: the connection never leaves the Compose network. Use `openssl rand -hex 24` for the password, since hex needs no URL escaping. Because `db` reads this file too, any edit to it changes `db`'s config, and the next `up -d` or `up -d api` restarts Postgres along with the api (a few seconds; the data volume is untouched). To pick up an edit without that, use `up -d --no-deps --force-recreate api worker`: both read this file.
 
@@ -871,68 +870,8 @@ Notes that matter:
   editing this file and logging in again.
 
 **Billing.** There is none. `tier` is a manual flag an admin sets from
-`/admin/users`. Users who bring their own OpenRouter key stay unlimited on every
-tier, since they pay the provider directly.
-
-**Watch the API log after enabling the console.** A refresh-time warning fires
-whenever the resolved OpenRouter default is not a `:free` slug, because that is
-the model a BYOK user with no preference gets billed for on their own key:
-
-```bash
-docker compose -f docker-compose.prod.yml logs api | grep "OpenRouter default model"
-```
-
-### Collection reranker (D1)
-
-Collection chat re-orders retrieved chunks with a cross-encoder reranker so a
-single long paper cannot dominate the top-k context. The map-reduce + rerank path
-is gated on `RERANKER_MODEL`, which **defaults to `voyageai/rerank-2.5-lite`** via
-OpenRouter, with the free NVIDIA Nemotron reranker as the out-of-credits fallback.
-These are the shipped defaults — you only need this block to override them:
-
-```env
-# Cross-encoder reranker for collection chat. Set RERANKER_MODEL= (empty) to disable
-# and fall back to the pre-D1 "one paper dominates the top-8" ranking.
-# "openrouter" backend calls OpenRouter /v1/rerank (no extra deps);
-# "local" loads a HuggingFace cross-encoder (torch + sentence-transformers, heavier image).
-RERANKER_MODEL=voyageai/rerank-2.5-lite
-RERANKER_BACKEND=openrouter
-RERANKER_FALLBACK_MODEL=nvidia/llama-nemotron-rerank-vl-1b-v2:free
-RERANKER_POOL_K=50
-COLLECTION_RERANK_PER_PDF_CAP=6
-```
-
-**Why this model.** On Voyage's published benchmarks (93 datasets, NDCG@10
-averaged over 4 first-stage retrievers) `rerank-2.5-lite` beats Cohere Rerank v3.5
-by 7.16% and Qwen3-Reranker-8B by 1.47%, at a fraction of the cost of either. It
-also supports instruction-following by prepending natural language to the query —
-not currently used, but available with no schema change if collection-chat
-retrieval ever wants domain steering.
-
-**Billing implication.** Every collection-chat retrieval issues one additional
-billed `/v1/rerank` call over a `RERANKER_POOL_K` candidate pool. Voyage bills per
-token at $0.02/M, counted as `(query_tokens x n_docs) + sum(doc_tokens)`. At
-`RERANKER_POOL_K=50` and ~400-token chunks that is roughly 22.5k tokens per
-message, i.e. **~$0.45 per 1,000 collection-chat messages**.
-
-Because this is per-token and not per-search, **cost scales with
-`RERANKER_POOL_K`** — doubling the pool to 100 roughly doubles the rerank bill.
-(Cohere's per-search pricing is flat up to 100 docs, so it is the better choice if
-you ever want a large pool.) The `local` backend avoids per-call billing entirely
-but needs a GPU/CPU-heavy image and more memory than this VPS has.
-
-**On the fallback.** `RERANKER_FALLBACK_MODEL` is consulted *only* on a 402
-(out of credits) from the primary, so in normal operation it never fires.
-Nemotron is a vision-RAG reranker (10K context) used here on text only — treat it
-as degraded-mode continuity, not a quality peer. Note also that `:free` OpenRouter
-slugs draw on the same daily free-tier request budget tracked by
-`openrouter_usage_service`, but rerank calls are **not** counted by that tracker
-(it increments per user request in `deps.py`, not per upstream call). If the
-fallback ever starts firing regularly, that accounting gap is worth closing.
-
-Any rerank failure — bad key, 402 on both models, timeout, transport error —
-raises `RerankError`, which the chat orchestrator catches and degrades to plain
-hybrid retrieval. Reranking is never load-bearing for correctness.
+`/admin/users`. Users who bring their own OpenCode key stay unlimited on every
+tier, since they pay OpenCode directly.
 
 ### Start and verify
 

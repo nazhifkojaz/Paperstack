@@ -79,6 +79,7 @@ export function Chip({
 
 // A user's own key, by the provider that billed it.
 const OWN_KEY_NAMES: Record<string, string> = {
+    // Only in calls from before we stopped using OpenRouter.
     openrouter: 'OpenRouter key',
     'opencode-go': 'OpenCode Go key',
     'opencode-zen': 'OpenCode Zen key',

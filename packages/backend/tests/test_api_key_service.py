@@ -75,7 +75,6 @@ class TestResolveBySource:
     @pytest.mark.parametrize(
         "source, stored_as",
         [
-            ("openrouter", "openrouter"),
             ("opencode-go", "opencode"),
             ("opencode-zen", "opencode"),
         ],
@@ -107,13 +106,13 @@ class TestResolveBySource:
             await svc.resolve_for_chat(
                 mock_user,
                 _db_with_key(None),
-                preferred_model="openai/gpt-5.5",
-                source="openrouter",
+                preferred_model="glm-5.3",
+                source="opencode-go",
             )
 
         # Still an ApiKeyNotFoundError, so the route's 402 mapping holds.
         assert isinstance(exc.value, ApiKeyNotFoundError)
-        assert "no OpenRouter key is connected" in str(exc.value)
+        assert "no OpenCode key is connected" in str(exc.value)
 
     @pytest.mark.asyncio
     async def test_a_model_known_not_to_work_is_refused_before_calling(
@@ -160,7 +159,7 @@ class TestResolveBySource:
         with patch("app.services.api_key_service.settings") as mock_settings:
             mock_settings.OPENCODE_API_KEY = "opencode-key"
             result = await svc.resolve_for_chat(
-                mock_user, AsyncMock(), preferred_model=None, source="openrouter"
+                mock_user, AsyncMock(), preferred_model=None, source="opencode-go"
             )
 
         assert result.provider == "opencode"

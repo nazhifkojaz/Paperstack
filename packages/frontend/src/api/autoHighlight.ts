@@ -40,7 +40,7 @@ interface QuotaInfo {
     credits_total: number;
     reset_at: string;
     has_own_key: boolean;
-    /** The user's connected keys: 'openrouter', 'opencode'. */
+    /** The user's connected keys: 'opencode'. */
     providers: string[];
     /** Who pays for each pick. Credits only move for 'paperstack'. */
     conversation_source: ModelSource;

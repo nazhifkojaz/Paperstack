@@ -506,7 +506,7 @@ class TestSnapshotAndReset:
         db_session.add(
             UserApiKey(
                 user_id=test_user.id,
-                provider="openrouter",
+                provider="opencode",
                 encrypted_key=encrypt_token("sk-test"),
             )
         )
@@ -517,7 +517,7 @@ class TestSnapshotAndReset:
         assert snapshot.credits_remaining == pytest.approx(142.6)
         assert snapshot.credits_total == 200.0
         assert snapshot.has_own_key is True
-        assert snapshot.providers == ["openrouter"]
+        assert snapshot.providers == ["opencode"]
         # Keys connected doesn't mean keys in use: each pick names its source.
         assert snapshot.conversation_source == "paperstack"
         assert snapshot.analysis_source == "paperstack"
@@ -563,19 +563,18 @@ class TestSnapshotAndReset:
         assert snapshot.credits_total == -1
         assert snapshot.credits_remaining == -1
 
-    async def test_snapshot_lists_every_key_and_each_picks_source(
+    async def test_snapshot_lists_the_key_and_each_picks_source(
         self, db_session, test_user, quota_service
     ):
         from app.db.models import UserLLMPreferences
 
-        for provider in ("opencode", "openrouter"):
-            db_session.add(
-                UserApiKey(
-                    user_id=test_user.id,
-                    provider=provider,
-                    encrypted_key=encrypt_token(f"{provider}-key"),
-                )
+        db_session.add(
+            UserApiKey(
+                user_id=test_user.id,
+                provider="opencode",
+                encrypted_key=encrypt_token("opencode-key"),
             )
+        )
         db_session.add(
             UserLLMPreferences(
                 user_id=test_user.id,
@@ -587,7 +586,7 @@ class TestSnapshotAndReset:
 
         snapshot = await quota_service.get_all_quotas(test_user.id, db_session)
 
-        assert snapshot.providers == ["opencode", "openrouter"]
+        assert snapshot.providers == ["opencode"]
         assert snapshot.conversation_source == "opencode-go"
         assert snapshot.analysis_source == "paperstack"
 

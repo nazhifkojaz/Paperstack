@@ -30,7 +30,7 @@ export function UsageSection() {
         </p>
       )}
       <p className="text-soft">
-        Credits refill at midnight UTC. Models on your own keys don’t use them.
+        Credits refill at midnight UTC. Models on your own key don’t use them.
       </p>
     </div>
   )

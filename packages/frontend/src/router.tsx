@@ -94,7 +94,7 @@ export const router = createBrowserRouter(
                                 })),
                         },
                         {
-                            // Splat, not :model — OpenRouter ids contain
+                            // Splat, not :model — some ids contain
                             // slashes (`openai/gpt-4o`).
                             path: 'dashboard/model/:provider/*',
                             lazy: () =>

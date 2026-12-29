@@ -218,7 +218,7 @@ class TestRunGeneration:
         await summary_service.run_generation(
             pdf_id=pdf.id,
             user_id=test_user.id,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="key",
             model=None,
             llm_client=MagicMock(),
@@ -259,7 +259,7 @@ class TestRunGeneration:
         await summary_service.run_generation(
             pdf_id=pdf.id,
             user_id=test_user.id,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="key",
             model=None,
             llm_client=MagicMock(),

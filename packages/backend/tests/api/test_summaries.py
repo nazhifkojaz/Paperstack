@@ -37,7 +37,7 @@ def _make_credit_gating_resolve():
         except QuotaExhaustedError as exc:
             raise HTTPException(status_code=402, detail=str(exc))
         resolution = MagicMock(
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             is_in_house=True,

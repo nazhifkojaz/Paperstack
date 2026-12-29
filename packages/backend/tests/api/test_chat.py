@@ -162,9 +162,9 @@ class TestParaphraseAnnotation:
             ),
         ):
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="fake-key",
-                model="openrouter/test-model",
+                model="glm-5.3",
             )
 
             response = await client.post(
@@ -198,7 +198,7 @@ class TestParaphraseAnnotation:
         paraphrase_service.paraphrase_with_provider.assert_awaited_once()
         assert (
             paraphrase_service.paraphrase_with_provider.call_args.kwargs["model"]
-            == "openrouter/test-model"
+            == "glm-5.3"
         )
 
     @pytest.mark.parametrize(
@@ -255,7 +255,7 @@ class TestParaphraseAnnotation:
             ),
         ):
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="fake-key",
                 is_in_house=is_in_house,
             )
@@ -814,7 +814,7 @@ class TestStreamMessage:
             new_callable=AsyncMock,
         ) as mock_resolve:
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="fake-key",
                 is_in_house=True,
             )
@@ -898,7 +898,7 @@ class TestStreamMessage:
             ) as mock_search_pdf,
         ):
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="fake-key",
                 model=None,
                 is_in_house=True,
@@ -1092,7 +1092,7 @@ class TestStreamMessage:
             patch.object(settings, "TRAINING_DATA_LOGGING_ENABLED", False),
         ):
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="fake-key",
                 model=None,
                 is_in_house=True,
@@ -1191,12 +1191,12 @@ class TestStreamMessage:
         assert messages[1].role == "assistant"
         assert messages[1].content == "Stream ok."
 
-    # --- OpenRouter 429 handling -------------------------------------------------
+    # --- 429 handling ------------------------------------------------------------
 
-    async def test_stream_openrouter_429_returns_rate_limited(
+    async def test_stream_429_returns_rate_limited(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ) -> None:
-        """When OpenRouter 429s, stream should return a rate_limited SSE error."""
+        """When the provider 429s, stream should return a rate_limited SSE error."""
         _setup_stream_mocks()
         from app.services.exceptions import LLMRateLimitError
 
@@ -1211,7 +1211,7 @@ class TestStreamMessage:
         conv_id = conv_resp.json()["id"]
 
         async def mock_stream(*args, **kwargs):
-            raise LLMRateLimitError("openrouter")
+            raise LLMRateLimitError("opencode-go")
             yield
 
         mocks = _make_stream_mocks(stream_reply=mock_stream)
@@ -1221,8 +1221,8 @@ class TestStreamMessage:
             new_callable=AsyncMock,
         ) as mock_resolve:
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
-                api_key="openrouter-key",
+                provider="opencode-go",
+                api_key="own-key",
                 is_in_house=True,
             )
             from contextlib import ExitStack
@@ -1238,10 +1238,10 @@ class TestStreamMessage:
                 assert response.status_code == 200
                 assert "rate_limited" in response.text
 
-    async def test_stream_user_own_key_skips_openrouter(
+    async def test_stream_user_own_key_skips_ours(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ) -> None:
-        """When user has their own key, OpenRouter should never be tried."""
+        """When the pick is on the user's own key, ours should never be tried."""
         _setup_stream_mocks()
 
         pdf = await create_test_pdf(db_session, user_id=test_user.id)
@@ -1264,7 +1264,7 @@ class TestStreamMessage:
             new_callable=AsyncMock,
         ) as mock_resolve:
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="user-own-key",
                 is_in_house=False,
             )
@@ -1282,8 +1282,8 @@ class TestStreamMessage:
                 assert "User key response." in response.text
 
 
-class TestStreamMessageOpenRouterQuotaGating:
-    """Tests for OpenRouter free-tier quota gating → 503 in streaming."""
+class TestStreamMessageGate:
+    """A refusal before the call keeps its status code."""
 
     async def _setup_conv(self, client, auth_headers, db_session, test_user):
         """Create a conversation for streaming tests."""
@@ -1299,7 +1299,7 @@ class TestStreamMessageOpenRouterQuotaGating:
     async def test_stream_message_llm_gate_returns_503(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ):
-        """When LLM gate triggers for server OpenRouter key, returns 503."""
+        """When the gate refuses, returns 503."""
         _setup_stream_mocks()
 
         conv_id = await self._setup_conv(client, auth_headers, db_session, test_user)
@@ -1312,7 +1312,7 @@ class TestStreamMessageOpenRouterQuotaGating:
         ) as mock_resolve:
             mock_resolve.side_effect = HTTPException(
                 status_code=503,
-                detail="OpenRouter free-tier usage limit reached (900/1000).",
+                detail="The usage limit is reached.",
             )
             with (
                 patch(
@@ -1349,7 +1349,7 @@ class TestStreamMessageOpenRouterQuotaGating:
             new_callable=AsyncMock,
         ) as mock_resolve:
             mock_resolve.return_value = _resolve_result(
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="user-own-key",
                 is_in_house=False,
             )

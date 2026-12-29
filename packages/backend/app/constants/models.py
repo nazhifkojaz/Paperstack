@@ -73,16 +73,16 @@ def _opencode_model(
 # budget, which is what makes all three safe to leave on min_tier='free':
 # the heavy ones drain the pool faster instead of being locked away.
 #
-# supports_tools values come from scripts/smoke_tool_calling.py, re-run
-# 2026-08-26 against the upstream ids below. Every one passed the two-round
-# probe; see the note after the list on the one Go model deliberately left out.
+# supports_tools values come from scripts/smoke_tool_calling.py, last run on
+# 2026-12-30 for PaperFast's upstream and on 2026-08-26 for the others. Every one
+# passed the two-round probe; see the note after the list on the one Go model deliberately left out.
 FALLBACK_OPENCODE_MODELS: list[ModelEntry] = [
     _opencode_model(
         "paper-fast",
         "PaperFast",
         "Fastest responses, lightest on your credits",
         supports_tools=True,
-        upstream_model="deepseek-v4-flash",
+        upstream_model="deepseek-v4.1-flash",
         credit_multiplier=1.0,
     ),
     _opencode_model(
@@ -119,6 +119,6 @@ FALLBACK_OPENCODE_MODELS: list[ModelEntry] = [
 # The app-key default when the catalog has no row flagged is_provider_default.
 FALLBACK_DEFAULT_OPENCODE_MODEL = "paper-fast"
 
-# There is no BYOK catalog. A user on their own OpenRouter or OpenCode key
-# picks straight from that provider's model list, so there is nothing to seed
-# and no default to fall back on: a BYOK pick always names its model.
+# There is no BYOK catalog. A user on their own OpenCode key picks straight from
+# OpenCode's model list, so there is nothing to seed and no default to fall back
+# on: a BYOK pick always names its model.

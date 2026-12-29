@@ -626,7 +626,7 @@ export type ApiKeyCreate = {
     /**
      * Provider
      */
-    provider: 'openrouter' | 'opencode';
+    provider: 'opencode';
     /**
      * Api Key
      */
@@ -652,7 +652,7 @@ export type ApiKeyResponse = {
     /**
      * Provider
      */
-    provider: 'openrouter' | 'opencode';
+    provider: 'opencode';
     /**
      * Key Preview
      */
@@ -669,14 +669,6 @@ export type ApiKeyResponse = {
      * Plans
      */
     plans?: Array<string> | null;
-    /**
-     * Is Free Tier
-     */
-    is_free_tier?: boolean | null;
-    /**
-     * Limit Remaining
-     */
-    limit_remaining?: number | null;
 };
 
 /**
@@ -2499,7 +2491,7 @@ export type ModelChoice = {
     /**
      * Source
      */
-    source?: 'paperstack' | 'openrouter' | 'opencode-go' | 'opencode-zen';
+    source?: 'paperstack' | 'opencode-go' | 'opencode-zen';
     /**
      * Model
      */
@@ -3067,7 +3059,7 @@ export type PickedModel = {
     /**
      * Source
      */
-    source?: 'paperstack' | 'openrouter' | 'opencode-go' | 'opencode-zen';
+    source?: 'paperstack' | 'opencode-go' | 'opencode-zen';
     /**
      * Model
      */
@@ -3368,7 +3360,7 @@ export type SourceGroup = {
     /**
      * Source
      */
-    source: 'paperstack' | 'openrouter' | 'opencode-go' | 'opencode-zen';
+    source: 'paperstack' | 'opencode-go' | 'opencode-zen';
     /**
      * Connected
      */
@@ -3628,10 +3620,6 @@ export type UpstreamModelEntry = {
      */
     deprecated?: boolean;
     /**
-     * Tools
-     */
-    tools?: boolean | null;
-    /**
      * Format
      */
     format?: 'messages' | 'responses' | 'none' | null;
@@ -3648,7 +3636,7 @@ export type UpstreamModelListResponse = {
     /**
      * Provider
      */
-    provider: 'opencode' | 'opencode-zen' | 'anthropic' | 'openrouter';
+    provider: 'opencode' | 'opencode-zen' | 'anthropic';
     /**
      * Models
      */
@@ -6981,7 +6969,7 @@ export type RecheckApiKeyData = {
         /**
          * Provider
          */
-        provider: 'openrouter' | 'opencode';
+        provider: 'opencode';
     };
     query?: never;
     url: '/v1/settings/api-keys/{provider}/check';
@@ -7082,7 +7070,7 @@ export type ListUpstreamData = {
         /**
          * Provider
          */
-        provider: 'opencode' | 'opencode-zen' | 'anthropic' | 'openrouter';
+        provider: 'opencode' | 'opencode-zen' | 'anthropic';
     };
     query?: never;
     url: '/v1/admin/upstream-models/{provider}';

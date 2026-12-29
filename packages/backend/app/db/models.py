@@ -563,9 +563,7 @@ class UserApiKey(Base):
     __tablename__ = "user_api_keys"
     __table_args__ = (
         UniqueConstraint("user_id", "provider", name="uq_user_api_keys_user_provider"),
-        CheckConstraint(
-            "provider IN ('openrouter', 'opencode')", name="ck_user_api_keys_provider"
-        ),
+        CheckConstraint("provider IN ('opencode')", name="ck_user_api_keys_provider"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -576,9 +574,9 @@ class UserApiKey(Base):
     )
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     encrypted_key: Mapped[str] = mapped_column(Text, nullable=False)
-    # OpenCode only: which plans the key was found to reach when it was last
-    # checked, 'go' and/or 'zen'. One OpenCode key is account-wide; the plans
-    # are entitlements on the account. Null for OpenRouter keys.
+    # Which plans the key was found to reach when it was last checked, 'go'
+    # and/or 'zen'. One OpenCode key is account-wide; the plans are entitlements
+    # on the account.
     plans: Mapped[Optional[list[str]]] = mapped_column(ARRAY(String(20)), nullable=True)
     # When the provider last accepted the key. Null for keys stored before keys
     # were checked on save.
@@ -1043,7 +1041,7 @@ class TrainingInteractionFeedback(Base):
 
 # Who pays for a pick: our keys and the user's daily credits, or one of the
 # user's own keys. See api_key_service for how each is routed.
-MODEL_SOURCES = ("paperstack", "openrouter", "opencode-go", "opencode-zen")
+MODEL_SOURCES = ("paperstack", "opencode-go", "opencode-zen")
 _SOURCE_LIST = ", ".join(f"'{s}'" for s in MODEL_SOURCES)
 
 
@@ -1122,19 +1120,6 @@ class UpstreamModelFormat(Base):
     )
 
 
-class OpenrouterUsageCache(Base):
-    __tablename__ = "openrouter_usage_cache"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    request_count_today: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    day_started_at: Mapped[date] = mapped_column(Date, nullable=False)
-    last_request_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-    last_key_response: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
-    last_key_fetched_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True)
-    )
-
-
 class UsageEvent(Base):
     """Append-only telemetry for one LLM call (admin usage dashboard).
 
@@ -1162,7 +1147,7 @@ class UsageEvent(Base):
     # | summary | collection_insight | paper_queries — vocabulary lives in
     # usage_service.UsageFeature (single source, landmine 4).
     feature: Mapped[str] = mapped_column(String(32), nullable=False)
-    # openrouter | opencode
+    # opencode | opencode-go | opencode-zen | anthropic. Older rows: openrouter.
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     # Resolved model actually used (post-fallback), not the requested one.
     # For an aliased model this is the *upstream* id the provider was sent.

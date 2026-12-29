@@ -46,7 +46,6 @@ const SOURCES: SourceGroup[] = [
             },
         ],
     },
-    { source: 'openrouter', connected: false, model_count: 458, error: null, models: [] },
     { source: 'opencode-go', connected: false, model_count: 45, error: null, models: [] },
     { source: 'opencode-zen', connected: false, model_count: 87, error: null, models: [] },
 ]
@@ -97,29 +96,23 @@ describe('SettingsDialog AI area', () => {
             await screen.findByRole('combobox', { name: 'Chat and explain' }),
         ).toBeInTheDocument()
         expect(screen.getByRole('combobox', { name: 'Highlights and summaries' })).toBeInTheDocument()
-        expect(screen.getByRole('listitem', { name: 'OpenRouter key' })).toBeInTheDocument()
         expect(screen.getByRole('listitem', { name: 'OpenCode key' })).toBeInTheDocument()
         expect(screen.queryByText('Key source')).toBeNull()
         expect(screen.queryByText('BYOK key')).toBeNull()
     })
 
-    it('a picker’s connect row opens that provider’s key form', async () => {
+    it('a picker’s connect row opens the key form', async () => {
         renderDialog()
 
         fireEvent.click(await screen.findByRole('combobox', { name: 'Chat and explain' }))
         fireEvent.click(
             await screen.findByRole('button', {
-                name: 'Connect your OpenRouter key to choose from 458 models',
+                name: 'Connect your OpenCode key to choose from 45 models',
             }),
         )
 
-        const openrouter = screen.getByRole('listitem', { name: 'OpenRouter key' })
-        expect(within(openrouter).getByLabelText('OpenRouter key')).toBeInTheDocument()
-        expect(
-            within(screen.getByRole('listitem', { name: 'OpenCode key' })).queryByLabelText(
-                'OpenCode key',
-            ),
-        ).toBeNull()
+        const row = screen.getByRole('listitem', { name: 'OpenCode key' })
+        expect(within(row).getByLabelText('OpenCode key')).toBeInTheDocument()
     })
 })
 

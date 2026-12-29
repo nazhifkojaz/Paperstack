@@ -70,7 +70,7 @@ async def test_our_key_with_credits(job_sessions, concurrent_user, resolve_to):
 async def test_the_users_own_key_is_never_gated(
     job_sessions, concurrent_user, resolve_to, monkeypatch
 ):
-    resolve_to(provider="openrouter", is_in_house=False)
+    resolve_to(provider="opencode-go", is_in_house=False)
     gate = AsyncMock(side_effect=AssertionError("must not be gated"))
     monkeypatch.setattr(quota_service, "check_credits", gate)
 
@@ -101,7 +101,7 @@ async def test_a_disconnected_key_is_explained(
     monkeypatch.setattr(
         api_key_service,
         "resolve_for_feature",
-        AsyncMock(side_effect=KeyNotConnectedError("openrouter")),
+        AsyncMock(side_effect=KeyNotConnectedError("opencode-go")),
     )
 
     with pytest.raises(JobAccessDenied, match="Connect it in Settings"):

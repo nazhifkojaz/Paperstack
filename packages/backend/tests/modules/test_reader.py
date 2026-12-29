@@ -366,7 +366,6 @@ def model(monkeypatch):
         return None
 
     monkeypatch.setattr("app.core.config.settings.OPENCODE_API_KEY", "key")
-    monkeypatch.setattr("app.core.config.settings.RERANKER_MODEL", "")
     monkeypatch.setattr(LLMService, "stream_llm", stream_llm)
     monkeypatch.setattr(EmbeddingService, "embed_query", embed_query)
     monkeypatch.setattr(IndexingService, "ensure_indexed", is_indexed)

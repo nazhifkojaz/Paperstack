@@ -24,8 +24,8 @@ export function SettingsPage() {
       </Section>
       <Section
         id="keys"
-        title="Your own keys"
-        about="With a key of your own you can pick any model of that provider, and you pay them directly. No credits needed."
+        title="Your own key"
+        about="With a key from OpenCode you can pick any of its models. You pay OpenCode directly, and it costs no credits."
       >
         <KeySection />
       </Section>

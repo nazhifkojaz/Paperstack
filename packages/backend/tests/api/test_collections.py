@@ -42,7 +42,7 @@ def _utc_today() -> date:
 def _make_resolve(unlimited: bool = False):
     async def _resolve(user, db, feature, *, commit=True):
         resolution = MagicMock(
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             is_in_house=True,

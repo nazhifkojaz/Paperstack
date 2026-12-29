@@ -71,7 +71,7 @@ def _context(
         prompt_context="[Page 4]\nAttention content",
         system_prompt="system",
         prompt_messages=[{"role": "user", "content": "What is attention?"}],
-        llm_provider="openrouter",
+        llm_provider="opencode-go",
         llm_model="test-model",
         generation_config={},
         training_eligible=True,

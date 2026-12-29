@@ -30,7 +30,6 @@ const PICKS: { key: PickKey; label: string; hint: string }[] = [
 
 const SOURCE_TITLE: Record<ModelSource, string> = {
     paperstack: 'Paperstack',
-    openrouter: 'OpenRouter',
     'opencode-go': 'OpenCode Go',
     'opencode-zen': 'OpenCode Zen',
 }
@@ -38,7 +37,6 @@ const SOURCE_TITLE: Record<ModelSource, string> = {
 /** Who pays, as each group's note in the picker. */
 const SOURCE_NOTE: Record<ModelSource, string> = {
     paperstack: 'your daily credits',
-    openrouter: 'your key',
     'opencode-go': 'your plan',
     'opencode-zen': 'your balance',
 }
@@ -46,7 +44,6 @@ const SOURCE_NOTE: Record<ModelSource, string> = {
 /** Who pays, as the line under a picker once something is picked. */
 const PAID_BY: Record<ModelSource, string> = {
     paperstack: 'Uses your daily credits.',
-    openrouter: 'Billed to your OpenRouter key. No credits used.',
     'opencode-go': 'Uses your OpenCode Go plan. No credits used.',
     'opencode-zen': 'Billed to your OpenCode Zen balance. No credits used.',
 }
@@ -59,15 +56,8 @@ const MISSING_PLAN: Partial<Record<ModelSource, string>> = {
 
 const KEY_FOR: Record<ModelSource, KeyProvider | null> = {
     paperstack: null,
-    openrouter: 'openrouter',
     'opencode-go': 'opencode',
     'opencode-zen': 'opencode',
-}
-
-/** OpenRouter names models "Vendor: Model"; the vendor is already in the id. */
-function displayName(source: ModelSource, name: string | null): string | null {
-    if (!name) return null
-    return source === 'openrouter' ? name.replace(/^[^:]+:\s*/, '') : name
 }
 
 /**
@@ -189,7 +179,7 @@ function toPickerGroup(
                   value: m.id,
                   primary: m.id,
                   mono: true,
-                  secondary: displayName(source, m.label),
+                  secondary: m.label,
                   badge: m.deprecated ? 'Retiring' : null,
                   badgeTone: 'caution' as const,
                   disabled: m.unsupported ? 'Doesn’t work here yet' : null,
@@ -208,7 +198,7 @@ function toPickerGroup(
                   >
                       {keyStored
                           ? MISSING_PLAN[source]
-                          : `Connect your ${keyProvider === 'openrouter' ? 'OpenRouter' : 'OpenCode'} key to choose from ${group.model_count} models`}
+                          : `Connect your OpenCode key to choose from ${group.model_count} models`}
                   </button>
               ),
     }
@@ -258,7 +248,7 @@ function Pick({
             />
             {keyProvider && !hasKey(keyProvider) ? (
                 <p className="text-xs text-amber-800 dark:text-amber-300">
-                    Your {keyProvider === 'openrouter' ? 'OpenRouter' : 'OpenCode'} key isn’t
+                    Your OpenCode key isn’t
                     connected. Connect it again, or pick another model.
                 </p>
             ) : unsupported ? (

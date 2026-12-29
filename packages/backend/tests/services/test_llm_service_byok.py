@@ -6,7 +6,7 @@ Pinned here:
   user's key, the session header and the model as picked: no alias, no Claude
   hop, no fallback. Telemetry records which plan answered.
 * ``ModelProtocolUnsupported`` becomes ModelUnsupportedError and is learned,
-  for whichever key met it; ``Model is unavailable`` becomes
+  for whichever key met it; a model that is gone becomes
   ModelUnavailableError. Other 400s stay plain request errors.
 * On our key both are worth falling back from: another model would answer.
   On a user's key they reach the user.
@@ -58,6 +58,12 @@ MODEL_UNAVAILABLE = {
     "error": {
         "type": "server_error",
         "message": "Upstream request failed: Model is unavailable.",
+    }
+}
+NOT_IN_GO = {
+    "error": {
+        "type": "ModelError",
+        "message": "Model deepseek-v4-flash isn't included in OpenCode Go",
     }
 }
 
@@ -182,7 +188,7 @@ class TestOwnOpenCodeKey:
         assert tokens == ["a", "b"]
         assert svc.last_provider == "opencode-go"
 
-    @pytest.mark.parametrize("provider", ["openrouter", "opencode-go", "opencode-zen"])
+    @pytest.mark.parametrize("provider", ["opencode-go", "opencode-zen"])
     async def test_an_own_key_call_names_its_model(self, provider):
         svc = LLMService(http_client=httpx.AsyncClient())
         with pytest.raises(ValueError, match="name their model"):
@@ -278,7 +284,9 @@ class TestOurKeyFallsBackFromDeadModels:
         return handler, calls
 
     @pytest.mark.parametrize(
-        "refusal", [PROTOCOL_UNSUPPORTED, MODEL_UNAVAILABLE], ids=["protocol", "gone"]
+        "refusal",
+        [PROTOCOL_UNSUPPORTED, MODEL_UNAVAILABLE, NOT_IN_GO],
+        ids=["protocol", "gone", "left the plan"],
     )
     async def test_a_call_falls_back(self, refusal):
         handler, calls = self._primary_then_fallback(httpx.Response(400, json=refusal))

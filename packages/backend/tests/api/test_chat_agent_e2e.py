@@ -56,13 +56,13 @@ from app.services.quota_service import quota_service
 from tests.fixtures import create_test_collection, create_test_pdf
 from tests.helpers import TEST_EMBEDDING, make_resolve_result
 
-OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_EMBED = "https://openrouter.ai/api/v1/embeddings"
+CHAT = "https://opencode.ai/zen/go/v1/chat/completions"
+EMBED = "https://opencode.ai/inference/go/openai/v1/embeddings"
 
-# OpenRouter's own list decides agent mode for a user's OpenRouter model; the
-# `tools` fixture below stands in for it.
-TOOL_MODEL = "qwen/qwen3.7-plus"
-NO_TOOL_MODEL = "qwen/qwen3.6-plus"
+# A user's own model gets the agent loop if one of ours is served by the same
+# upstream with tools on: PaperBalanced is.
+TOOL_MODEL = "deepseek-v4-pro"
+NO_TOOL_MODEL = "kimi-k3"
 
 
 def _tool_round(call_id: str, name: str, arguments: dict) -> dict:
@@ -120,8 +120,8 @@ class ProviderScript:
         # Query embedding served for every embed request; tests may swap it
         # (e.g. negate it) to steer similarity-based paths.
         self.embedding: list = list(TEST_EMBEDDING)
-        router.post(OPENROUTER_CHAT).side_effect = self._handle_chat
-        router.post(OPENROUTER_EMBED).side_effect = self._handle_embed
+        router.post(CHAT).side_effect = self._handle_chat
+        router.post(EMBED).side_effect = self._handle_embed
 
     def _handle_embed(self, request) -> Response:
         return Response(
@@ -163,26 +163,15 @@ def provider():
         yield ProviderScript(router)
 
 
-@pytest.fixture(autouse=True)
-def tools(monkeypatch):
-    """OpenRouter's listing, as far as agent gating reads it."""
-
-    async def fake_tools_flag(listing, model_id, client):
-        return {TOOL_MODEL: True, NO_TOOL_MODEL: False}.get(model_id)
-
-    monkeypatch.setattr("app.services.chat_orchestrator.tools_flag", fake_tools_flag)
-
-
 @pytest.fixture
 def agent_env(monkeypatch):
-    """Agent harness on, reranker off, deterministic fallback catalog.
+    """Agent harness on, deterministic fallback catalog.
 
     The embedding service runs for real (against the scripted endpoint), so
     it needs a non-null app key — conftest clears them globally.
     """
     monkeypatch.setattr(settings, "AGENT_CHAT_ENABLED", True)
-    monkeypatch.setattr(settings, "RERANKER_MODEL", None)
-    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "test-embedding-key")
+    monkeypatch.setattr(settings, "OPENCODE_API_KEY", "test-embedding-key")
     config_service.reset()
 
 
@@ -215,7 +204,7 @@ def _indexing_patch():
 def _resolve_patch(model: str = TOOL_MODEL):
     resolver = AsyncMock()
     resolver.return_value = make_resolve_result(
-        provider="openrouter",
+        provider="opencode-go",
         api_key="fake-key",
         model=model,
         is_in_house=True,
@@ -669,7 +658,7 @@ class TestAgentChatE2E:
         # One row per loop LLM call (search round + finalize round) + one for
         # the streamed reply.
         assert len(rows) == 3
-        assert all(r.provider == "openrouter" for r in rows)
+        assert all(r.provider == "opencode-go" for r in rows)
         assert all(r.model == TOOL_MODEL for r in rows)
         step_rows = [r for r in rows if r.output_tokens == 20]
         assert len(step_rows) == 1

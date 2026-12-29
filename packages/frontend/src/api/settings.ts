@@ -24,7 +24,7 @@ export async function fetchConnectedAccounts(): Promise<ConnectedAccount[]> {
  * Who pays for a pick. 'paperstack' is our keys and the user's daily
  * credits; the rest are the user's own keys, billed by that provider.
  */
-export type ModelSource = 'paperstack' | 'openrouter' | 'opencode-go' | 'opencode-zen'
+export type ModelSource = 'paperstack' | 'opencode-go' | 'opencode-zen'
 
 /**
  * One pick. The server always names the model: a 'paperstack' pick that was
@@ -91,7 +91,7 @@ export async function updateLLMPreferences(data: LLMPreferencesUpdate): Promise<
 
 // --- Your own keys ---
 
-export type KeyProvider = 'openrouter' | 'opencode'
+export type KeyProvider = 'opencode'
 
 /** One connected key. Never the key itself. */
 export interface ApiKeyInfo {
@@ -99,12 +99,8 @@ export interface ApiKeyInfo {
     key_preview: string
     created_at: string
     verified_at: string | null
-    /** OpenCode: the plans the key reaches, 'go' and/or 'zen'. */
+    /** The plans the key reaches, 'go' and/or 'zen'. */
     plans: string[] | null
-    /** OpenRouter, from a live check only (connect or check again). */
-    is_free_tier: boolean | null
-    /** Dollars left under the key's limit; null when there's no limit. */
-    limit_remaining: number | null
 }
 
 export async function fetchApiKeys(): Promise<ApiKeyInfo[]> {

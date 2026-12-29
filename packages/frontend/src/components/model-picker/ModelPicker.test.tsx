@@ -8,8 +8,8 @@ import { ModelPicker, type PickerGroup } from './ModelPicker'
 
 const GROUPS: PickerGroup[] = [
     {
-        key: 'openrouter',
-        title: 'OpenRouter',
+        key: 'opencode-zen',
+        title: 'OpenCode Zen',
         allowCustom: true,
         options: [
             { value: 'deepseek/deepseek-v4-flash-vision-exp', primary: 'deepseek/deepseek-v4-flash-vision-exp', mono: true },
@@ -38,7 +38,7 @@ describe('ModelPicker', () => {
             target: { value: 'deepseek-v4-flash' },
         })
 
-        const options = within(screen.getByRole('group', { name: 'OpenRouter' })).getAllByRole('option')
+        const options = within(screen.getByRole('group', { name: 'OpenCode Zen' })).getAllByRole('option')
         expect(options[0]).toHaveTextContent('deepseek/deepseek-v4-flash')
         expect(options[0]).not.toHaveTextContent('vision')
     })

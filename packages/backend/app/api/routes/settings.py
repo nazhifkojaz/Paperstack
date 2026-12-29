@@ -96,23 +96,20 @@ async def get_connected_accounts(
     )
 
 
-ModelSource = Literal["paperstack", "openrouter", "opencode-go", "opencode-zen"]
+ModelSource = Literal["paperstack", "opencode-go", "opencode-zen"]
 
-# Each of the user's own sources, the key that pays for it, and (OpenCode) the
-# plan that key must reach.
+# Each of the user's own sources, the key that pays for it, and the plan that
+# key must reach.
 _KEY_FOR_SOURCE = {
-    "openrouter": ("openrouter", None),
     "opencode-go": ("opencode", "go"),
     "opencode-zen": ("opencode", "zen"),
 }
 # Wire provider name whose public model list serves each source.
 _LISTING_FOR_SOURCE = {
-    "openrouter": "openrouter",
     "opencode-go": "opencode",
     "opencode-zen": "opencode-zen",
 }
 _SOURCE_NAMES = {
-    "openrouter": "OpenRouter",
     "opencode-go": "OpenCode Go",
     "opencode-zen": "OpenCode Zen",
 }
@@ -156,7 +153,7 @@ class SourceModel(BaseModel):
     credit_multiplier: Optional[float] = None
     # Paperstack only: needs the paid tier.
     paid_only: bool = False
-    # Whether the provider says it takes tools; decides agent chat. Null: unknown.
+    # Paperstack only: whether it takes tools, which decides agent chat.
     tools: Optional[bool] = None
     # Refused by OpenCode in every format the app speaks; can't be picked.
     unsupported: bool = False
@@ -198,7 +195,7 @@ def _reaches(keys: dict[str, UserApiKey], source: str) -> bool:
     row = keys.get(provider)
     if row is None:
         return False
-    return plan is None or row.plans is None or plan in row.plans
+    return row.plans is None or plan in row.plans
 
 
 def _validate_choice(
@@ -219,7 +216,9 @@ def _validate_choice(
         return
     name = _SOURCE_NAMES[choice.source]
     if not choice.model:
-        raise HTTPException(status_code=422, detail=f"Pick a {name} model for {field}.")
+        raise HTTPException(
+            status_code=422, detail=f"Pick an {name} model for {field}."
+        )
     if not _reaches(keys, choice.source):
         provider, plan = _KEY_FOR_SOURCE[choice.source]
         detail = (
@@ -329,7 +328,6 @@ async def get_model_sources(
                     SourceModel(
                         id=m.id,
                         label=m.name,
-                        tools=m.tools,
                         unsupported=m.id in known_bad,
                         deprecated=m.deprecated,
                     )

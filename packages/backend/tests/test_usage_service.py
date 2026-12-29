@@ -14,8 +14,8 @@ async def test_record_usage_event_inserts_row(db_session, test_user):
         db_session,
         user_id=test_user.id,
         feature="chat",
-        provider="openrouter",
-        model="openai/gpt-5.5",
+        provider="opencode-go",
+        model="glm-5.3",
         key_mode="app",
         usage=TokenUsage(input_tokens=10, output_tokens=20, cached_tokens=5),
         latency_ms=1234,
@@ -25,8 +25,8 @@ async def test_record_usage_event_inserts_row(db_session, test_user):
     row = (await db_session.execute(select(UsageEvent))).scalar_one()
     assert row.user_id == test_user.id
     assert row.feature == "chat"
-    assert row.provider == "openrouter"
-    assert row.model == "openai/gpt-5.5"
+    assert row.provider == "opencode-go"
+    assert row.model == "glm-5.3"
     assert row.key_mode == "app"
     assert row.input_tokens == 10
     assert row.output_tokens == 20
@@ -140,7 +140,7 @@ async def test_record_usage_event_never_commits():
         session,
         user_id=None,
         feature="chat",
-        provider="openrouter",
+        provider="opencode-go",
         model="m",
         key_mode="app",
         usage=None,

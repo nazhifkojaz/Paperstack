@@ -17,7 +17,6 @@ from app.services.exceptions import (
 )
 
 _OWN_KEY_PROVIDERS = {
-    "openrouter": "OpenRouter",
     "opencode-go": "OpenCode Go",
     "opencode-zen": "OpenCode Zen",
 }

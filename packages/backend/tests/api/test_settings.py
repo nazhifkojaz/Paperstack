@@ -228,10 +228,6 @@ class TestModelSources:
         from app.services.upstream_models_service import UpstreamListing, UpstreamModel
 
         lists = {
-            "openrouter": [
-                UpstreamModel("openai/gpt-5.5", "OpenAI: GPT-5.5", tools=True),
-                UpstreamModel("qwen/qwen3.6-plus", "Qwen: Qwen3.6 Plus", tools=False),
-            ],
             "opencode": [
                 UpstreamModel("glm-5.3"),
                 UpstreamModel("claude-haiku-5-5"),
@@ -257,15 +253,15 @@ class TestModelSources:
 
         assert resp.status_code == 200
         order = [g["source"] for g in resp.json()["sources"]]
-        assert order == ["paperstack", "openrouter", "opencode-go", "opencode-zen"]
+        assert order == ["paperstack", "opencode-go", "opencode-zen"]
         groups = self._by_source(resp)
         paperstack = {m["id"]: m for m in groups["paperstack"]["models"]}
         assert paperstack["paper-balanced"]["credit_multiplier"] == 2.0
         assert paperstack["paper-fast"]["label"] == "PaperFast"
         # Not connected: no models, but the size of the list to invite with.
-        assert groups["openrouter"]["connected"] is False
-        assert groups["openrouter"]["models"] == []
-        assert groups["openrouter"]["model_count"] == 2
+        assert groups["opencode-go"]["connected"] is False
+        assert groups["opencode-go"]["models"] == []
+        assert groups["opencode-go"]["model_count"] == 3
 
     async def test_never_leaks_the_upstream_behind_a_paperstack_model(
         self, client: AsyncClient, auth_headers: dict, monkeypatch
@@ -293,7 +289,6 @@ class TestModelSources:
         from app.services.model_formats import model_formats
 
         self._listing(monkeypatch)
-        await _connect(db_session, test_user, "openrouter")
         await _connect(db_session, test_user, "opencode", plans=["go"])
         model_formats.reset()
         # Served over Messages: pickable. Refused in every format: locked.
@@ -305,10 +300,7 @@ class TestModelSources:
             model_formats.reset()
 
         groups = self._by_source(resp)
-        openrouter = {m["id"]: m for m in groups["openrouter"]["models"]}
-        assert groups["openrouter"]["connected"] is True
-        assert openrouter["openai/gpt-5.5"]["label"] == "OpenAI: GPT-5.5"
-        assert openrouter["openai/gpt-5.5"]["tools"] is True
+        assert groups["opencode-go"]["connected"] is True
         go = {m["id"]: m for m in groups["opencode-go"]["models"]}
         assert go["claude-haiku-5-5"]["unsupported"] is False
         assert go["omen-beta"]["unsupported"] is True
@@ -433,14 +425,13 @@ class TestLLMPreferences:
         db_session,
         test_user,
     ) -> None:
-        await _connect(db_session, test_user, "openrouter")
         await _connect(db_session, test_user, "opencode", plans=["go", "zen"])
 
         resp = await client.patch(
             "/v1/settings/llm-preferences",
             json={
                 # Not in any list we know of: provider lists lag new releases.
-                "conversation": {"source": "openrouter", "model": "vendor/brand-new"},
+                "conversation": {"source": "opencode-go", "model": "vendor/brand-new"},
                 "analysis": {"source": "opencode-zen", "model": "deepseek-v4-pro"},
             },
             headers=auth_headers,
@@ -448,7 +439,7 @@ class TestLLMPreferences:
 
         assert resp.status_code == 200
         assert resp.json()["conversation"] == {
-            "source": "openrouter",
+            "source": "opencode-go",
             "model": "vendor/brand-new",
             "label": "vendor/brand-new",
         }
@@ -459,12 +450,12 @@ class TestLLMPreferences:
     ) -> None:
         resp = await client.patch(
             "/v1/settings/llm-preferences",
-            json={"conversation": {"source": "openrouter", "model": "openai/gpt-5.5"}},
+            json={"conversation": {"source": "opencode-go", "model": "glm-5.3"}},
             headers=auth_headers,
         )
 
         assert resp.status_code == 400
-        assert "Connect your OpenRouter key" in resp.json()["detail"]
+        assert "Connect your OpenCode Go key" in resp.json()["detail"]
 
     async def test_an_opencode_source_needs_its_plan(
         self,
@@ -491,16 +482,16 @@ class TestLLMPreferences:
         db_session,
         test_user,
     ) -> None:
-        await _connect(db_session, test_user, "openrouter")
+        await _connect(db_session, test_user, "opencode", plans=["go"])
 
         resp = await client.patch(
             "/v1/settings/llm-preferences",
-            json={"conversation": {"source": "openrouter", "model": None}},
+            json={"conversation": {"source": "opencode-go", "model": None}},
             headers=auth_headers,
         )
 
         assert resp.status_code == 422
-        assert "Pick a OpenRouter model" in resp.json()["detail"]
+        assert "Pick an OpenCode Go model" in resp.json()["detail"]
 
     async def test_a_model_known_not_to_work_is_refused(
         self,
