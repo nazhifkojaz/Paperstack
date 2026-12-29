@@ -136,9 +136,9 @@ class QuotaExhaustedError(Exception):
     def __init__(self, quota_type: str, remaining: int = 0):
         self.quota_type = quota_type
         self.remaining = remaining
+        # The current site looks for the word "quota".
         super().__init__(
-            f"{quota_type.replace('_', ' ').title()} quota exhausted ({remaining} remaining). "
-            "Please add an API key."
+            "You've used today's quota of credits. It refills at midnight UTC."
         )
 
 
@@ -184,7 +184,4 @@ class IndexInProgressError(IndexingError):
     def __init__(self, pdf_id: str, updated_at):
         self.pdf_id = pdf_id
         self.updated_at = updated_at
-        super().__init__(
-            f"PDF {pdf_id} indexing is in progress (started {updated_at}). "
-            "Please try again shortly."
-        )
+        super().__init__("This paper is still being indexed. Try again in a minute.")

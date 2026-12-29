@@ -17,7 +17,7 @@ from app.schemas.auto_highlight import (
     AutoHighlightResponse,
     QuotaResponse,
 )
-from app.services.auto_highlight_service import cancel_analysis
+from app.services.auto_highlight_service import cancel_analysis, delete_highlights
 from app.services.quota_service import quota_service
 
 router = APIRouter()
@@ -73,17 +73,11 @@ async def analyze_paper(
     )
 
     if pending_cache:
-        if pending_cache.annotation_set_id:
-            await db.execute(
-                delete(AnnotationSet).where(
-                    AnnotationSet.id == pending_cache.annotation_set_id
-                )
-            )
+        await delete_highlights(db, pending_cache)
         pending_cache.status = "pending"
         pending_cache.provider = resolution.provider
         pending_cache.llm_response = None
         pending_cache.reasoning_trace = None
-        pending_cache.annotation_set_id = None
         pending_cache.progress_pct = 0
         pending_cache.tier = data.tier
     else:
@@ -140,10 +134,11 @@ async def get_cache_entry(
 )
 async def cancel_cache_entry(
     cache_id: uuid.UUID,
+    keep: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Cancel a pending or running analysis."""
+    """Cancel a pending or running analysis. The new app keeps what it has made."""
     result = await db.execute(
         select(AutoHighlightCache).where(
             AutoHighlightCache.id == cache_id,
@@ -153,7 +148,7 @@ async def cancel_cache_entry(
     cache_row = result.scalar_one_or_none()
     if not cache_row:
         raise HTTPException(status_code=404, detail="Cache entry not found")
-    return await cancel_analysis(db, cache_row)
+    return await cancel_analysis(db, cache_row, keep=keep)
 
 
 @router.get("/cache/{pdf_id}", response_model=list[AutoHighlightCacheResponse])

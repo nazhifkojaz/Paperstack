@@ -1,6 +1,7 @@
 """Who wrote a paper, when, and under which title and DOI."""
 
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
@@ -17,7 +18,11 @@ from app.db.models import Citation, Pdf, User
 from app.modules.files import FileStorageError
 from app.modules.library.names import mentions, placeholder_title, plain_text
 from app.services import citation_extractor, pdf_files
-from app.services.citation_extractor import PdfHints, build_bibtex
+from app.services.citation_extractor import (
+    CitationNotFoundError,
+    PdfHints,
+    build_bibtex,
+)
 from app.services.exceptions import TextExtractionError
 from app.services.extractors.isolated import read_hints_in_own_process
 
@@ -56,7 +61,7 @@ async def find_details(pdf_id: UUID, user_id: UUID) -> None:
     finally:
         path.unlink(missing_ok=True)
 
-    found = await _look_up(hints, doi)
+    found = await _find_published(hints, doi)
     async with SessionLocal() as db:
         pdf = await db.get(Pdf, pdf_id, with_for_update=True)
         if pdf is None:
@@ -70,7 +75,7 @@ async def find_details(pdf_id: UUID, user_id: UUID) -> None:
         await db.commit()
 
 
-async def _look_up(hints: PdfHints, known_doi: str | None) -> dict[str, Any]:
+async def _find_published(hints: PdfHints, known_doi: str | None) -> dict[str, Any]:
     """What publishers know about this paper, or else what the PDF itself says."""
     known = hints.model_copy(update={"doi": known_doi or hints.doi})
     found: dict[str, Any] = await citation_extractor.look_up(known)
@@ -113,30 +118,39 @@ async def save_details(db: AsyncSession, pdf: Pdf, details: PaperDetails) -> Non
     await _save_citation(db, pdf, values, replace=True)
 
 
-async def look_up_doi(db: AsyncSession, pdf: Pdf, doi: str) -> None:
-    """Replace a paper's details by what is registered under a DOI."""
+async def look_up(db: AsyncSession, pdf: Pdf, identifier: str) -> None:
+    """Replace a paper's details by what is registered under a DOI or ISBN."""
+    isbn = re.sub(r"^isbn[\s:]*|[\s-]", "", identifier, flags=re.IGNORECASE)
+    is_book = re.fullmatch(r"\d{9}[\dX]|\d{13}", isbn, re.IGNORECASE) is not None
+    kind = "ISBN" if is_book else "DOI"
     try:
-        citation_extractor.validate_doi(doi)
+        if is_book:
+            citation_extractor.validate_isbn(isbn)
+        else:
+            citation_extractor.validate_doi(identifier)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="That isn't a DOI.") from exc
+        problem = "That ISBN has a typo in it." if is_book else "That isn't a DOI."
+        raise HTTPException(status_code=422, detail=problem) from exc
+
+    nothing = HTTPException(404, f"Nothing is registered under this {kind}.")
+    silent = HTTPException(
+        502, f"The {kind} service didn't answer. Try again in a minute."
+    )
+    found: dict[str, Any]
     try:
-        found = await citation_extractor.lookup_doi_crossref(doi)
+        if is_book:
+            found = await citation_extractor.lookup_isbn_openlibrary(isbn)
+        else:
+            found = await citation_extractor.lookup_doi_crossref(identifier)
+    except CitationNotFoundError as exc:
+        raise nothing from exc
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
-            raise HTTPException(
-                status_code=404, detail="Nothing is registered under this DOI."
-            ) from exc
-        raise _LOOKUP_DOWN from exc
+        raise (nothing if exc.response.status_code == 404 else silent) from exc
     except (httpx.HTTPError, ValueError) as exc:
-        raise _LOOKUP_DOWN from exc
+        raise silent from exc
     pdf.title = plain_text(found["title"] or "")[:500] or pdf.title
     pdf.doi = found["doi"]
     await _save_citation(db, pdf, {**found, "title": pdf.title}, replace=True)
-
-
-_LOOKUP_DOWN = HTTPException(
-    status_code=502, detail="The DOI service didn't answer. Try again in a minute."
-)
 
 
 async def export_bibtex(db: AsyncSession, user_id: UUID, ids: list[UUID]) -> str:

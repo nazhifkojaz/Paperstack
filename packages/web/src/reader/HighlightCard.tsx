@@ -1,6 +1,10 @@
 import type { Highlight, HighlightChange, HighlightColor, HighlightSet } from 'api-client'
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
+import { Answer } from '@/chat/Answer'
+import type { Citation } from '@/chat/citations'
 import { isSaved } from '@/reader/highlights'
+import type { Task } from '@/reader/passage'
+import { PassageActions } from '@/reader/PassageActions'
 import { ColorButton, Swatch } from '@/reader/Toolbar'
 import { Button } from '@/ui/Button'
 
@@ -15,6 +19,8 @@ type Props = {
   onShow: () => void
   onChange: (change: HighlightChange) => void
   onDelete: () => void
+  onAsk: (how: Task | 'ask') => void
+  onCite: (citation: Citation) => void
 }
 
 /** One highlight in the notes. The chosen one opens up, to write a note or change
@@ -51,7 +57,8 @@ export function HighlightCard({ highlight, isLost, isChosen, onChoose, ...edit }
 
 type DetailsProps = Omit<Props, 'isLost' | 'isChosen' | 'onChoose'>
 
-function Details({ highlight, colors, sets, onShow, onChange, onDelete }: DetailsProps) {
+function Details({ highlight, colors, sets, onShow, ...actions }: DetailsProps) {
+  const { onChange, onDelete, onAsk, onCite } = actions
   const [isDeleting, setIsDeleting] = useState(false)
   const { color, note, explanation, paraphrase, set_id } = highlight
   const canEdit = isSaved(highlight)
@@ -71,8 +78,9 @@ function Details({ highlight, colors, sets, onShow, onChange, onDelete }: Detail
         ))}
       </div>
       <Note note={note} onSave={(note) => onChange({ note })} />
-      <Written title="Explanation" text={explanation} />
-      <Written title="Paraphrase" text={paraphrase} />
+      {highlight.text && <PassageActions onAsk={onAsk} />}
+      <Written title="Explanation" text={explanation} onCite={onCite} />
+      <Written title="Paraphrase" text={paraphrase} onCite={onCite} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         {highlight.boxes.length > 0 && (
           <Button look="link" className="lg:hidden" onClick={onShow}>
@@ -170,15 +178,17 @@ function Note({ note, onSave }: { note: string | null; onSave: (note: string) =>
   )
 }
 
-/** From the first version of Paperstack, which kept these with the highlight. */
-function Written({ title, text }: { title: string; text: string | null }) {
+type WrittenProps = { title: string; text: string | null; onCite: Props['onCite'] }
+
+/** What the assistant wrote about this highlight. */
+function Written({ title, text, onCite }: WrittenProps) {
   if (!text) return null
   return (
     <details>
       <summary className="flex min-h-11 items-center font-medium underline underline-offset-3">
         {title}
       </summary>
-      <p className="wrap-break-word whitespace-pre-line">{text}</p>
+      <Answer text={text} onCite={onCite} />
     </details>
   )
 }

@@ -132,6 +132,41 @@
   @apply grid size-5 place-items-center rounded-full bg-stamp text-on-stamp;
 }
 
+/* What a model wrote, made from Markdown. */
+@utility written {
+  @apply flex flex-col gap-2.5 text-[0.9375rem] leading-[1.55] wrap-break-word;
+  & :is(h1, h2, h3, h4, h5, h6) {
+    @apply mt-1.5 text-sm font-semibold;
+  }
+  & :is(ul, ol) {
+    @apply flex list-disc flex-col gap-1 pl-5;
+  }
+  & ol {
+    @apply list-decimal;
+  }
+  & a {
+    @apply underline underline-offset-3;
+  }
+  & strong {
+    @apply font-semibold;
+  }
+  & code {
+    @apply bg-stock-raised px-1 font-mono;
+  }
+  & pre {
+    @apply overflow-x-auto bg-stock-raised p-3;
+  }
+  & blockquote {
+    @apply border-l-2 border-rule pl-3;
+  }
+  & table {
+    @apply block overflow-x-auto;
+  }
+  & :is(th, td) {
+    @apply border-b border-rule py-1 pr-4 text-left align-top;
+  }
+}
+
 /* Something is going on, and we don't know how long it takes. */
 @utility working-bar {
   @apply relative h-1 overflow-hidden bg-rule;

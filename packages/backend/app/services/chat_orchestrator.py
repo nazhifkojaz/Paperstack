@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass
 from time import perf_counter
 from types import SimpleNamespace
-from typing import AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional
 
 import httpx
 from sqlalchemy import select
@@ -100,7 +100,7 @@ class PreparedContext:
     context: str
     top_chunks: list
     paper_metadata: PaperMetadata | list[PaperMetadata] | None
-    context_chunks_payload: list[dict]
+    context_chunks_payload: list[dict[str, Any]]
     query_embedding: list[float]
     scope_type: ScopeType
     pdf_id: uuid.UUID | None
@@ -583,15 +583,16 @@ class ChatOrchestrator:
         api_key: str,
         model: str | None,
         conversation_id: uuid.UUID,
-        context_chunks_payload: list[dict],
+        context_chunks_payload: list[dict[str, Any]],
         db: AsyncSession,
         training_log_context: TrainingLogContext | None = None,
         user_id: uuid.UUID | None = None,
         key_mode: str | None = None,
         user_tier: str = DEFAULT_TIER,
-        agent_steps: list[dict] | None = None,
+        agent_steps: list[dict[str, Any]] | None = None,
         mode: str | None = None,
-    ) -> AsyncIterator[dict]:
+        feature: str = "chat",
+    ) -> AsyncIterator[dict[str, Any]]:
         """Stream LLM reply, persist assistant message, yield SSE event dicts.
 
         When ``user_id``/``key_mode`` are supplied (the route derives them
@@ -625,7 +626,7 @@ class ChatOrchestrator:
                 self._llm_service,
                 user_id=user_id,
                 tier=user_tier,
-                feature="chat",
+                feature=feature,
                 provider=provider,
                 model=model,
                 key_mode=key_mode,
@@ -765,7 +766,7 @@ class ChatOrchestrator:
             # key, an empty balance), so it says which; on ours it's a retry.
             own_key = own_key_error_message(exc)
             yield {
-                "error": own_key or "Stream interrupted. Please try again.",
+                "error": own_key or "The answer was interrupted. Try again.",
                 "code": "provider_error" if own_key else "stream_error",
             }
 
@@ -1130,7 +1131,7 @@ class ChatOrchestrator:
                 # Tokens are already on the wire; the one-shot rescue would
                 # append a second answer to the first.
                 yield agent_events.error_event(
-                    "Stream interrupted. Please try again.", "stream_error"
+                    "The answer was interrupted. Try again.", "stream_error"
                 )
                 return
             # The rescue re-queries; a database failure here would otherwise
@@ -1258,7 +1259,7 @@ class ChatOrchestrator:
             )
             await self._safe_rollback(db)
             yield agent_events.error_event(
-                "Stream interrupted. Please try again.", "stream_error"
+                "The answer was interrupted. Try again.", "stream_error"
             )
             return
         yield agent_events.token_event(text)
@@ -1454,7 +1455,7 @@ class ChatOrchestrator:
                 "One-shot fallback failed for conversation %s", conversation_id
             )
             yield agent_events.error_event(
-                "Stream interrupted. Please try again.", "stream_error"
+                "The answer was interrupted. Try again.", "stream_error"
             )
             return
 

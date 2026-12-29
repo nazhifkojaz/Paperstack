@@ -310,7 +310,7 @@ async def lookup_doi_crossref(doi: str) -> dict[str, Any]:
     }
 
 
-async def lookup_isbn_openlibrary(isbn: str) -> dict:
+async def lookup_isbn_openlibrary(isbn: str) -> dict[str, Any]:
     """
     Fetch metadata from Open Library API by ISBN.
 

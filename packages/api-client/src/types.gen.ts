@@ -1915,16 +1915,6 @@ export type DeletedPapers = {
 };
 
 /**
- * Doi
- */
-export type Doi = {
-    /**
-     * Doi
-     */
-    doi: string;
-};
-
-/**
  * ExplainRequest
  */
 export type ExplainRequest = {
@@ -2175,11 +2165,23 @@ export type Highlights = {
 };
 
 /**
+ * Identifier
+ *
+ * A DOI, or a book's ISBN.
+ */
+export type Identifier = {
+    /**
+     * Identifier
+     */
+    identifier: string;
+};
+
+/**
  * LLMPreferencesResponse
  */
 export type LlmPreferencesResponse = {
-    conversation: ModelChoice;
-    analysis: ModelChoice;
+    conversation: PickedModel;
+    analysis: PickedModel;
 };
 
 /**
@@ -2579,6 +2581,30 @@ export type Passage = {
 };
 
 /**
+ * PassageQuestion
+ *
+ * What to do with a passage. All but "explain" are ways to paraphrase it.
+ */
+export type PassageQuestion = {
+    /**
+     * Task
+     */
+    task: 'explain' | 'same' | 'simpler' | 'plain';
+    /**
+     * Text
+     */
+    text: string;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Highlight Id
+     */
+    highlight_id?: string | null;
+};
+
+/**
  * PdfIndexStatusResponse
  */
 export type PdfIndexStatusResponse = {
@@ -2858,6 +2884,24 @@ export type PdfUrlCheckResponse = {
      * Suggestions
      */
     suggestions?: Array<string> | null;
+};
+
+/**
+ * PickedModel
+ */
+export type PickedModel = {
+    /**
+     * Source
+     */
+    source?: 'paperstack' | 'openrouter' | 'opencode-go' | 'opencode-zen';
+    /**
+     * Model
+     */
+    model?: string | null;
+    /**
+     * Label
+     */
+    label: string;
 };
 
 /**
@@ -3977,7 +4021,7 @@ export type SavePaperDetailsResponses = {
 export type SavePaperDetailsResponse = SavePaperDetailsResponses[keyof SavePaperDetailsResponses];
 
 export type LookUpPaperDetailsData = {
-    body: Doi;
+    body: Identifier;
     path: {
         /**
          * Paper Id
@@ -4417,6 +4461,34 @@ export type RenameHighlightColorResponses = {
 };
 
 export type RenameHighlightColorResponse = RenameHighlightColorResponses[keyof RenameHighlightColorResponses];
+
+export type AskAboutPassageData = {
+    body: PassageQuestion;
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+    };
+    query?: never;
+    url: '/v2/conversations/{conversation_id}/passages';
+};
+
+export type AskAboutPassageErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AskAboutPassageError = AskAboutPassageErrors[keyof AskAboutPassageErrors];
+
+export type AskAboutPassageResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
 
 export type UploadPdfData = {
     body: BodyUploadPdf;
@@ -7107,7 +7179,12 @@ export type CancelCacheEntryData = {
          */
         cache_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Keep
+         */
+        keep?: boolean;
+    };
     url: '/v1/auto-highlight/cache/entry/{cache_id}/cancel';
 };
 

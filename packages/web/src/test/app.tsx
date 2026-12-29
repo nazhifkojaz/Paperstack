@@ -58,6 +58,8 @@ export function page(...papers: Paper[]) {
   return { total: papers.length, papers }
 }
 
+const ours = { source: 'paperstack', model: 'paper-fast', label: 'PaperFast' }
+
 /** Shows the app at an address. Answers calls of the API like the server would. */
 export function openApp(address: string, handlers: Record<string, Handler> = {}) {
   const calls: Call[] = []
@@ -67,6 +69,7 @@ export function openApp(address: string, handlers: Record<string, Handler> = {})
     'GET /v2/papers': page(paper()),
     'GET /v2/passages': [],
     'GET /v1/auto-highlight/quota': { credits_remaining: 62.4, credits_total: 100 },
+    'GET /v1/settings/llm-preferences': { conversation: ours, analysis: ours },
     ...handlers,
   }
 
@@ -86,6 +89,11 @@ export function openApp(address: string, handlers: Record<string, Handler> = {})
     const answer: unknown = typeof handler === 'function' ? await handler(call) : handler
     if (answer instanceof Refusal) {
       return Response.json({ detail: answer.detail }, { status: answer.status })
+    }
+    if (answer instanceof Response) {
+      // Like a real answer, it breaks off when the app stops listening.
+      const { signal } = request
+      return new Response(answer.body?.pipeThrough(new TransformStream(), { signal }), answer)
     }
     if (answer === undefined) return new Response(null, { status: 204 })
     return Response.json(answer)

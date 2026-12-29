@@ -593,7 +593,7 @@ async def test_correcting_details(browser, paper, db_session, respx_mock):
 
     _publisher(respx_mock, "10.1145/3292500", RAG)
     respx_mock.get("https://doi.org/10.1145/404").respond(404)
-    found = await browser.post(f"{url}/look-up", json={"doi": "10.1145/3292500"})
+    found = await browser.post(f"{url}/look-up", json={"identifier": "10.1145/3292500"})
     assert found.json()["title"] == RAG
     # Saving what is there already must not throw away the publisher's entry.
     await browser.put(url, json=found.json())
@@ -610,8 +610,31 @@ async def test_correcting_details(browser, paper, db_session, respx_mock):
         ("10.1145/inside", 502),
         ("not a doi", 422),
     ):
-        response = await browser.post(f"{url}/look-up", json={"doi": doi})
+        response = await browser.post(f"{url}/look-up", json={"identifier": doi})
         assert response.status_code == status
+
+
+async def test_a_book_by_its_isbn(browser, paper, respx_mock):
+    url = f"/v2/papers/{(await paper()).id}/details/look-up"
+    books = respx_mock.get("https://openlibrary.org/api/books")
+    book = {
+        "title": "Deep Learning",
+        "authors": [{"name": "Ian Goodfellow"}],
+        "publish_date": "November 2016",
+    }
+    books.respond(json={"ISBN:9780262035613": book})
+    found = await browser.post(url, json={"identifier": "ISBN 978-0-262-03561-3"})
+    assert found.json() == {
+        "title": "Deep Learning",
+        "authors": "Ian Goodfellow",
+        "year": 2016,
+        "doi": None,
+    }
+    books.respond(json={})
+    for isbn, status in (("9780262035613", 404), ("9780262035614", 422)):
+        assert (
+            await browser.post(url, json={"identifier": isbn})
+        ).status_code == status
 
 
 async def test_remembering_the_page(browser, paper, db_session):
@@ -689,7 +712,7 @@ async def test_exporting_bibtex(browser, paper, test_user_2):
         ("POST", "file", None),
         ("GET", "details", None),
         ("PUT", "details", {"title": "x"}),
-        ("POST", "details/look-up", {"doi": "10.1145/1"}),
+        ("POST", "details/look-up", {"identifier": "10.1145/1"}),
         ("PUT", "place", {"page": 1}),
     ],
 )

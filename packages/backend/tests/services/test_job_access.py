@@ -48,7 +48,7 @@ async def test_our_key_needs_credits(job_sessions, concurrent_user, resolve_to):
     resolve_to()
     await _set_credits(job_sessions, concurrent_user, 0)
 
-    with pytest.raises(JobAccessDenied, match="credit budget exhausted"):
+    with pytest.raises(JobAccessDenied, match="used today"):
         await resolve_job_access(concurrent_user.id, "summary")
 
 
@@ -134,4 +134,4 @@ async def test_summary_job_without_credits_fails_its_paper(
     async with job_sessions() as db:
         row = await db.scalar(select(PdfSummary).where(PdfSummary.pdf_id == pdf.id))
     assert row.status == "failed"
-    assert "try again tomorrow" in row.error_message
+    assert "refill at midnight" in row.error_message

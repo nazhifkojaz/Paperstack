@@ -46,6 +46,9 @@ export function passagesQuery(q: string, collection: string | undefined) {
 export async function refreshPapers(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['papers'] }),
+    queryClient.invalidateQueries({ queryKey: ['paper'] }),
+    queryClient.invalidateQueries({ queryKey: ['details'] }),
+    queryClient.invalidateQueries({ queryKey: ['bibtex'] }),
     queryClient.invalidateQueries({ queryKey: libraryQuery.queryKey }),
   ])
 }

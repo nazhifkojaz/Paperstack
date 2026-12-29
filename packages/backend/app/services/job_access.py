@@ -44,7 +44,7 @@ async def resolve_job_access(user_id: UUID, feature: LLMFeature) -> JobAccess:
                 await quota_service.check_credits(user.id, db, tier=user.tier)
         except QuotaExhaustedError as exc:
             raise JobAccessDenied(
-                "Daily credit budget exhausted — try again tomorrow."
+                "You've used today's credits. They refill at midnight UTC."
             ) from exc
         except (ApiKeyNotFoundError, ModelUnavailableForUser) as exc:
             raise JobAccessDenied(str(exc)) from exc

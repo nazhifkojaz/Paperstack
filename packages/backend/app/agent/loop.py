@@ -49,6 +49,7 @@ from app.agent import events
 from app.agent.prompts import build_grounding_nudge
 from app.agent.tools import ToolContext, ToolRegistry, ToolResult
 from app.core.config import settings
+from app.schemas.types import ChatMessageDict
 from app.services.chat_service import CONTEXT_WINDOW, _count_tokens
 from app.services.exceptions import LLMRateLimitError
 
@@ -253,7 +254,7 @@ class AgentRunner:
         *,
         system_prompt: str,
         user_message: str,
-        history: list[dict],
+        history: list[ChatMessageDict],
         provider: str,
         api_key: str,
         model: Optional[str] = None,

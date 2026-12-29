@@ -1,5 +1,5 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query'
-import { getLibrary, getMe, getQuota } from 'api-client'
+import { getLibrary, getLlmPreferences, getMe, getQuota } from 'api-client'
 import { ApiError, ask } from '@/api'
 
 export function isSignedOut(error: unknown): boolean {
@@ -47,4 +47,10 @@ export const libraryQuery = queryOptions({
 export const creditsQuery = queryOptions({
   queryKey: ['credits'],
   queryFn: ({ signal }) => ask(getQuota({ signal })),
+})
+
+/** The models that the user has picked, for conversations and for analysing papers. */
+export const modelsQuery = queryOptions({
+  queryKey: ['models'],
+  queryFn: ({ signal }) => ask(getLlmPreferences({ signal })),
 })

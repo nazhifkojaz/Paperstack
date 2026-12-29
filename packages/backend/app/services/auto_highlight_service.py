@@ -43,6 +43,7 @@ from app.services.pdf_text_utils import extract_abstract_text
 from app.services.provider_errors import own_key_error_message
 from app.services.quota_service import DEFAULT_TIER, quota_service
 from app.services.usage_service import UsageFeature, charge_and_record
+from app.utils.markdown import without_emphasis
 
 logger = logging.getLogger(__name__)
 
@@ -277,22 +278,40 @@ async def _mark_cache_running(cache_id: uuid.UUID) -> bool:
         return False
 
 
+async def delete_highlights(
+    db: AsyncSession, cache_row: AutoHighlightCache, *, if_empty: bool = False
+) -> None:
+    """Delete the set an analysis made, and keep the analysis.
+
+    With ``if_empty``, a set that has highlights in it stays.
+    """
+    set_id = cache_row.annotation_set_id
+    if set_id is None:
+        return
+    in_set = select(Annotation.id).where(Annotation.set_id == set_id).limit(1)
+    if if_empty and await db.scalar(in_set):
+        return
+    # The link goes first: the database deletes an analysis along with its set.
+    cache_row.annotation_set_id = None
+    await db.flush()
+    await db.execute(delete(AnnotationSet).where(AnnotationSet.id == set_id))
+
+
 async def cancel_analysis(
     db: AsyncSession,
     cache_row: AutoHighlightCache,
+    *,
+    keep: bool = False,
 ) -> AutoHighlightCache:
-    """Cancel a waiting or running analysis. A running one stops at its next step."""
+    """Cancel a waiting or running analysis. A running one stops at its next step.
+
+    With ``keep``, the highlights that were made so far stay.
+    """
     if cache_row.status in {"pending", "running"}:
-        if cache_row.annotation_set_id:
-            await db.execute(
-                delete(AnnotationSet).where(
-                    AnnotationSet.id == cache_row.annotation_set_id
-                )
-            )
+        await delete_highlights(db, cache_row, if_empty=keep)
         cache_row.status = "cancelled"
         cache_row.progress_pct = 100
         cache_row.llm_response = {"error": "Analysis cancelled."}
-        cache_row.annotation_set_id = None
         await db.commit()
         await db.refresh(cache_row)
         logger.info(
@@ -353,16 +372,11 @@ async def _mark_cache_failed(cache_id: uuid.UUID, error_msg: str) -> None:
             if cache_row:
                 if cache_row.status == "cancelled":
                     return
-                if cache_row.annotation_set_id:
-                    await db.execute(
-                        delete(AnnotationSet).where(
-                            AnnotationSet.id == cache_row.annotation_set_id
-                        )
-                    )
+                # What was found before it failed has been paid for.
+                await delete_highlights(db, cache_row, if_empty=True)
                 cache_row.status = "failed"
                 cache_row.progress_pct = 100
                 cache_row.llm_response = {"error": error_msg}
-                cache_row.annotation_set_id = None
                 await db.commit()
                 logger.info(
                     "Auto-highlight failed: cache_id=%s error=%s",
@@ -879,7 +893,7 @@ def _add_highlight_annotations(
                 page_number=max(1, highlight["page"]),
                 type="highlight",
                 rects=[],
-                selected_text=highlight["text"],
+                selected_text=without_emphasis(highlight["text"]),
                 note_content=highlight["reason"],
                 color=CATEGORY_COLORS.get(highlight["category"], "#a855f7"),
                 ann_metadata={"category": highlight["category"]},
@@ -1025,6 +1039,7 @@ async def _finalize_thorough_results(
             if cache_row.status == "cancelled":
                 return False
             if not all_highlights:
+                await delete_highlights(db, cache_row)
                 _set_no_highlights_failure(cache_row)
                 await db.commit()
                 return False
@@ -1213,7 +1228,7 @@ async def _run_thorough_analysis(
                 if not await _has_credits():
                     await _mark_cache_failed(
                         cache_id,
-                        "Daily credit budget exhausted — try again tomorrow.",
+                        "You've used today's credits. They refill at midnight UTC.",
                     )
                     failed = True
                     return False

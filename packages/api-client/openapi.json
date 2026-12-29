@@ -953,7 +953,7 @@
           "library"
         ],
         "summary": "Look Up Paper Details",
-        "description": "Replace a paper's details by what is registered under a DOI.",
+        "description": "Replace a paper's details by what is registered under a DOI or ISBN.",
         "operationId": "look_up_paper_details",
         "security": [
           {
@@ -980,7 +980,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Doi"
+                "$ref": "#/components/schemas/Identifier"
               }
             }
           }
@@ -1761,6 +1761,66 @@
                   },
                   "title": "Response Rename Highlight Color"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/conversations/{conversation_id}/passages": {
+      "post": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Ask About Passage",
+        "description": "Explain or paraphrase a passage. Streams the answer like the chat does.",
+        "operationId": "ask_about_passage",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassageQuestion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -6730,7 +6790,7 @@
           "auto-highlight"
         ],
         "summary": "Cancel Cache Entry",
-        "description": "Cancel a pending or running analysis.",
+        "description": "Cancel a pending or running analysis. The new app keeps what it has made.",
         "operationId": "cancel_cache_entry",
         "security": [
           {
@@ -6749,6 +6809,16 @@
               "type": "string",
               "format": "uuid",
               "title": "Cache Id"
+            }
+          },
+          {
+            "name": "keep",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Keep"
             }
           }
         ],
@@ -10777,21 +10847,6 @@
         ],
         "title": "DeletedPapers"
       },
-      "Doi": {
-        "properties": {
-          "doi": {
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 5,
-            "title": "Doi"
-          }
-        },
-        "type": "object",
-        "required": [
-          "doi"
-        ],
-        "title": "Doi"
-      },
       "ExplainRequest": {
         "properties": {
           "pdf_id": {
@@ -11246,13 +11301,29 @@
         ],
         "title": "Highlights"
       },
+      "Identifier": {
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 5,
+            "title": "Identifier"
+          }
+        },
+        "type": "object",
+        "required": [
+          "identifier"
+        ],
+        "title": "Identifier",
+        "description": "A DOI, or a book's ISBN."
+      },
       "LLMPreferencesResponse": {
         "properties": {
           "conversation": {
-            "$ref": "#/components/schemas/ModelChoice"
+            "$ref": "#/components/schemas/PickedModel"
           },
           "analysis": {
-            "$ref": "#/components/schemas/ModelChoice"
+            "$ref": "#/components/schemas/PickedModel"
           }
         },
         "type": "object",
@@ -12044,6 +12115,51 @@
         ],
         "title": "Passage"
       },
+      "PassageQuestion": {
+        "properties": {
+          "task": {
+            "type": "string",
+            "enum": [
+              "explain",
+              "same",
+              "simpler",
+              "plain"
+            ],
+            "title": "Task"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "highlight_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Highlight Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task",
+          "text",
+          "page"
+        ],
+        "title": "PassageQuestion",
+        "description": "What to do with a passage. All but \"explain\" are ways to paraphrase it."
+      },
       "PdfIndexStatusResponse": {
         "properties": {
           "status": {
@@ -12664,6 +12780,43 @@
           "valid"
         ],
         "title": "PdfUrlCheckResponse"
+      },
+      "PickedModel": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "paperstack",
+              "openrouter",
+              "opencode-go",
+              "opencode-zen"
+            ],
+            "title": "Source",
+            "default": "paperstack"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "title": "PickedModel"
       },
       "Place": {
         "properties": {

@@ -51,6 +51,25 @@
   }
 }
 
+/* The passage that an answer refers to. It goes away by itself. */
+.pdfViewer .flash {
+  position: absolute;
+  background: rgb(168 50 74 / 0.3);
+  box-shadow: 0 2px #a8324a;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: flash 2.4s ease-in both;
+  }
+}
+@keyframes flash {
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 [data-marking] .pdfViewer {
   /* One finger marks, two still scroll and zoom. */
   touch-action: pinch-zoom;
