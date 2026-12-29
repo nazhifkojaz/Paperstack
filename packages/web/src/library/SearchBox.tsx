@@ -5,12 +5,13 @@ const PAUSE_MS = 300
 
 type Props = {
   q: string
-  where: string
+  label: string
+  placeholder: string
   onSearch: (q: string, options: { replace: boolean }) => void
 }
 
 /** Searches once someone stops typing for a moment. */
-export function SearchBox({ q, where, onSearch }: Props) {
+export function SearchBox({ q, label, placeholder, onSearch }: Props) {
   const [text, setText] = useState(q)
   // Tells our own changes of the address from others, such as going back.
   const [seen, setSeen] = useState(q)
@@ -40,8 +41,8 @@ export function SearchBox({ q, where, onSearch }: Props) {
       <SearchIcon />
       <input
         type="search"
-        aria-label="Search titles, authors and full text"
-        placeholder={`Search titles, authors and the full text of ${where}`}
+        aria-label={label}
+        placeholder={placeholder}
         value={text}
         maxLength={300}
         onChange={(event) => setText(event.target.value)}

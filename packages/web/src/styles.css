@@ -22,6 +22,11 @@
   --lift: 0 1px 0 rgb(35 32 27 / 0.16), 0 6px 14px -10px rgb(20 26 30 / 0.5);
   color-scheme: light;
 
+  /* Bars in charts. Chosen to stay apart for people who don't see every colour. */
+  --series-1: #2f6fb5;
+  --series-2: #c2701c;
+  --series-3: #7a5bb5;
+
   /* The highlighters, by their names in the API. A paper's pages are white in the
      dark theme too, so these don't change. */
   --mark-findings: #7cc78d;
@@ -50,6 +55,10 @@
   --hit: #695a0c;
   --lift: 0 1px 0 rgb(0 0 0 / 0.4);
   color-scheme: dark;
+
+  --series-1: #4f8fd0;
+  --series-2: #cf7d2e;
+  --series-3: #9a7ad6;
 }
 
 @theme inline {
@@ -121,6 +130,12 @@
   & :focus-visible {
     outline-color: var(--on-chrome);
   }
+}
+
+/* Where someone can go, on the dark rail. */
+@utility rail-link {
+  @apply flex min-h-11 items-center justify-between gap-3 rounded-card px-3 py-1.5 font-medium;
+  @apply hover:bg-chrome-raised aria-[current=page]:bg-stock aria-[current=page]:text-ink;
 }
 
 /* The rod hole at the bottom of every catalogue card, which selects it. */

@@ -10,6 +10,7 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { readPage, readPeople, readWindow } from '@/admin/search'
 import { messageOf } from '@/api'
 import { readCollectionSearch } from '@/collection/search'
 import { readPaperSearch } from '@/library/search'
@@ -76,6 +77,92 @@ export const paperRoute = createRoute({
   component: lazyRouteComponent(() => import('@/reader/ReaderPage'), 'ReaderPage'),
 })
 
+/** Only for admins. The server checks this as well, for every call. */
+const adminRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: '/admin',
+  beforeLoad: async ({ context }) => {
+    const me = await signedInUser(context.queryClient)
+    if (me?.role !== 'admin') throw redirect({ to: '/' })
+  },
+  component: lazyRouteComponent(() => import('@/admin/AdminShell'), 'AdminShell'),
+})
+
+const adminStartRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({ to: '/admin/dashboard' })
+  },
+})
+
+export const dashboardRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/dashboard',
+  validateSearch: readWindow,
+  component: lazyRouteComponent(() => import('@/admin/DashboardPage'), 'DashboardPage'),
+})
+
+export const featureRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/dashboard/features/$feature',
+  validateSearch: readWindow,
+  component: lazyRouteComponent(() => import('@/admin/UsagePages'), 'FeaturePage'),
+})
+
+/** The id of a model can have slashes in it, so it is everything that comes last. */
+export const oneModelRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/dashboard/models/$provider/$',
+  validateSearch: readWindow,
+  component: lazyRouteComponent(() => import('@/admin/UsagePages'), 'OneModelPage'),
+})
+
+export const oneUserRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/dashboard/people/$userId',
+  validateSearch: readWindow,
+  component: lazyRouteComponent(() => import('@/admin/UsagePages'), 'OneUserPage'),
+})
+
+const modelsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/models',
+  component: lazyRouteComponent(() => import('@/admin/ModelsPage'), 'ModelsPage'),
+})
+
+const tiersRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/tiers',
+  component: lazyRouteComponent(() => import('@/admin/TiersPage'), 'TiersPage'),
+})
+
+export const usersRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/users',
+  validateSearch: readPeople,
+  component: lazyRouteComponent(() => import('@/admin/UsersPage'), 'UsersPage'),
+})
+
+const valuesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/settings',
+  component: lazyRouteComponent(() => import('@/admin/ValuesPage'), 'ValuesPage'),
+})
+
+export const auditRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/audit',
+  validateSearch: readPage,
+  component: lazyRouteComponent(() => import('@/admin/AuditPage'), 'AuditPage'),
+})
+
+const filesRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/files',
+  component: lazyRouteComponent(() => import('@/admin/FilesPage'), 'FilesPage'),
+})
+
 export const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
@@ -139,6 +226,19 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
         shellRoute.addChildren([libraryRoute, settingsRoute]),
         collectionRoute,
         paperRoute,
+        adminRoute.addChildren([
+          adminStartRoute,
+          dashboardRoute,
+          featureRoute,
+          oneModelRoute,
+          oneUserRoute,
+          modelsRoute,
+          tiersRoute,
+          usersRoute,
+          valuesRoute,
+          auditRoute,
+          filesRoute,
+        ]),
       ]),
       loginRoute,
       welcomeRoute,
