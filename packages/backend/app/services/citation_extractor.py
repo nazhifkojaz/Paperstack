@@ -19,6 +19,8 @@ import httpx
 import pymupdf
 from pypdf import PdfReader
 
+from app.core.url_safety import ssrf_request_hook
+
 logger = logging.getLogger(__name__)
 
 
@@ -267,7 +269,11 @@ async def lookup_doi_crossref(doi: str) -> dict:
     headers_json = {"Accept": "application/vnd.citationstyles.csl+json"}
     url = f"https://doi.org/{validated_doi}"
 
-    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+    async with httpx.AsyncClient(
+        timeout=15,
+        follow_redirects=True,
+        event_hooks={"request": [ssrf_request_hook]},
+    ) as client:
         # Fetch BibTeX
         bibtex_resp = await client.get(url, headers=headers_bibtex)
         bibtex_resp.raise_for_status()
