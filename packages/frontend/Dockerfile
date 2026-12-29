@@ -9,6 +9,7 @@ ENV VITE_API_URL=$VITE_API_URL
 RUN corepack enable && corepack prepare pnpm@10.31.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/api-client/package.json packages/api-client/package.json
 COPY packages/frontend/package.json packages/frontend/package.json
 RUN pnpm install --frozen-lockfile
 

@@ -531,8 +531,10 @@ targeting `main` and for pushes to `main`:
 
 ```text
 Backend Ruff lint and format checks
+Backend type checks and import rules
 Backend pytest suite
 Alembic migration chain against pgvector PostgreSQL
+API schema and generated API client are up to date
 Frontend ESLint checks
 Frontend Vitest suite
 Frontend production build
@@ -540,7 +542,7 @@ Production Docker image builds
 ```
 
 After all checks pass on a push to `main`, GitHub Actions connects to the VPS,
-checks out the exact commit that passed CI, builds the production images, applies
+checks out the exact commit that passed CI, pulls the images CI built for it, applies
 Alembic migrations, starts the containers, and checks both the private and public
 health endpoints. Deployments are serialized so two releases cannot modify
 production at the same time. After the internal health check passes, superseded
@@ -548,6 +550,12 @@ Docker images carrying Paperstack's project label are pruned without affecting
 images from other VPS applications.
 
 The workflow applies migrations automatically but never downgrades them. Just before it migrates, it dumps the database with `scripts/backup-db.sh pre-deploy`, and a failed dump stops the deploy before anything changes. A migration failure stops the deployment before the new containers replace the running application, but a successful migration is not rolled back if a later health check fails: restore the `paperstack-pre-deploy-*` dump (see [Restore](#restore)) if you need the old schema back.
+
+### Where the images come from
+
+CI builds the `paperstack-api` and `paperstack-web` images and, on a push to `main`, uploads them to GitHub's registry as `ghcr.io/nazhifkojaz/paperstack-api:<commit>` and `paperstack-web:<commit>`. The deploy job then runs `scripts/fetch-images.sh` on the VPS, which pulls that pair and names it `paperstack-api:latest` and `paperstack-web:latest`, the names Compose runs. If the pull fails, the script builds the images on the VPS instead and the deploy log shows a warning. The pair that was running before is kept as `:previous` for [Rollback](#15-rollback).
+
+The registry packages are private, and nothing needs setting up: the workflow uses its own `GITHUB_TOKEN`, which expires when the job ends and is never saved on the VPS. Keep the packages private while the API image contains `pymupdf-layout`, whose licence allows only non-commercial use.
 
 ### GitHub production environment
 
@@ -845,7 +853,17 @@ docker compose -f docker-compose.prod.yml logs -f api
 
 ## 15. Rollback
 
-Find a previous commit:
+To go back to the version that ran before the last deploy, switch to the images kept on the box. This takes seconds and needs no build or download:
+
+```bash
+cd /opt/paperstack
+for s in api web; do docker image tag "paperstack-$s:previous" "paperstack-$s:latest"; done
+docker compose -f docker-compose.prod.yml up -d --no-build
+```
+
+The next deploy from `main` replaces them as usual, so revert or fix the bad commit before merging anything else.
+
+To go further back, find a previous commit:
 
 ```bash
 cd /opt/paperstack

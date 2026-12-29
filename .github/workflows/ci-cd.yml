@@ -66,6 +66,20 @@ jobs:
       - name: Check formatting
         run: uv run ruff format --check .
 
+      - name: Check types
+        run: uv run basedpyright
+
+      - name: Check import rules
+        run: uv run lint-imports
+
+      - name: Check the API schema is up to date
+        run: |
+          uv run python -m scripts.export_openapi
+          if ! git diff --exit-code --stat -- ../api-client/openapi.json; then
+            echo "::error::The API changed. Run 'pnpm generate:api' and commit the result."
+            exit 1
+          fi
+
       - name: Test
         run: uv run pytest
 
@@ -91,6 +105,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The backend job checks openapi.json against the code; this checks the
+      # client against openapi.json. --intent-to-add makes new files show up.
+      - name: Check the API client is up to date
+        run: |
+          pnpm --filter api-client generate
+          git add --intent-to-add packages/api-client
+          if ! git diff --exit-code --stat -- packages/api-client; then
+            echo "::error::The API client is out of date. Run 'pnpm generate:api' and commit the result."
+            exit 1
+          fi
+          pnpm --filter api-client typecheck
+
       - name: Lint
         run: pnpm --filter frontend lint
 
@@ -104,14 +130,47 @@ jobs:
     name: Production images
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     env:
       PAPERSTACK_ENV_FILE: /dev/null
+      IS_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to the registry
+        if: env.IS_RELEASE == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Pull requests only build. A push to main also uploads the images, tagged
+      # with the commit; the deploy job pulls that tag once every check passes.
+      # The cache keeps unchanged layers identical between commits, so the server
+      # downloads only what changed.
       - name: Build production images
-        run: docker compose -f docker-compose.prod.yml build
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: docker-compose.prod.yml
+          push: ${{ env.IS_RELEASE }}
+          provenance: false
+          set: |
+            api.tags=ghcr.io/nazhifkojaz/paperstack-api:${{ github.sha }}
+            api.cache-from=type=gha,scope=api
+            api.cache-to=type=gha,scope=api,mode=max
+            web.tags=ghcr.io/nazhifkojaz/paperstack-web:${{ github.sha }}
+            web.cache-from=type=gha,scope=web
+            web.cache-to=type=gha,scope=web,mode=max
 
   quality-gate:
     name: CI passed
@@ -139,6 +198,9 @@ jobs:
     needs: quality-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     environment:
       name: production
       url: https://paperstack.nazhif.dev
@@ -169,18 +231,19 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
       - name: Deploy tested commit
+        env:
+          # Lets the server pull the private images. Expires when this job ends.
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # pipefail so the ssh exit status survives the pipe into tee below.
           set -o pipefail
           deploy_log="$RUNNER_TEMP/paperstack-deploy.log"
 
-          ssh \
-            -i ~/.ssh/paperstack_deploy \
-            -p "$VPS_PORT" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" \
-            "DEPLOY_SHA=$GITHUB_SHA bash -se" <<'DEPLOY' | tee "$deploy_log"
+          # The token travels on stdin ahead of the script, so it never shows up
+          # in the server's process list.
+          {
+            printf 'REGISTRY_TOKEN=%q\n' "$REGISTRY_TOKEN"
+            cat <<'DEPLOY'
           set -euo pipefail
 
           cd /opt/paperstack
@@ -198,7 +261,8 @@ jobs:
           git checkout --detach "$DEPLOY_SHA"
 
           compose=(docker compose -f docker-compose.prod.yml)
-          "${compose[@]}" build
+          printf '%s' "$REGISTRY_TOKEN" |
+            bash scripts/fetch-images.sh "$DEPLOY_SHA" "$REGISTRY_USER"
 
           # Migrations only run forward, so dump the database before they touch
           # it. A failed dump stops the deploy here, before anything changes.
@@ -212,7 +276,7 @@ jobs:
           # 0. Do not remove either guard.
           "${compose[@]}" run --rm -T api uv run alembic upgrade head </dev/null
 
-          "${compose[@]}" up -d --remove-orphans
+          "${compose[@]}" up -d --no-build --remove-orphans
 
           healthy=false
           for _ in $(seq 1 24); do
@@ -238,6 +302,14 @@ jobs:
           # truncated by a command that swallowed stdin. Asserted below.
           echo "PAPERSTACK_DEPLOY_COMPLETE"
           DEPLOY
+          } | ssh \
+            -i ~/.ssh/paperstack_deploy \
+            -p "$VPS_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" \
+            "DEPLOY_SHA=$GITHUB_SHA REGISTRY_USER=$GITHUB_REPOSITORY_OWNER bash -se" |
+            tee "$deploy_log"
 
           if ! grep -q "PAPERSTACK_DEPLOY_COMPLETE" "$deploy_log"; then
             echo "::error::Deploy script did not run to completion. Output ended"
