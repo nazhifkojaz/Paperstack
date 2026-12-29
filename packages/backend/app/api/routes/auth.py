@@ -203,29 +203,14 @@ async def github_callback(
     if not github_user_data:
         raise HTTPException(status_code=400, detail="Failed to fetch GitHub user")
 
-    # /user returns the *public profile* email, which carries no verification
-    # guarantee; /user/emails filters to primary + verified. Resolving the email
-    # itself is unchanged (that would alter account linking, out of scope here),
-    # but the admin-promotion decision only trusts the verified source. The
-    # extra round-trip is paid only when the address could actually grant admin.
-    email = github_user_data.get("email")
-    email_verified = False
-    if not email:
-        email = await github.get_github_emails(github_token)
-        email_verified = email is not None
-    elif email.strip().lower() in settings.admin_email_set:
-        verified_primary = await github.get_github_emails(github_token)
-        email_verified = (
-            verified_primary is not None
-            and verified_primary.strip().lower() == email.strip().lower()
-        )
+    email = await github.get_github_emails(github_token, github_user_data.get("email"))
 
     user = await _upsert_oauth_user(
         db,
         provider="github",
         provider_user_id=str(github_user_data["id"]),
         provider_email=email,
-        email_verified=email_verified,
+        email_verified=email is not None,
         display_name=github_user_data.get("name"),
         avatar_url=github_user_data.get("avatar_url"),
         encrypted_access_token=security.encrypt_token(github_token),
@@ -271,15 +256,14 @@ async def google_callback(
     token_expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
 
     refresh_token = tokens.get("refresh_token")
+    email_verified = _is_truthy_verified_claim(google_user_data.get("email_verified"))
 
     user = await _upsert_oauth_user(
         db,
         provider="google",
         provider_user_id=google_user_data["sub"],
-        provider_email=google_user_data.get("email"),
-        email_verified=_is_truthy_verified_claim(
-            google_user_data.get("email_verified")
-        ),
+        provider_email=google_user_data.get("email") if email_verified else None,
+        email_verified=email_verified,
         display_name=google_user_data.get("name"),
         avatar_url=google_user_data.get("picture"),
         encrypted_access_token=security.encrypt_token(tokens["access_token"]),

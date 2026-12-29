@@ -365,6 +365,13 @@ def mock_github_api() -> Generator[respx.MockRouter, None, None]:
         )
     )
 
+    respx.get("https://api.github.com/user/emails").mock(
+        return_value=Response(
+            200,
+            json=[{"email": "test@example.com", "primary": True, "verified": True}],
+        )
+    )
+
     respx.get("https://api.github.com/repos/testuser/paperstack-library").mock(
         return_value=Response(404, json={"message": "Not Found"})
     )
