@@ -2,10 +2,15 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import type { Highlight, HighlightChange, HighlightColor, HighlightList } from 'api-client'
 import { type ReactNode, useState } from 'react'
 import { messageOf } from '@/api'
+import type { Citation } from '@/chat/citations'
 import { countOf } from '@/library/papers'
-import { useRenameColor } from '@/reader/highlights'
+import { AutoHighlight } from '@/reader/AutoHighlight'
+import type { AutoHighlighting } from '@/reader/autoHighlight'
+import { isSaved, useRenameColor } from '@/reader/highlights'
 import { HighlightCard } from '@/reader/HighlightCard'
 import { HighlightSets } from '@/reader/HighlightSets'
+import type { Passage, Task } from '@/reader/passage'
+import { PanelBody } from '@/reader/SidePanel'
 import { Swatch } from '@/reader/Toolbar'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
@@ -22,6 +27,11 @@ type Props = {
   onClose: () => void
   onChange: (highlight: Highlight, change: HighlightChange) => void
   onDelete: (highlight: Highlight) => void
+  onAsk: (how: Task | 'ask', passage: Passage) => void
+  onCite: (citation: Citation) => void
+  /** Null if there are no words to look for passages in. */
+  auto: AutoHighlighting | null
+  pageCount: number
   hiddenSets: ReadonlySet<string>
   onHiddenSets: (sets: ReadonlySet<string>) => void
   target: string | undefined
@@ -30,10 +40,7 @@ type Props = {
 
 export function NotesPanel({ query, ...props }: Props) {
   return (
-    <aside
-      aria-label="Notes"
-      className="flex w-100 shrink-0 flex-col gap-4 overflow-y-auto border-l border-rule bg-stock px-5 pt-4 pb-8 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:w-[min(25rem,100%)] max-lg:shadow-lift"
-    >
+    <PanelBody>
       {query.data ? (
         <Notes list={query.data} {...props} />
       ) : query.isError ? (
@@ -44,7 +51,7 @@ export function NotesPanel({ query, ...props }: Props) {
       ) : (
         <p role="status">Getting your highlights</p>
       )}
-    </aside>
+    </PanelBody>
   )
 }
 
@@ -52,7 +59,8 @@ type NotesProps = Omit<Props, 'query'> & { list: HighlightList }
 
 function Notes({ list, shown, lost, ...props }: NotesProps) {
   const [grouping, setGrouping] = useState<'page' | 'color'>('page')
-  const { paperId, chosen, onChoose, onClose, onChange, onDelete, ...sets } = props
+  const { paperId, chosen, onChoose, onClose, onChange, onDelete, ...others } = props
+  const { onAsk, onCite, auto, pageCount, ...sets } = others
 
   const cards = (highlights: Highlight[]) => (
     <ul>
@@ -68,6 +76,14 @@ function Notes({ list, shown, lost, ...props }: NotesProps) {
           onShow={onClose}
           onChange={(change) => onChange(highlight, change)}
           onDelete={() => onDelete(highlight)}
+          onAsk={(how) =>
+            onAsk(how, {
+              text: highlight.text ?? '',
+              page: highlight.page,
+              highlight: isSaved(highlight) ? highlight.id : undefined,
+            })
+          }
+          onCite={onCite}
         />
       ))}
     </ul>
@@ -75,6 +91,7 @@ function Notes({ list, shown, lost, ...props }: NotesProps) {
 
   return (
     <>
+      {auto && <AutoHighlight auto={auto} colors={list.colors} pageCount={pageCount} />}
       <HighlightSets paperId={paperId} list={list} {...sets} />
       {list.highlights.length === 0 ? (
         <p>

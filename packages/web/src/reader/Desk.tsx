@@ -1,7 +1,13 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Highlight, NewHighlight, Paper } from 'api-client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { messageOf } from '@/api'
+import { Chat } from '@/chat/Chat'
+import { ChatPanel } from '@/chat/ChatPanel'
+import type { Citation } from '@/chat/citations'
+import { useAutoHighlighting } from '@/reader/autoHighlight'
+import { CitationPanel } from '@/reader/CitationPanel'
+import { type Evidence, findEvidence } from '@/reader/evidence'
 import { Header } from '@/reader/Header'
 import {
   type ColorName,
@@ -14,12 +20,15 @@ import {
 import { NotesPanel } from '@/reader/NotesPanel'
 import { Outline } from '@/reader/Outline'
 import { Pages } from '@/reader/Pages'
+import { type Passage, questionAbout, type Task } from '@/reader/passage'
 import { useKeepPlace } from '@/reader/place'
 import { usePlacing } from '@/reader/placing'
 import type { Pdf } from '@/reader/pdf/openPdf'
 import type { PaperView } from '@/reader/pdf/PaperView'
 import { useIsWide, usePanel } from '@/reader/panel'
 import { Message } from '@/reader/ReaderPage'
+import { PanelBody, SidePanel } from '@/reader/SidePanel'
+import { SummaryPanel } from '@/reader/SummaryPanel'
 import { Toolbar } from '@/reader/Toolbar'
 import { usePdf } from '@/reader/usePdf'
 import { paperRoute } from '@/router'
@@ -67,6 +76,13 @@ export function Desk({ paper }: { paper: Paper }) {
 }
 
 const NO_HIGHLIGHTS: Highlight[] = []
+const FLASH_MS = 2400
+const PANEL_NAMES = {
+  notes: 'Notes',
+  chat: 'Chat',
+  summary: 'Summary',
+  citation: 'Citation',
+}
 
 function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
   const { page } = paperRoute.useSearch()
@@ -91,6 +107,18 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
   const [hiddenSets, setHiddenSets] = useState<ReadonlySet<string>>(new Set())
   const [target, setTarget] = useState<string | undefined>()
 
+  const isScan = paper.problem === 'no_text'
+  const queryClient = useQueryClient()
+  const [chat] = useState(() => new Chat(paper.id, queryClient))
+  useEffect(() => () => chat.stop(), [chat])
+  const auto = useAutoHighlighting(paper.id)
+  const [flash, setFlash] = useState<Evidence | null>(null)
+  useEffect(() => {
+    if (!flash) return
+    const timer = setTimeout(() => setFlash(null), FLASH_MS)
+    return () => clearTimeout(timer)
+  }, [flash])
+
   const adding = useAddHighlight(paper.id, setChosen)
   const changing = useChangeHighlight(paper.id)
   const removing = useDeleteHighlight(paper.id)
@@ -110,9 +138,27 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
     if (isWide) setPanel('notes')
   }
 
+  const askAbout = (how: Task | 'ask', passage: Passage) => {
+    setPanel('chat')
+    if (how !== 'ask' && !chat.isBusy) void chat.ask(questionAbout(passage, how))
+    else chat.write({ quote: passage })
+  }
+
+  const showCited = async (citation: Citation) => {
+    if (!view || citation.first > pdf.pageCount) return
+    const found = await findEvidence(pdf, citation).catch(() => null)
+    if (!isWide) setPanel('none')
+    view.leave()
+    const [box] = found?.boxes ?? []
+    if (found && box) view.show(view.placeOf(found.page, box), 'middle')
+    else view.show({ page: citation.first })
+    setFlash(found)
+  }
+  const onCite = (citation: Citation) => void showCited(citation)
+
   return (
     <div className="flex h-dvh flex-col">
-      <Header paper={paper} notes={query.data && highlights.length} />
+      <Header paper={paper} notes={query.data && highlights.length} auto={auto} />
       <div className="relative flex min-h-0 flex-1">
         {view && <Outline paperId={paper.id} pdf={pdf} view={view} highlights={shown} />}
         <main id="main" aria-label="Paper" className="flex min-w-0 flex-1 flex-col">
@@ -132,7 +178,9 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
             colors={query.data?.colors ?? []}
             marker={marker}
             chosen={chosen}
+            flash={flash}
             onAdd={add}
+            onAsk={askAbout}
             onChoose={(id) => {
               setChosen(id)
               if (id) setPanel('notes')
@@ -141,31 +189,57 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
           />
           {view && <KeepPlace paper={paper} view={view} />}
         </main>
-        {panel === 'notes' && (
-          <NotesPanel
-            paperId={paper.id}
-            query={query}
-            shown={shown}
-            lost={lost}
-            chosen={chosen}
-            onChoose={(highlight) => {
-              setChosen(highlight.id)
-              const [box] = highlight.boxes
-              view?.show(box ? view.placeOf(highlight.page, box) : highlight, 'middle')
-            }}
-            onClose={() => setPanel('none')}
-            onChange={(highlight, change) => {
-              if (isSaved(highlight)) changing.mutate({ id: highlight.id, ...change })
-            }}
-            onDelete={({ id }) => removing.mutate(id)}
-            hiddenSets={hiddenSets}
-            onHiddenSets={setHiddenSets}
-            target={goesTo?.id}
-            onTarget={setTarget}
-          />
+        {panel !== 'none' && (
+          <SidePanel label={PANEL_NAMES[panel]}>
+            {panel === 'notes' && (
+              <NotesPanel
+                paperId={paper.id}
+                query={query}
+                shown={shown}
+                lost={lost}
+                chosen={chosen}
+                onChoose={(highlight) => {
+                  setChosen(highlight.id)
+                  const [box] = highlight.boxes
+                  view?.show(box ? view.placeOf(highlight.page, box) : highlight, 'middle')
+                }}
+                onClose={() => setPanel('none')}
+                onChange={(highlight, change) => {
+                  if (isSaved(highlight)) changing.mutate({ id: highlight.id, ...change })
+                }}
+                onDelete={({ id }) => removing.mutate(id)}
+                onAsk={askAbout}
+                onCite={onCite}
+                auto={isScan ? null : auto}
+                pageCount={pdf.pageCount}
+                hiddenSets={hiddenSets}
+                onHiddenSets={setHiddenSets}
+                target={goesTo?.id}
+                onTarget={setTarget}
+              />
+            )}
+            {isScan && (panel === 'chat' || panel === 'summary') && <NoText />}
+            {!isScan && panel === 'chat' && <ChatPanel chat={chat} onCite={onCite} />}
+            {!isScan && panel === 'summary' && <SummaryPanel paperId={paper.id} />}
+            {panel === 'citation' && <CitationPanel paper={paper} />}
+          </SidePanel>
         )}
       </div>
     </div>
+  )
+}
+
+function NoText() {
+  return (
+    <PanelBody>
+      <h2 className="font-serif text-2xl leading-tight font-medium">
+        This PDF has no text to read
+      </h2>
+      <p>
+        Its pages are pictures, probably from a scanner. The assistant needs the words. You can
+        still mark places with a box and write notes.
+      </p>
+    </PanelBody>
   )
 }
 

@@ -279,6 +279,14 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 - **Tests** replace `PaperView` and `openPdf`, because jsdom has no layout. Selecting text, marking with a finger and anything else that depends on where things are has to be tried in a browser.
 - **pdf.js updates:** it comes with fonts, character tables and WebAssembly that only some PDFs need. `dataFiles.ts` lists them, and the policy in `nginx.conf` allows WebAssembly for them. After an update, open a PDF with a JPEG 2000 picture and one with Chinese text in the built image.
 
+### The assistant in the reader
+
+- **The chat** (`src/chat`) keeps its state in a `Chat` object that belongs to the open paper, not to its panel, so an answer goes on while the panel is closed. Leaving the paper stops it. A question that was stopped or failed stays in the chat without an answer, and "Ask again" sends it again.
+- **Explain and Paraphrase** are messages in the paper's chat (`POST /v2/conversations/{id}/passages`). The words of the question are written twice, in `src/reader/passage.ts` and `app/modules/reader/passages.py`: change them together, or the question jumps when the answer is done.
+- **Citations:** models only name a page (`[p.6]`). `citations.ts` turns that into a button and keeps the sentence before it, and `src/reader/evidence.ts` looks on that page for the sentence that shares the most words with it. If none fits well, it only goes to the page. Don't make it guess.
+- **Answers are untrusted.** They are shown with `src/chat/Markdown.tsx`: no HTML and no pictures, because loading a picture can tell its server what was asked.
+- **Credits:** show the model and what is left with `modelLine(useModel(…))` from `src/credits.ts` next to anything that costs credits.
+
 ## Testing
 
 Run the relevant test suites before marking work complete:

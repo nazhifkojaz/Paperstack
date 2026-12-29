@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'vitest'
+import { readPages } from '@/reader/autoHighlight'
+import { findEvidence } from '@/reader/evidence'
 import { boxesOfText, boxOnPage, joinLines, turnBox } from '@/reader/pdf/boxes'
 import { findQuote } from '@/reader/pdf/findQuote'
 import { joinSplitWords, readPageText, simplify, type TextItem } from '@/reader/pdf/pageText'
@@ -137,4 +139,56 @@ describe('boxes', () => {
     const box = boxOnPage({ left: 50, top: 200, right: 200, bottom: 300 }, page, 0)
     expect(box).toEqual({ x: 0, y: 0.25, w: 0.5, h: 0.25 })
   })
+})
+
+describe('what an answer refers to', () => {
+  const pages = [
+    pageOf('Retrieval helps. We compare with BART et al. on three sets of questions.'),
+    pageOf(
+      'RAG was more factual in 42 . 7% of cases.',
+      'BART et al. were in 7.1%. That is all.',
+    ),
+  ]
+  const pdf = {
+    pageCount: pages.length,
+    textOf: (page: number) => Promise.resolve(pages[page - 1] ?? pageOf('')),
+    boxesOf: (_page: number, start: number, end: number) =>
+      Promise.resolve([{ x: start, y: 0, w: end, h: 1 }]),
+  }
+
+  test('is the sentence with the most words in common', async () => {
+    const claim = 'People found RAG more factual (42.7%)'
+    expect(await findEvidence(pdf, { first: 1, last: 2, claim })).toEqual({
+      page: 2,
+      boxes: [{ x: 0, y: 0, w: 41, h: 1 }],
+    })
+  })
+
+  test('isn’t cut off after "et al."', async () => {
+    const claim = 'BART and others were in 7.1%'
+    expect(await findEvidence(pdf, { first: 2, last: 2, claim })).toEqual({
+      page: 2,
+      boxes: [{ x: 42, y: 0, w: 67, h: 1 }],
+    })
+  })
+
+  test('ends where the next section begins', async () => {
+    const text = 'It uses the known outputs at positions before i . 3.2 Attention maps things.'
+    const paper = { ...pdf, pageCount: 1, textOf: () => Promise.resolve(pageOf(text)) }
+    const claim = 'positions before use known outputs'
+    const found = await findEvidence(paper, { first: 1, last: 1, claim })
+    expect(found?.boxes).toEqual([{ x: 0, y: 0, w: text.indexOf(' 3.2'), h: 1 }])
+  })
+
+  test('isn’t guessed when nothing fits', async () => {
+    const claim = 'It uses a transformer with attention'
+    expect(await findEvidence(pdf, { first: 2, last: 9, claim })).toBeNull()
+  })
+})
+
+test('page ranges as people write them', () => {
+  expect(readPages('1-3, 7', 19)).toEqual([1, 2, 3, 7])
+  expect(readPages('2–3,2', 19)).toEqual([2, 3])
+  for (const wrong of ['', '0', '20', '3-1', 'all', '1-'])
+    expect(readPages(wrong, 19)).toBeNull()
 })

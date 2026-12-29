@@ -1,9 +1,11 @@
-import type { Highlight, HighlightColor, NewHighlight } from 'api-client'
+import type { Box, Highlight, HighlightColor, NewHighlight } from 'api-client'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Marker } from '@/reader/Desk'
+import type { Evidence } from '@/reader/evidence'
 import { markColor } from '@/reader/highlights'
 import { useBoxDrawing, useFingerMarking, useSelectedText } from '@/reader/marking'
+import type { Passage, Task } from '@/reader/passage'
 import { isInside, turnBox } from '@/reader/pdf/boxes'
 import type { Pdf } from '@/reader/pdf/openPdf'
 import { type DrawnPage, PaperView } from '@/reader/pdf/PaperView'
@@ -19,7 +21,10 @@ type Props = {
   onView: (view: PaperView | null) => void
   onAdd: (highlights: Omit<NewHighlight, 'set_id'>[]) => void
   problem: string | undefined
-} & Pick<LayerProps, 'highlights' | 'colors' | 'marker' | 'chosen' | 'onChoose'>
+} & Pick<
+  LayerProps,
+  'highlights' | 'colors' | 'marker' | 'chosen' | 'flash' | 'onChoose' | 'onAsk'
+>
 
 export function Pages({ pdf, start, view, onView, onAdd, problem, ...layer }: Props) {
   const ref = useRef<HTMLDivElement>(null)
@@ -87,12 +92,16 @@ type LayerProps = {
   colors: HighlightColor[]
   marker: Marker
   chosen: string | null
+  /** What an answer refers to, for a moment. */
+  flash: Evidence | null
   onAdd: Props['onAdd']
+  onAsk: (how: Task | 'ask', passage: Passage) => void
   onChoose: (id: string | null) => void
 }
 
 /** What is on top of the pages: the highlights, and what is selected. */
-function Layer({ view, highlights, colors, marker, chosen, onAdd, onChoose }: LayerProps) {
+function Layer({ view, highlights, colors, marker, chosen, flash, ...actions }: LayerProps) {
+  const { onAdd, onAsk, onChoose } = actions
   const drawn = useView(view, (state) => state.drawn)
   const [selected, setSelected] = useState<SelectedText | null>(null)
 
@@ -131,7 +140,10 @@ function Layer({ view, highlights, colors, marker, chosen, onAdd, onChoose }: La
     <>
       {[...drawn.values()].map((page) =>
         createPortal(
-          <Marks page={page} highlights={highlights} chosen={chosen} />,
+          <>
+            <Marks page={page} highlights={highlights} chosen={chosen} />
+            {flash?.page === page.page && <Flash page={page} boxes={flash.boxes} />}
+          </>,
           page.layer,
           String(page.page),
         ),
@@ -148,6 +160,10 @@ function Layer({ view, highlights, colors, marker, chosen, onAdd, onChoose }: La
           selected={selected}
           colors={colors}
           onMark={(color) => mark(selected, color)}
+          onAsk={(how) => {
+            onAsk(how, { text: selected.text, page: selected.parts[0]?.page ?? 1 })
+            document.getSelection()?.removeAllRanges()
+          }}
           onClose={() => setSelected(null)}
         />
       )}
@@ -173,22 +189,28 @@ function Marks({ page: { page, turned }, highlights, chosen }: MarksProps) {
     .filter((highlight) => highlight.page === page)
     .flatMap(({ id, kind, color, boxes }) =>
       boxes.map((box, index) => {
-        const { x, y, w, h } = turnBox(box, turned)
         return (
           <span
             key={`${id} ${index}`}
             data-kind={kind}
             data-chosen={id === chosen || undefined}
             className="mark"
-            style={{
-              left: `${x * 100}%`,
-              top: `${y * 100}%`,
-              width: `${w * 100}%`,
-              height: `${h * 100}%`,
-              color: markColor(color),
-            }}
+            style={{ ...placed(turnBox(box, turned)), color: markColor(color) }}
           />
         )
       }),
     )
 }
+
+function Flash({ page: { turned }, boxes }: { page: DrawnPage; boxes: Box[] }) {
+  return boxes.map((box, index) => (
+    <span key={index} className="flash" style={placed(turnBox(box, turned))} />
+  ))
+}
+
+const placed = ({ x, y, w, h }: Box) => ({
+  left: `${x * 100}%`,
+  top: `${y * 100}%`,
+  width: `${w * 100}%`,
+  height: `${h * 100}%`,
+})

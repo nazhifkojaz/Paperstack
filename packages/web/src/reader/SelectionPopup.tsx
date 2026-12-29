@@ -1,6 +1,8 @@
 import type { HighlightColor } from 'api-client'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { ColorName } from '@/reader/highlights'
+import type { Task } from '@/reader/passage'
+import { PassageActions, PassageButton } from '@/reader/PassageActions'
 import type { PaperView } from '@/reader/pdf/PaperView'
 import type { SelectedText } from '@/reader/pdf/selection'
 import { ColorButton } from '@/reader/Toolbar'
@@ -10,13 +12,14 @@ type Props = {
   selected: SelectedText
   colors: HighlightColor[]
   onMark: (color: ColorName) => void
+  onAsk: (how: Task | 'ask') => void
   onClose: () => void
 }
 
 const GAP = 8
 
 /** What can be done with the selected text, right below it. */
-export function SelectionPopup({ view, selected, colors, onMark, onClose }: Props) {
+export function SelectionPopup({ view, selected, colors, onMark, onAsk, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState({ left: 0, top: 0 })
 
@@ -71,28 +74,23 @@ export function SelectionPopup({ view, selected, colors, onMark, onClose }: Prop
           />
         ))}
       </div>
-      <div className="flex justify-between border-t border-rule pt-0.5">
-        <PopupButton
-          onClick={() => {
-            void navigator.clipboard.writeText(selected.text)
+      <div className="border-t border-rule pt-0.5">
+        <PassageActions
+          onAsk={(how) => {
+            onAsk(how)
             onClose()
           }}
         >
-          Copy
-        </PopupButton>
+          <PassageButton
+            onClick={() => {
+              void navigator.clipboard.writeText(selected.text)
+              onClose()
+            }}
+          >
+            Copy
+          </PassageButton>
+        </PassageActions>
       </div>
     </div>
-  )
-}
-
-function PopupButton({ onClick, children }: { onClick: () => void; children: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="h-11 rounded-card px-3 font-semibold hover:bg-stock-raised"
-    >
-      {children}
-    </button>
   )
 }
