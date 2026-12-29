@@ -5,6 +5,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.core.security import encrypt_token
+from app.services.github_repo import download_pdf_from_github
+
+CONTENTS = "https://api.github.com/repos/testuser/paperstack-library/contents"
+
 
 def _make_fake_github_client(get=None, put=None, request=None, post=None):
     """Create a fake GitHub client with sync headers.update and async methods."""
@@ -141,48 +146,19 @@ class TestUploadPdfToGitHub:
 class TestDownloadPdfFromGitHub:
     """Tests for download_pdf_from_github function."""
 
-    async def test_download_success(self) -> None:
-        """Test successful PDF download."""
-        from app.services.github_repo import download_pdf_from_github
+    async def test_download_success(self, respx_mock) -> None:
+        respx_mock.get(f"{CONTENTS}/pdfs/test.pdf").respond(200, content=b"%PDF-1.4 x")
+        token = encrypt_token("token")
+        result = await download_pdf_from_github(token, "testuser", "pdfs/test.pdf")
+        assert result == b"%PDF-1.4 x"
 
-        async def mock_get(url, **kwargs):
-            class MockResponse:
-                status_code = 200
-                content = b"%PDF-1.4 test content"
-
-            return MockResponse()
-
-        with patch("app.services.github_repo.get_github_client") as mock_client:
-            fake_client = _make_fake_github_client(get=mock_get)
-            mock_client.return_value.__aenter__.return_value = fake_client
-
-            result = await download_pdf_from_github(
-                "encrypted_token", "testuser", "pdfs/test.pdf"
+    async def test_download_failure_raises_exception(self, respx_mock) -> None:
+        respx_mock.get(f"{CONTENTS}/pdfs/nonexistent.pdf").respond(404)
+        with pytest.raises(HTTPException) as exc:
+            await download_pdf_from_github(
+                encrypt_token("token"), "testuser", "pdfs/nonexistent.pdf"
             )
-
-            assert result == b"%PDF-1.4 test content"
-
-    async def test_download_failure_raises_exception(self) -> None:
-        """Test download failure raises HTTPException."""
-        from app.services.github_repo import download_pdf_from_github
-
-        async def mock_get(url, **kwargs):
-            class MockResponse:
-                status_code = 404
-                text = "Not found"
-
-            return MockResponse()
-
-        with patch("app.services.github_repo.get_github_client") as mock_client:
-            fake_client = _make_fake_github_client(get=mock_get)
-            mock_client.return_value.__aenter__.return_value = fake_client
-
-            with pytest.raises(HTTPException) as exc:
-                await download_pdf_from_github(
-                    "encrypted_token", "testuser", "pdfs/nonexistent.pdf"
-                )
-
-            assert exc.value.status_code == 404
+        assert exc.value.status_code == 404
 
 
 class TestDeletePdfFromGitHub:

@@ -589,6 +589,8 @@ FILES_SECRET_ACCESS_KEY=...
 4. Restart both services that use it: `docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate api worker`. With only some of the four set, they refuse to start and say so.
 5. Upload a paper, open it, and delete it. The object `u/<user id>/<paper id>.pdf` appears in the bucket and is gone again a few seconds after the deletion.
 
+**Copying the older papers.** Tell your users first. Then open **Files** in `/admin` and start with **Copy only mine**; if those papers open, continue with **Copy everyone's**. The worker copies two papers at a time, only reads from GitHub and Google Drive, and checks every file against its checksum. **Stop** ends it after the papers in progress, and starting again goes on where it stopped. The page counts what couldn't be copied and why; most often an owner has to sign in again first.
+
 A bucket created in a jurisdiction has its own address, for example `https://<account id>.eu.r2.cloudflarestorage.com`. **Don't remove these variables once papers are stored there:** those papers could no longer be opened. If the storage can't be reached, opening a paper answers 502 and everything else keeps working.
 
 ### GitHub production environment

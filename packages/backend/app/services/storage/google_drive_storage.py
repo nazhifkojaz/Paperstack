@@ -1,5 +1,6 @@
 """Google Drive storage backend with automatic token refresh."""
 
+import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -89,6 +90,11 @@ class GoogleDriveStorageBackend(StorageBackend):
     async def download_to_tempfile(self, file_id: str, filename: str) -> Path:
         token = await self._get_valid_token()
         return await google.download_from_drive_to_tempfile(token, file_id)
+
+    async def is_same(self, file_id: str, data: bytes) -> bool:
+        token = await self._get_valid_token()
+        md5 = hashlib.md5(data, usedforsecurity=False)
+        return md5.hexdigest() == await google.get_drive_md5(token, file_id)
 
     async def delete(self, file_id: str, filename: str) -> None:
         token = await self._get_valid_token()

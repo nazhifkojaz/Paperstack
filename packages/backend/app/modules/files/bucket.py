@@ -1,6 +1,8 @@
 """One bucket in S3-compatible storage. boto3 blocks, so it runs in threads."""
 
 import asyncio
+import base64
+import hashlib
 from collections.abc import Callable, Iterator
 from functools import lru_cache
 from pathlib import Path
@@ -50,8 +52,14 @@ class Bucket:
 
     async def put(self, key: str, data: bytes) -> None:
         def put() -> None:
+            # The storage refuses the file if it doesn't arrive with this checksum.
+            md5 = hashlib.md5(data, usedforsecurity=False).digest()
             self._client.put_object(
-                Bucket=self._name, Key=key, Body=data, ContentType="application/pdf"
+                Bucket=self._name,
+                Key=key,
+                Body=data,
+                ContentType="application/pdf",
+                ContentMD5=base64.b64encode(md5).decode(),
             )
 
         await _run(put)

@@ -327,6 +327,8 @@ class Pdf(Base):
     storage_key: Mapped[Optional[str]] = mapped_column(String(255))
     sha256: Mapped[Optional[str]] = mapped_column(String(64))
     stored_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Why the last try to copy it there failed (CopyReason in schemas/admin.py).
+    copy_error: Mapped[Optional[str]] = mapped_column(String(20))
     file_size: Mapped[Optional[int]] = mapped_column(BigInteger)
     page_count: Mapped[Optional[int]] = mapped_column(Integer)
     source_url: Mapped[Optional[str]] = mapped_column(String(2048))

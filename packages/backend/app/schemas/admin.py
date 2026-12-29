@@ -445,3 +445,30 @@ class DashboardUserDetailResponse(BaseModel):
     series: list[DashboardUsageDay]
     features: list[DashboardFeatureUsage]
     models: list[DashboardModelRow]
+
+
+# --- copying papers into our storage ---
+
+# login: the owner has to connect the account again. missing: no longer there.
+# changed: not the file that was saved. other: anything else, tried three times.
+CopyReason = Literal["login", "missing", "changed", "other"]
+
+
+class CopyProblem(BaseModel):
+    reason: CopyReason
+    papers: int
+    users: int
+
+
+class FileCopyStatus(BaseModel):
+    """Counts only: an admin has no business seeing whose papers they are."""
+
+    configured: bool
+    stored: int
+    remaining: int
+    active: int
+    problems: list[CopyProblem]
+
+
+class FileCopyStart(BaseModel):
+    scope: Literal["mine", "all"]

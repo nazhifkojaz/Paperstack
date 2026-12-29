@@ -56,6 +56,11 @@ class StorageBackend(ABC):
         ...
 
     @abstractmethod
+    async def is_same(self, file_id: str, data: bytes) -> bool:
+        """Whether ``data`` is exactly the stored file, going by its checksum."""
+        ...
+
+    @abstractmethod
     async def delete(self, file_id: str, filename: str) -> None:
         """Delete a PDF from storage.
 

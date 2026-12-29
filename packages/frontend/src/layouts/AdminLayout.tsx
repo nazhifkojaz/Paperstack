@@ -1,6 +1,6 @@
 import { NavLink, Navigate, Outlet, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Boxes, ClipboardList, Gauge, LayoutDashboard, SlidersHorizontal, Users } from 'lucide-react';
+import { ArrowLeft, Boxes, ClipboardList, FolderSync, Gauge, LayoutDashboard, SlidersHorizontal, Users } from 'lucide-react';
 import { useAuthStore } from '@/stores/authStore';
 import { fetchAdminModels, fetchAdminSettings, fetchAdminUsers } from '@/api/admin';
 import { PostureStrip } from '@/features/admin/components/PostureStrip';
@@ -11,6 +11,7 @@ const SECTIONS = [
     { to: 'models', label: 'Models', icon: Boxes },
     { to: 'tiers', label: 'Tiers', icon: Gauge },
     { to: 'users', label: 'Users', icon: Users },
+    { to: 'files', label: 'Files', icon: FolderSync },
     { to: 'settings', label: 'Settings', icon: SlidersHorizontal },
     { to: 'audit', label: 'Audit', icon: ClipboardList },
 ] as const;

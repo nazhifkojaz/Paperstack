@@ -168,6 +168,7 @@ def job_sessions(concurrent_session_factory, monkeypatch):
     """Point the sessions that background jobs open for themselves at the test database."""
     for module in (
         "auto_highlight_service",
+        "file_copy_service",
         "graph_service",
         "indexing_service",
         "insight_service",
@@ -246,6 +247,7 @@ async def admin_client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, 
         github_id=999999,
         github_login="admin",
         display_name="Admin User",
+        role="admin",
         avatar_url="https://example.com/admin.png",
         access_token=security.encrypt_token("gh_admin_token"),
         created_at=now,

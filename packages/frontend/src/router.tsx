@@ -131,6 +131,13 @@ export const router = createBrowserRouter(
                                 })),
                         },
                         {
+                            path: 'files',
+                            lazy: () =>
+                                import('@/features/admin/AdminFilesPage').then((m) => ({
+                                    Component: m.AdminFilesPage,
+                                })),
+                        },
+                        {
                             path: 'settings',
                             lazy: () =>
                                 import('@/features/admin/AdminSettingsPage').then((m) => ({
