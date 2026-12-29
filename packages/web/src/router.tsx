@@ -157,6 +157,12 @@ export const auditRoute = createRoute({
   component: lazyRouteComponent(() => import('@/admin/AuditPage'), 'AuditPage'),
 })
 
+const jobsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/jobs',
+  component: lazyRouteComponent(() => import('@/admin/JobsPage'), 'JobsPage'),
+})
+
 const filesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: '/files',
@@ -249,6 +255,7 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
           usersRoute,
           valuesRoute,
           auditRoute,
+          jobsRoute,
           filesRoute,
         ]),
       ]),

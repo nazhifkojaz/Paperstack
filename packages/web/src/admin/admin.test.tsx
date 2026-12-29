@@ -5,6 +5,8 @@ import type {
   AdminSettingEntry,
   AdminUserResponse,
   DashboardUsageDay,
+  FailedJobRead,
+  JobsStatus,
   UpstreamModelListResponse,
 } from 'api-client'
 import { expect, test } from 'vitest'
@@ -114,12 +116,21 @@ const slashed = {
   errors: 1,
 }
 
+const noJobs: JobsStatus = {
+  waiting: 0,
+  waiting_since: null,
+  running: 0,
+  failed: 0,
+  failed_jobs: [],
+}
+
 const server = {
   'GET /v1/auth/me': { ...ada, role: 'admin' },
   'GET /v1/admin/models': { models: [smart, fast] },
   'GET /v1/admin/upstream-models/opencode': opencode,
   'GET /v1/admin/upstream-models/anthropic': anthropic,
   'GET /v1/admin/settings': { settings: [topK, agent] },
+  'GET /v1/admin/jobs': noJobs,
   'GET /v1/admin/users': people,
   'GET /v1/admin/tiers': {
     quotas: [
@@ -461,4 +472,47 @@ test('copying older papers', async () => {
   await user.click(await screen.findByRole('button', { name: 'Copy only mine' }))
   expect(await screen.findByRole('button', { name: 'Stop' })).toBeVisible()
   expect(app.callsTo('POST /v1/admin/files/copy')[0]?.body).toEqual({ scope: 'mine' })
+})
+
+test('jobs that failed: why, trying again and removing', async () => {
+  const user = userEvent.setup()
+  const summary: FailedJobRead = {
+    id: 7,
+    kind: 'summarize_pdf',
+    username: 'ada',
+    failed_at: '2026-01-02T09:30:00Z',
+    error: 'ConnectionError: the database is restarting',
+    traceback: 'File "summary_service.py", line 3',
+    can_be_removed: true,
+  }
+  const account: FailedJobRead = {
+    ...summary,
+    id: 8,
+    kind: 'delete_account',
+    username: null,
+    error: null,
+    traceback: null,
+    can_be_removed: false,
+  }
+  const app = openAdmin('/jobs', {
+    'GET /v1/admin/jobs': { ...noJobs, failed: 2, failed_jobs: [summary, account] },
+    'POST /v1/admin/jobs/8/retry': { ...noJobs, waiting: 1, failed: 1, failed_jobs: [summary] },
+    'DELETE /v1/admin/jobs/7': new Refusal(404, 'This job isn’t in the list any more.'),
+  })
+  const strip = await screen.findByRole('complementary', { name: 'Not as usual' })
+  await waitFor(() => expect(strip).toHaveTextContent('Jobs in the background that failed: 2'))
+
+  expect(await screen.findByText('For @ada')).toBeVisible()
+  expect(screen.getByText('ConnectionError: the database is restarting')).toBeVisible()
+  await user.click(screen.getByText('Where it went wrong', { selector: 'summary' }))
+  expect(screen.getByText('File "summary_service.py", line 3')).toBeVisible()
+  // Someone asked for the other one, so it can only be tried again.
+  expect(screen.getByText('For an account that was deleted')).toBeVisible()
+  expect(screen.getAllByRole('button', { name: /^Remove/ })).toHaveLength(1)
+
+  await user.click(screen.getByRole('button', { name: 'Try again: Delete an account' }))
+  await waitFor(() => expect(screen.queryByText('Delete an account')).toBeNull())
+  await user.click(screen.getByRole('button', { name: /^Remove from the list/ }))
+  expect(await screen.findByText('This job isn’t in the list any more.')).toBeVisible()
+  expect(app.callsTo('GET /v1/admin/jobs').length).toBeGreaterThan(1)
 })

@@ -7197,6 +7197,138 @@
         ]
       }
     },
+    "/v1/admin/jobs": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Jobs Status",
+        "description": "How many jobs wait and run, and the ones that failed for good.",
+        "operationId": "get_jobs_status",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/jobs/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Retry Failed Job",
+        "description": "Run a job again that failed. It starts anew, with all its attempts.",
+        "operationId": "retry_failed_job",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/jobs/{job_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Forget Failed Job",
+        "description": "Take a failed job off the list. Its work stays undone.",
+        "operationId": "forget_failed_job",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auto-highlight/analyze": {
       "post": {
         "tags": [
@@ -8768,12 +8900,14 @@
               "type": "object"
             },
             "type": "array",
+            "maxItems": 5000,
             "title": "Rects"
           },
           "selected_text": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 50000
               },
               {
                 "type": "null"
@@ -8784,7 +8918,8 @@
           "note_content": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 50000
               },
               {
                 "type": "null"
@@ -9094,7 +9229,8 @@
                   },
                   "type": "object"
                 },
-                "type": "array"
+                "type": "array",
+                "maxItems": 5000
               },
               {
                 "type": "null"
@@ -9105,7 +9241,8 @@
           "selected_text": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 50000
               },
               {
                 "type": "null"
@@ -9116,7 +9253,8 @@
           "note_content": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 50000
               },
               {
                 "type": "null"
@@ -11705,6 +11843,71 @@
         ],
         "title": "ExplainResponse"
       },
+      "FailedJobRead": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "failed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Failed At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "traceback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traceback"
+          },
+          "can_be_removed": {
+            "type": "boolean",
+            "title": "Can Be Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "username",
+          "failed_at",
+          "error",
+          "traceback",
+          "can_be_removed"
+        ],
+        "title": "FailedJobRead"
+      },
       "FileCopyStart": {
         "properties": {
           "scope": {
@@ -12100,6 +12303,50 @@
         ],
         "title": "Identifier",
         "description": "A DOI, or a book's ISBN."
+      },
+      "JobsStatus": {
+        "properties": {
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting"
+          },
+          "waiting_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Since"
+          },
+          "running": {
+            "type": "integer",
+            "title": "Running"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "failed_jobs": {
+            "items": {
+              "$ref": "#/components/schemas/FailedJobRead"
+            },
+            "type": "array",
+            "title": "Failed Jobs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "waiting",
+          "waiting_since",
+          "running",
+          "failed",
+          "failed_jobs"
+        ],
+        "title": "JobsStatus"
       },
       "LLMPreferencesResponse": {
         "properties": {

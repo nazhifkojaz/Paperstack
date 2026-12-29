@@ -121,7 +121,7 @@ async def enqueue(
     right now: then nothing was queued, and the running one may have started too
     early to see the caller's changes.
     """
-    await (await _queries(db)).enqueue(
+    await (await queries_in(db)).enqueue(
         job.kind,
         job.model_dump_json().encode(),
         priority=priority,
@@ -139,7 +139,7 @@ async def enqueue_bulk(db: AsyncSession, jobs: Sequence[JobPayload]) -> None:
     Jobs that are already waiting or running are left as they are.
     """
     if jobs:
-        await (await _queries(db)).enqueue(
+        await (await queries_in(db)).enqueue(
             [job.kind for job in jobs],
             [job.model_dump_json().encode() for job in jobs],
             priority=[int(Priority.BULK)] * len(jobs),
@@ -195,7 +195,8 @@ async def is_active(db: AsyncSession, job: JobPayload) -> bool:
     return await _status(db, job) is not None
 
 
-async def _queries(db: AsyncSession) -> Queries:
+async def queries_in(db: AsyncSession) -> Queries:
+    """PgQueuer's own functions, in the caller's transaction."""
     # SQLAlchemy opens the transaction with its first statement. Without one, an
     # insert through this connection would run, and commit, on its own.
     await db.execute(text("SELECT 1"))

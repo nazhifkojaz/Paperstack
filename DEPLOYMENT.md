@@ -654,11 +654,7 @@ The `worker` container runs everything slow: indexing, summaries, insights, grap
 
 - **Deploys:** the old worker stops taking jobs, finishes the ones it is running for up to 2 minutes, and then the new one starts. A job that was cut off is started again about a minute later. The one exception is an auto-highlight analysis: its finished parts are already charged, so it is marked as interrupted and the user runs it again.
 - **Memory:** each PDF is read in a process of its own, one at a time, and the container is capped at 1.2 GB. A PDF that needs more fails with "too large or complex to read", and nothing else is affected.
-- **Failed jobs:** a job that keeps failing for a reason of its own (not a bad PDF or a refused model, which are shown to the user) stays in the table with status `failed`. To list them:
-
-```bash
-docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, entrypoint, dedupe_key, created FROM pgqueuer WHERE status = '"'"'failed'"'"'"'
-```
+- **Failed jobs:** a job that keeps failing for a reason of its own (not a bad PDF or a refused model, which are shown to the user) stays in the table with status `failed`. The new app lists them under `/admin/jobs`, says why they failed, and can start them again.
 
 ### Paper storage
 

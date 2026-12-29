@@ -17,6 +17,8 @@ engine = create_async_engine(
     settings.effective_database_url,
     pool_pre_ping=True,
     pool_recycle=1800,  # 30 min
+    # Errors go to the logs, and the values can be someone's email address or text.
+    hide_parameters=True,
     connect_args={
         "server_settings": {
             "tcp_keepalives_idle": "30",

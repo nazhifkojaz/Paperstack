@@ -220,6 +220,8 @@ Slow work runs in the worker (`python -m app.worker`, started by `pnpm dev`), ne
 
 `is_active(db, job)` tells whether a job is waiting or running. Use that, not a timeout, to decide if a row that says `generating` is stuck. Only the worker indexes PDFs and only a child process reads them (`extractors/isolated.py`); everything else calls `ensure_indexed`, which waits.
 
+A job that fails three times stays in the queue as `failed`, and `/admin/jobs` shows it with its error (`app/modules/jobs/failed.py`). A function should only let an error through that an admin has to look at. The worker empties PgQueuer's log once a day (30 days). Errors end up in logs, so never put text of a user into one.
+
 The queue's tables belong to PgQueuer. When upgrading it, add a migration with the output of `pgq upgrade --plan`, or `tests/modules/test_jobs.py` fails.
 
 ### Sign-in

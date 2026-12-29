@@ -2115,6 +2115,40 @@ export type ExplainResponse = {
 };
 
 /**
+ * FailedJobRead
+ */
+export type FailedJobRead = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Username
+     */
+    username: string | null;
+    /**
+     * Failed At
+     */
+    failed_at: string;
+    /**
+     * Error
+     */
+    error: string | null;
+    /**
+     * Traceback
+     */
+    traceback: string | null;
+    /**
+     * Can Be Removed
+     */
+    can_be_removed: boolean;
+};
+
+/**
  * FileCopyStart
  */
 export type FileCopyStart = {
@@ -2328,6 +2362,32 @@ export type Identifier = {
      * Identifier
      */
     identifier: string;
+};
+
+/**
+ * JobsStatus
+ */
+export type JobsStatus = {
+    /**
+     * Waiting
+     */
+    waiting: number;
+    /**
+     * Waiting Since
+     */
+    waiting_since: string | null;
+    /**
+     * Running
+     */
+    running: number;
+    /**
+     * Failed
+     */
+    failed: number;
+    /**
+     * Failed Jobs
+     */
+    failed_jobs: Array<FailedJobRead>;
 };
 
 /**
@@ -7726,6 +7786,82 @@ export type StopFileCopyResponses = {
 };
 
 export type StopFileCopyResponse = StopFileCopyResponses[keyof StopFileCopyResponses];
+
+export type GetJobsStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/admin/jobs';
+};
+
+export type GetJobsStatusResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobsStatus;
+};
+
+export type GetJobsStatusResponse = GetJobsStatusResponses[keyof GetJobsStatusResponses];
+
+export type RetryFailedJobData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: number;
+    };
+    query?: never;
+    url: '/v1/admin/jobs/{job_id}/retry';
+};
+
+export type RetryFailedJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetryFailedJobError = RetryFailedJobErrors[keyof RetryFailedJobErrors];
+
+export type RetryFailedJobResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobsStatus;
+};
+
+export type RetryFailedJobResponse = RetryFailedJobResponses[keyof RetryFailedJobResponses];
+
+export type ForgetFailedJobData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: number;
+    };
+    query?: never;
+    url: '/v1/admin/jobs/{job_id}';
+};
+
+export type ForgetFailedJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ForgetFailedJobError = ForgetFailedJobErrors[keyof ForgetFailedJobErrors];
+
+export type ForgetFailedJobResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobsStatus;
+};
+
+export type ForgetFailedJobResponse = ForgetFailedJobResponses[keyof ForgetFailedJobResponses];
 
 export type AnalyzePaperData = {
     body: AutoHighlightRequest;

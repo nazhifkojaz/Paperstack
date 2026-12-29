@@ -166,6 +166,12 @@ async def test_the_job_deletes_everything_of_one_account(
     account, job_sessions, paper_storage, monkeypatch
 ):
     monkeypatch.setattr(deletion, "_PAPERS_AT_ONCE", 2)
+    forgotten = []
+
+    async def forget_errors_of(_db, user_id):
+        forgotten.append(user_id)
+
+    monkeypatch.setattr(deletion, "forget_errors_of", forget_errors_of)
     now = datetime.now(timezone.utc)
     gone, stays = await account(now), await account(None)
     before = {"pdfs", "collections", "chat_conversations"}
@@ -173,6 +179,7 @@ async def test_the_job_deletes_everything_of_one_account(
 
     await run_account_deletion(gone)
 
+    assert forgotten == [gone]
     assert await _rows_of(job_sessions, gone) == set()
     async with job_sessions() as db:
         assert await db.get(User, gone) is None

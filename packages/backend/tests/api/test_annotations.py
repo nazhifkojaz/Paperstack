@@ -420,6 +420,47 @@ class TestUpdateAnnotation:
         assert data["color"] == "#FF0000"
         assert data["note_content"] == "Updated note"
 
+    async def test_too_much_is_refused_but_stays_readable(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ) -> None:
+        pdf = await create_test_pdf(db_session, user_id=test_user.id)
+        ann_set = await create_test_annotation_set(
+            db_session, pdf_id=pdf.id, user_id=test_user.id, name="Test Set"
+        )
+        # From before there was a limit.
+        ann = await create_test_annotation(
+            db_session, set_id=ann_set.id, page_number=1, note_content="a" * 60_000
+        )
+        address, new = (
+            f"/v1/annotations/items/{ann.id}",
+            {
+                "set_id": str(ann_set.id),
+                "page_number": 1,
+                "type": "highlight",
+                "rects": [],
+            },
+        )
+        await db_session.commit()
+
+        recolored = await client.patch(
+            address, json={"color": "#FF0000"}, headers=auth_headers
+        )
+        assert recolored.status_code == 200
+        assert len(recolored.json()["note_content"]) == 60_000
+
+        for too_much in (
+            {"note_content": "a" * 50_001},
+            {"selected_text": "a" * 50_001},
+            {"rects": [{"x": 0, "y": 0, "w": 0, "h": 0}] * 5001},
+            {"metadata": {"quote": {"exact": "a" * 200_000}}},
+        ):
+            changed = await client.patch(address, json=too_much, headers=auth_headers)
+            assert changed.status_code == 422, list(too_much)
+            added = await client.post(
+                "/v1/annotations/items", json={**new, **too_much}, headers=auth_headers
+            )
+            assert added.status_code == 422, list(too_much)
+
     async def test_update_annotation_persists_metadata(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ) -> None:

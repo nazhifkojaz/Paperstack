@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.engine import SessionLocal
 from app.db.models import Pdf, User
-from app.modules.jobs import DeleteAccount, cancel, enqueue
+from app.modules.jobs import DeleteAccount, cancel, enqueue, forget_errors_of
 from app.services import pdf_files
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,8 @@ async def run_account_deletion(user_id: UUID) -> None:
             ):
                 return
             await _delete_rows(db, user_id)
+        await forget_errors_of(db, user_id)
+        await db.commit()
     # Last, because an upload may have been going on until the account was gone.
     await pdf_files.delete_all_of(user_id)
     logger.info("Deleted account %s", user_id)

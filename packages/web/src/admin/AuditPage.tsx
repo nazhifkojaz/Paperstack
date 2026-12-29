@@ -15,6 +15,10 @@ const ACTIONS: Record<string, string> = {
   'user.update': 'Changed an account',
   'user.reset_quota': 'Gave someone their credits back',
   'setting.update': 'Changed settings',
+  'files.copy_start': 'Started copying papers to our storage',
+  'files.copy_stop': 'Stopped copying papers to our storage',
+  'job.retry': 'Tried a failed job again',
+  'job.forget': 'Removed a failed job from the list',
 }
 
 export function AuditPage() {

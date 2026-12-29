@@ -11,7 +11,13 @@ from pgqueuer import PgQueuer
 from pgqueuer.db import AsyncpgDriver
 from sqlalchemy import text
 
-from app.modules.jobs import IndexPdf, JobPayload, enqueue
+from app.modules.jobs import (
+    IndexPdf,
+    JobPayload,
+    enqueue,
+    failed_jobs,
+    retry_failed,
+)
 from app.worker import __main__ as worker
 from app.worker import handlers
 
@@ -144,6 +150,28 @@ async def test_a_lasting_problem_is_kept_to_look_into(
 
     await _until(failed)
     assert attempts == handlers.MAX_ATTEMPTS
+
+    async with job_sessions() as db:
+        (kept,) = await failed_jobs(db)
+    assert (kept.kind, kept.user_id) == ("index_pdf", job.user_id)
+    assert kept.error == "ConnectionError: still broken"
+    assert "run_indexing" in (kept.traceback or "")
+
+    # Once the trouble is over, an admin tries it again.
+    async def works_again(pdf_id, user_id):
+        nonlocal attempts
+        attempts = 0
+
+    monkeypatch.setattr(handlers, "run_indexing", works_again)
+    async with job_sessions() as db:
+        await retry_failed(db, kept.id)
+        await db.commit()
+
+    async def done() -> bool:
+        return await _job_status(job_sessions, job) is None
+
+    await _until(done)
+    assert attempts == 0
 
 
 async def test_reports_that_it_is_alive(run_worker):
