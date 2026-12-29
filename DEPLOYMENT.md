@@ -588,6 +588,63 @@ sudo certbot --nginx -d beta.paperstack.nazhif.dev
 
 The app's own container sets the content security policy and the other safety headers, in `packages/web/nginx.conf`. To see that they arrive: `curl -sI https://beta.paperstack.nazhif.dev/`.
 
+### The switch
+
+After this, `paperstack.nazhif.dev` shows the new app to everyone. It takes a few minutes, changes no data, and can be undone.
+
+**Only when all of this is true:**
+
+- [Before everyone may sign in](#before-everyone-may-sign-in) is done. Everyone who has an account must be able to sign in, so `APP_ALLOWED_EMAILS` becomes `*`.
+- In `/admin/files`, "Only at GitHub or Google" is 0, or you know why for each reason in the list. Papers that aren't copied still open.
+- `/admin/jobs` shows no failed jobs that you can't explain.
+- You have restored a dump from the off-box copy once, on another machine ([Restore](#restore)).
+- People have used the beta for at least a week, and nothing got lost.
+- The current site has been deployed with `Cache-Control: no-cache` for a few days: `curl -sI https://paperstack.nazhif.dev/ | grep -i cache-control`. Otherwise some browsers keep showing its old start page.
+
+**The steps:**
+
+1. Take a dump: `scripts/backup-db.sh before-switch`.
+2. **Google:** add `https://paperstack.nazhif.dev/v2/auth/google/callback` to the redirect URIs, and leave the others.
+3. **Settings:** in `packages/backend/.env`, set `APP_URL=https://paperstack.nazhif.dev` and `APP_ALLOWED_EMAILS=*`. Leave `FRONTEND_URL` as it is. Then:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate api worker
+curl -s https://paperstack.nazhif.dev/health
+```
+
+4. **GitHub:** in the app that the new sign-in uses, change the callback to `https://paperstack.nazhif.dev/v2/auth/github/callback`. It can only have one. Leave the older app as it is.
+5. **Nginx:** keep a copy of both files, then change them. Leave the lines that Certbot added.
+
+```bash
+cd /etc/nginx/sites-available
+sudo cp paperstack ~/nginx-paperstack.before-switch
+sudo cp paperstack-beta ~/nginx-paperstack-beta.before-switch
+```
+
+In `paperstack`, set `client_max_body_size 52M;`, replace `location /v1/ {` with `location ~ ^/v[12]/ {`, and in `location /` replace port `3001` with `3011`. `location /health` has to stay, because every deploy checks it.
+
+In `paperstack-beta`, in the block that listens on 443, replace all `location` blocks with this one. It is a 302 because browsers remember a 301, and then you couldn't undo it:
+
+```nginx
+    location / {
+        return 302 https://paperstack.nazhif.dev$request_uri;
+    }
+```
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+6. **Look:** open `https://paperstack.nazhif.dev/library` in a private window. You should land on the login page of the new app. Sign in with GitHub, sign out, sign in with Google. Open a paper, ask something, add a paper. Open an old link such as `/viewer/<paper id>`.
+
+Everyone has to sign in once more. Links to papers and collections from before keep working, also when someone has to sign in first.
+
+**To undo it:** put the two Nginx files back and reload Nginx. In `.env`, set `APP_URL` and `APP_ALLOWED_EMAILS` back and recreate `api` and `worker`. Change the callback at GitHub back. Papers, highlights and chats from the time in between are in both, because they share the database. People have to sign in again.
+
+**Papers that are still at GitHub or Google.** The new sign-in doesn't renew the access to them. If someone's papers can't be copied because "the login doesn't work any more", send that person this address, which does renew it and ends in the new app: `https://paperstack.nazhif.dev/v1/auth/github/login`, or `.../v1/auth/google/login`.
+
+Keep the current site's container (`web`) running until the clean-up, which comes at least 30 days later.
+
 ## 12. Smoke Test Production
 
 Check health from your local machine:

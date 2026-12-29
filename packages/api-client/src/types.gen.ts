@@ -1184,6 +1184,18 @@ export type CollectionInsightResponse = {
 };
 
 /**
+ * CollectionOrder
+ *
+ * Collections that are in the same place, in the order to show them.
+ */
+export type CollectionOrder = {
+    /**
+     * Collection Ids
+     */
+    collection_ids: Array<string>;
+};
+
+/**
  * CollectionPositionSwap
  */
 export type CollectionPositionSwap = {
@@ -4186,6 +4198,31 @@ export type GetLibraryResponses = {
 };
 
 export type GetLibraryResponse = GetLibraryResponses[keyof GetLibraryResponses];
+
+export type OrderCollectionsData = {
+    body: CollectionOrder;
+    path?: never;
+    query?: never;
+    url: '/v2/library/order';
+};
+
+export type OrderCollectionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type OrderCollectionsError = OrderCollectionsErrors[keyof OrderCollectionsErrors];
+
+export type OrderCollectionsResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type OrderCollectionsResponse = OrderCollectionsResponses[keyof OrderCollectionsResponses];
 
 export type ListPapersData = {
     body?: never;

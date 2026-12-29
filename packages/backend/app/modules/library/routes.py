@@ -35,7 +35,7 @@ from app.services.insight_service import mark_collections_stale_for_pdf
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-PaperIds = Annotated[list[UUID], Field(min_length=1, max_length=1000)]
+Ids = Annotated[list[UUID], Field(min_length=1, max_length=1000)]
 
 
 def _embedding_client(request: Request) -> httpx.AsyncClient:
@@ -62,6 +62,32 @@ async def get_library(
 ) -> Library:
     """The collections, and how many papers are where."""
     return await papers.read_library(db, user.id)
+
+
+class CollectionOrder(BaseModel):
+    """Collections that are in the same place, in the order to show them."""
+
+    collection_ids: Ids
+
+
+@router.put("/library/order", status_code=204)
+async def order_collections(
+    data: CollectionOrder,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> None:
+    rows = await db.scalars(
+        select(Collection)
+        .where(Collection.id.in_(data.collection_ids), Collection.user_id == user.id)
+        .order_by(Collection.id)
+        .with_for_update()
+    )
+    found = {collection.id: collection for collection in rows}
+    # One that was deleted in the meantime is no reason to refuse the others.
+    for position, collection_id in enumerate(data.collection_ids):
+        if collection := found.get(collection_id):
+            collection.position = position
+    await db.commit()
 
 
 @router.get("/papers", response_model=PaperPage)
@@ -271,7 +297,7 @@ async def save_place(
 
 
 class CollectionChange(BaseModel):
-    paper_ids: PaperIds
+    paper_ids: Ids
     add_to: list[UUID] = []
     remove_from: list[UUID] = []
 
@@ -325,7 +351,7 @@ async def set_paper_collections(
 
 
 class ChosenPapers(BaseModel):
-    paper_ids: PaperIds
+    paper_ids: Ids
 
 
 class DeletedPapers(BaseModel):

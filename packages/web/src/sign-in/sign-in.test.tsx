@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
+import { readLoginSearch } from '@/sign-in/search'
 import { ada, openApp, Refusal } from '@/test/app'
 
 const signedOut = { 'GET /v1/auth/me': new Refusal(401) }
@@ -12,6 +13,24 @@ test('people who are not signed in see the login page', async () => {
   expect(google).toHaveAttribute('href', '/v2/auth/google/login')
   expect(screen.getByRole('link', { name: 'Continue with GitHub' })).toBeVisible()
   expect(app.address()).toBe('/login')
+})
+
+test('signing in leads to the page that someone wanted', async () => {
+  openApp('/papers/p1?page=3', signedOut)
+  const google = await screen.findByRole('link', { name: 'Continue with Google' })
+  const address = new URL(google.getAttribute('href') ?? '', 'https://beta.test')
+  expect(address.pathname).toBe('/v2/auth/google/login')
+  expect(address.searchParams.get('next')).toBe('/papers/p1?page=3')
+})
+
+test('only pages of our own can be wanted', () => {
+  for (const next of ['https://evil.test', '//evil.test', '/\\evil.test', 'papers', '/', 7]) {
+    expect(readLoginSearch({ next })).toEqual({})
+  }
+  expect(readLoginSearch({ next: '/settings', error: 'expired' })).toEqual({
+    next: '/settings',
+    error: 'expired',
+  })
 })
 
 test.each([

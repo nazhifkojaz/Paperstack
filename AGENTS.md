@@ -294,6 +294,7 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 
 - **Data:** call the API with `ask(client function, options)` from `src/api.ts`, never with `fetch`. It turns a failure into an `ApiError` whose message can be shown as it is. Queries used in more than one place are in `src/queries.ts`.
 - **What is on screen belongs in the address** (view, sort, filter, search), so that Back, reload and a shared link work. `src/library/search.ts` shows how.
+- **Addresses of the current site** lead to their page here (`moved` in `src/router.tsx`). People have them in notes and bookmarks, so they stay for good. Someone who has to sign in first gets to the page they wanted (`next` on `/login`).
 - **Colours and fonts** come from the theme in `src/styles.css`, which has a light and a dark value for each colour. Never write a colour in a component: it would be wrong in one of the two.
 - **Dialogs** use `src/ui/Dialog.tsx`, which is the browser's own `<dialog>`. Render one only while it is open.
 - **No inline scripts or styles**, no `style` attribute in HTML, and nothing loaded from another site, fonts included: the content security policy in `packages/web/nginx.conf` blocks them, and only there, not in `pnpm dev`. React's `style` prop is fine.

@@ -12,11 +12,12 @@ import {
 import type { ReactNode } from 'react'
 import { readPage, readPeople, readWindow } from '@/admin/search'
 import { messageOf } from '@/api'
-import { readCollectionSearch } from '@/collection/search'
+import { readCollectionSearch, readOldTab } from '@/collection/search'
 import { readPaperSearch } from '@/library/search'
 import { isSignedOut, meQuery } from '@/queries'
 import { readReaderSearch } from '@/reader/search'
 import { readSettingsSearch } from '@/settings/search'
+import { readLoginSearch } from '@/sign-in/search'
 import { Button, buttonClass } from '@/ui/Button'
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -35,9 +36,11 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 const signedInRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'signed-in',
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, location }) => {
     const me = await signedInUser(context.queryClient)
-    if (!me) throw redirect({ to: '/login' })
+    if (!me) {
+      throw redirect({ to: '/login', search: readLoginSearch({ next: location.href }) })
+    }
     if (!me.profile_completed) throw redirect({ to: '/welcome' })
   },
   component: lazyRouteComponent(() => import('@/library/SignedIn'), 'SignedIn'),
@@ -172,8 +175,7 @@ const filesRoute = createRoute({
 export const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
-  validateSearch: (search: Record<string, unknown>): { error?: string } =>
-    typeof search.error === 'string' ? { error: search.error } : {},
+  validateSearch: readLoginSearch,
   beforeLoad: async ({ context, search }) => {
     if (search.error) return
     const me = await signedInUser(context.queryClient).catch(() => null)
@@ -204,6 +206,79 @@ const welcomeRoute = createRoute({
   },
   component: lazyRouteComponent(() => import('@/sign-in/WelcomePage'), 'WelcomePage'),
 })
+
+// Where the pages of the first version are now. People have links to them, in notes and
+// bookmarks, so these stay for good.
+const moved = [
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/library',
+    beforeLoad: () => {
+      throw redirect({ to: '/' })
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/library/collection/$collectionId',
+    beforeLoad: ({ params, location }) => {
+      const search = readOldTab(location.search)
+      throw redirect({ to: '/collections/$collectionId', params, search })
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/library/collection/$collectionId/overview',
+    beforeLoad: ({ params }) => {
+      throw redirect({ to: '/collections/$collectionId', params })
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/chat/collection/$collectionId',
+    beforeLoad: ({ params }) => {
+      throw redirect({ to: '/collections/$collectionId', params, search: { chat: true } })
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/viewer/$paperId',
+    beforeLoad: ({ params }) => {
+      throw redirect({ to: '/papers/$paperId', params })
+    },
+  }),
+  createRoute({
+    // The end of the old way to sign in. Its address holds a login, which goes too.
+    getParentRoute: () => rootRoute,
+    path: '/auth/callback',
+    beforeLoad: () => {
+      throw redirect({ to: '/' })
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin/dashboard/feature/$feature',
+    validateSearch: readWindow,
+    beforeLoad: ({ params, search }) => {
+      throw redirect({ to: '/admin/dashboard/features/$feature', params, search })
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin/dashboard/model/$provider/$',
+    validateSearch: readWindow,
+    beforeLoad: ({ params, search }) => {
+      throw redirect({ to: '/admin/dashboard/models/$provider/$', params, search })
+    },
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin/dashboard/user/$userId',
+    validateSearch: readWindow,
+    beforeLoad: ({ params, search }) => {
+      throw redirect({ to: '/admin/dashboard/people/$userId', params, search })
+    },
+  }),
+]
 
 async function signedInUser(queryClient: QueryClient) {
   try {
@@ -263,6 +338,7 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
       welcomeRoute,
       privacyRoute,
       termsRoute,
+      ...moved,
     ]),
     context: { queryClient },
     scrollRestoration: true,
