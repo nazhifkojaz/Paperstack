@@ -124,6 +124,9 @@ function Rail() {
 
       <div className="mt-auto flex flex-col border-t border-chrome-raised pt-4">
         <Credits />
+        <Link to="/settings" className={shelf}>
+          Settings
+        </Link>
         <ThemeButton />
         <Account />
       </div>
@@ -140,8 +143,10 @@ type ShelfProps = { name: string; count: number | undefined } & Pick<PaperSearch
 function Shelf({ name, count, show }: ShelfProps) {
   // "Unread" and so on narrow down all papers.
   const isHere = useRouterState({
-    select: ({ location: { search } }) =>
-      show === search.show || (!show && search.show !== 'reading' && search.show !== 'unfiled'),
+    select: ({ location: { pathname, search } }) =>
+      pathname === '/' &&
+      (show === search.show ||
+        (!show && search.show !== 'reading' && search.show !== 'unfiled')),
   })
   return (
     <Link

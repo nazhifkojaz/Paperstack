@@ -334,6 +334,36 @@
         }
       }
     },
+    "/v2/account": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Get Account",
+        "description": "How this user signs in, and what they keep here.",
+        "operationId": "get_account",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/v2/library": {
       "get": {
         "tags": [
@@ -7793,6 +7823,32 @@
   },
   "components": {
     "schemas": {
+      "Account": {
+        "properties": {
+          "logins": {
+            "items": {
+              "$ref": "#/components/schemas/Login"
+            },
+            "type": "array",
+            "title": "Logins"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "logins",
+          "files",
+          "bytes"
+        ],
+        "title": "Account"
+      },
       "AddedPaper": {
         "properties": {
           "paper": {
@@ -11973,6 +12029,35 @@
         ],
         "title": "Line",
         "description": "From a paper to one that it cites, or between two that are alike."
+      },
+      "Login": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "github",
+              "google"
+            ],
+            "title": "Provider"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "email"
+        ],
+        "title": "Login"
       },
       "LookupRequest": {
         "properties": {

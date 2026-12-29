@@ -11,9 +11,10 @@ import { useEffect, useRef, useState } from 'react'
 import { ask, messageOf } from '@/api'
 import { labelOf } from '@/chat/names'
 import { refreshInsights, tableQuery } from '@/collection/queries'
-import { modelLine, useModel } from '@/credits'
+import { useModel } from '@/credits'
 import { PaperLink } from '@/library/PaperParts'
 import { creditsQuery } from '@/queries'
+import { ModelLine } from '@/settings/ModelLine'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 
@@ -106,7 +107,7 @@ function FillIn({ id, rows }: { id: string; rows: Row[] }) {
       )}
       {open > 0 && (
         <>
-          <span className="text-[0.8125rem] text-soft">{modelLine(model)}</span>
+          <ModelLine kind="analysis" />
           <Button
             look="solid"
             disabled={fill.isPending || model.isOut}

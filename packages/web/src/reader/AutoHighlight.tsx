@@ -1,9 +1,10 @@
 import type { HighlightColor } from 'api-client'
 import { type SubmitEvent, useState } from 'react'
 import { messageOf } from '@/api'
-import { modelLine, useModel } from '@/credits'
+import { useModel } from '@/credits'
 import { type AutoHighlighting, MOST_PAGES, readPages } from '@/reader/autoHighlight'
 import { Swatch } from '@/reader/Toolbar'
+import { ModelLine } from '@/settings/ModelLine'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 
@@ -153,7 +154,7 @@ function Setup({ auto, colors, pageCount, onClose, onStarted }: SetupProps) {
           Not now
         </Button>
       </div>
-      <p className="text-[0.8125rem] text-soft">{modelLine(model)}</p>
+      <ModelLine kind="analysis" />
     </form>
   )
 }

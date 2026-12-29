@@ -5,6 +5,24 @@ export type ClientOptions = {
 };
 
 /**
+ * Account
+ */
+export type Account = {
+    /**
+     * Logins
+     */
+    logins: Array<Login>;
+    /**
+     * Files
+     */
+    files: number;
+    /**
+     * Bytes
+     */
+    bytes: number;
+};
+
+/**
  * AddedPaper
  */
 export type AddedPaper = {
@@ -2335,6 +2353,20 @@ export type Line = {
 };
 
 /**
+ * Login
+ */
+export type Login = {
+    /**
+     * Provider
+     */
+    provider: 'github' | 'google';
+    /**
+     * Email
+     */
+    email: string | null;
+};
+
+/**
  * LookupRequest
  */
 export type LookupRequest = {
@@ -3951,6 +3983,22 @@ export type EndSessionResponses = {
 };
 
 export type EndSessionResponse = EndSessionResponses[keyof EndSessionResponses];
+
+export type GetAccountData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v2/account';
+};
+
+export type GetAccountResponses = {
+    /**
+     * Successful Response
+     */
+    200: Account;
+};
+
+export type GetAccountResponse = GetAccountResponses[keyof GetAccountResponses];
 
 export type GetLibraryData = {
     body?: never;
