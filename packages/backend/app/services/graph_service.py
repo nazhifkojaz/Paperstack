@@ -16,7 +16,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select, text as sql_text
+from sqlalchemy import func, select, text as sql_text, update
 
 from app.core.config import settings
 from app.db.engine import SessionLocal
@@ -179,6 +179,34 @@ def _build_ref_edges(
     return citation_edges, _prune_shared_edges(shared_edges, shared_top_k)
 
 
+async def _use_own_numbers(nodes: dict[uuid.UUID, dict], user_id: uuid.UUID) -> None:
+    """Where a paper cites another copy of one that is here, let it cite this one."""
+    papers = {
+        n["openalex_id"]: (n["title"], n["year"])
+        for n in nodes.values()
+        if n["openalex_id"] and n["openalex_id"] != openalex_client._OPENALEX_NOT_FOUND
+    }
+    copies = await openalex_client.find_copies(
+        papers, [n["referenced_openalex_ids"] for n in nodes.values()]
+    )
+    changed: dict[uuid.UUID, list[str]] = {}
+    for pdf_id, node in nodes.items():
+        old: list[str] = node["referenced_openalex_ids"]
+        new = list(dict.fromkeys(copies.get(work) or work for work in old))
+        if new != old:
+            node["referenced_openalex_ids"] = changed[pdf_id] = new
+    if not changed:
+        return
+    async with SessionLocal() as db:
+        for pdf_id, references in changed.items():
+            await db.execute(
+                update(PdfSummary)
+                .where(PdfSummary.pdf_id == pdf_id, PdfSummary.user_id == user_id)
+                .values(referenced_openalex_ids=references)
+            )
+        await db.commit()
+
+
 async def run_graph_build(collection_id: uuid.UUID, user_id: uuid.UUID) -> None:
     """Background task: build the semantic + citation graph for a collection.
 
@@ -297,6 +325,8 @@ async def run_graph_build(collection_id: uuid.UUID, user_id: uuid.UUID) -> None:
                             )
                     row.progress_pct = 40
                     await db.commit()
+
+        await _use_own_numbers(nodes, user_id)
 
         # Phase 3: semantic edges (pct 70) — pairwise self-join, top-k in Python.
         async with SessionLocal() as db:

@@ -64,6 +64,11 @@ class PaperPage(BaseModel):
     papers: list[Paper]
 
 
+class AddedPaper(BaseModel):
+    paper: Paper
+    is_new: bool  # False if it was in the library already
+
+
 class CollectionInfo(BaseModel):
     id: UUID
     name: str
@@ -186,6 +191,19 @@ async def read_papers(
     db: AsyncSession, user_id: UUID, paper_ids: Sequence[UUID]
 ) -> list[Paper]:
     return await _read(db, user_id, _papers(user_id).where(Pdf.id.in_(paper_ids)))
+
+
+async def read_collection(
+    db: AsyncSession, user_id: UUID, collection_id: UUID
+) -> list[Paper]:
+    """All papers of a collection, the oldest first and those without a year last."""
+    query = (
+        _papers(user_id)
+        .join(PdfCollection, PdfCollection.pdf_id == Pdf.id)
+        .where(PdfCollection.collection_id == collection_id)
+        .order_by(Citation.year.asc().nulls_last(), func.lower(Pdf.title), Pdf.id)
+    )
+    return await _read(db, user_id, query)
 
 
 def _papers(user_id: UUID) -> Select[Any]:

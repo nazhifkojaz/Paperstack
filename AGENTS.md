@@ -242,6 +242,15 @@ The vector index covers all users' passages, and Postgres filters by user only a
 - **Automatic highlights arrive without a place**, as a quote and a page. The browser that shows the page finds the words and saves the boxes (`POST /v2/papers/{id}/highlights/places`). Until then `boxes` is empty.
 - Never write `text_range` into an annotation's metadata: the current site then ignores the boxes and works them out again from its own offsets.
 
+### Collections
+
+`app/modules/collections` serves one collection to the new app. `GET /v2/collections/{id}` gives all its papers; the other answers only name them by id. What is written about a collection is in `collection_insights`, one row per `kind`, and the current site reads the same rows until the switch: add to a `payload` if you have to, but don't rename or remove anything in it.
+
+- **The briefing** is two jobs, `synthesis` and `gaps`, and costs credits. The model calls papers `[1]`, `[2]`; `payload["papers"]` says which they are, and `/v2` puts the papers in those places. What was written before stays readable until the new text is there, also if writing fails.
+- **Connections** (the lines on the map, and what to read next) come from one job, `BuildGraph`, and cost nothing. The new app starts it by itself when someone opens a page that needs it and `is_outdated` is true.
+- **OpenAlex has some papers more than once**, and what is cited can be any copy. The job looks for copies by title (`find_copies`) and stores the references under the number of the paper that we have. OpenAlex also doesn't know every citation, so a missing line proves nothing.
+- **State** comes from the queue: `writing` or `working` means that a job is waiting or running. A row that says `generating` without one was given up.
+
 ### Paper files
 
 `app/services/pdf_files.py` is the only place that knows where a paper's PDF is: in our own bucket (`storage_key`), in its owner's GitHub repo or Google Drive (older papers), or nowhere (a linked paper). Read, store and delete through it, never through a storage backend or `app/modules/files` directly. The bucket is off until the four `FILES_*` settings are filled in, so both cases have to work. Tests turn it on with the `paper_storage` fixture.

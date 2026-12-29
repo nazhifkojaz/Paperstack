@@ -1837,6 +1837,376 @@
         }
       }
     },
+    "/v2/collections/{collection_id}": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Get Collection Contents",
+        "description": "A collection with all its papers. The other answers here only give their ids.",
+        "operationId": "get_collection_contents",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Collection Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionContents"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/collections/{collection_id}/table": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Get Collection Table",
+        "description": "What each paper is about, to compare them.",
+        "operationId": "get_collection_table",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Collection Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Table"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/collections/{collection_id}/briefing": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Get Briefing",
+        "description": "What the papers say together.",
+        "operationId": "get_briefing",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Collection Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Briefing"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Write Briefing",
+        "description": "Have it written, or written again. This costs credits.",
+        "operationId": "write_briefing",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Collection Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Briefing"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/collections/{collection_id}/connections": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Get Connections",
+        "description": "Which papers cite or resemble each other, and what else they cite.",
+        "operationId": "get_connections",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Collection Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connections"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Refresh Connections",
+        "description": "Work them out again.",
+        "operationId": "refresh_connections",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Collection Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connections"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/collections/{collection_id}/suggestions/{work_id}": {
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Add Suggested Paper",
+        "description": "Add a suggested paper to this collection: a free copy of it if there is one,\nor else a link.",
+        "operationId": "add_suggested_paper",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^W\\d{1,15}$",
+              "title": "Work Id"
+            }
+          },
+          {
+            "name": "collection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Collection Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedPaper"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/pdfs/upload": {
       "post": {
         "tags": [
@@ -8954,6 +9324,108 @@
         "title": "Box",
         "description": "Part of a page: fractions of its width and height, from the top left, before\nthe page is turned."
       },
+      "Briefing": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "writing",
+              "ready",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "is_outdated": {
+            "type": "boolean",
+            "title": "Is Outdated"
+          },
+          "written_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written At"
+          },
+          "papers_used": {
+            "type": "integer",
+            "title": "Papers Used"
+          },
+          "papers_over_limit": {
+            "type": "integer",
+            "title": "Papers Over Limit"
+          },
+          "text": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/Piece"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Text"
+          },
+          "themes": {
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "type": "array",
+            "title": "Themes"
+          },
+          "disagreements": {
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "type": "array",
+            "title": "Disagreements"
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "type": "array",
+            "title": "Gaps"
+          },
+          "lineages": {
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "type": "array",
+            "title": "Lineages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "error",
+          "is_outdated",
+          "written_at",
+          "papers_used",
+          "papers_over_limit",
+          "text",
+          "themes",
+          "disagreements",
+          "gaps",
+          "lineages"
+        ],
+        "title": "Briefing"
+      },
       "BulkExportRequest": {
         "properties": {
           "pdf_ids": {
@@ -9249,6 +9721,33 @@
           "paper_ids"
         ],
         "title": "CollectionChange"
+      },
+      "CollectionContents": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "papers": {
+            "items": {
+              "$ref": "#/components/schemas/Paper"
+            },
+            "type": "array",
+            "title": "Papers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "papers"
+        ],
+        "title": "CollectionContents"
       },
       "CollectionCreate": {
         "properties": {
@@ -9641,6 +10140,60 @@
           "accounts"
         ],
         "title": "ConnectedAccountsResponse"
+      },
+      "Connections": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "working",
+              "ready",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "is_outdated": {
+            "type": "boolean",
+            "title": "Is Outdated"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/Line"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "papers_over_limit": {
+            "type": "integer",
+            "title": "Papers Over Limit"
+          },
+          "without_references": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Without References"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "type": "array",
+            "title": "Suggestions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "is_outdated",
+          "lines",
+          "papers_over_limit",
+          "without_references",
+          "suggestions"
+        ],
+        "title": "Connections"
       },
       "ContextChunkResponse": {
         "properties": {
@@ -11391,6 +11944,36 @@
         ],
         "title": "Library"
       },
+      "Line": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Target"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cites",
+              "similar"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "kind"
+        ],
+        "title": "Line",
+        "description": "From a paper to one that it cites, or between two that are alike."
+      },
       "LookupRequest": {
         "properties": {
           "doi": {
@@ -12818,6 +13401,30 @@
         ],
         "title": "PickedModel"
       },
+      "Piece": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "paper_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Id"
+          }
+        },
+        "type": "object",
+        "title": "Piece",
+        "description": "Some words, or a paper that is named between them."
+      },
       "Place": {
         "properties": {
           "page": {
@@ -12832,6 +13439,36 @@
           "page"
         ],
         "title": "Place"
+      },
+      "Point": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "text": {
+            "items": {
+              "$ref": "#/components/schemas/Piece"
+            },
+            "type": "array",
+            "title": "Text"
+          },
+          "papers": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Papers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "text",
+          "papers"
+        ],
+        "title": "Point"
       },
       "ProfileSetupRequest": {
         "properties": {
@@ -13000,6 +13637,101 @@
           "refresh_token"
         ],
         "title": "RefreshTokenRequest"
+      },
+      "Row": {
+        "properties": {
+          "paper_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Paper Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "empty",
+              "writing",
+              "ready",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "edited": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "problem",
+                "method",
+                "dataset",
+                "result"
+              ]
+            },
+            "type": "array",
+            "title": "Edited",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "paper_id",
+          "state",
+          "error"
+        ],
+        "title": "Row"
       },
       "Section": {
         "properties": {
@@ -13275,6 +14007,95 @@
           "storage_provider"
         ],
         "title": "StorageProviderUpdate"
+      },
+      "Suggestion": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Authors"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "doi": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doi"
+          },
+          "cited_by": {
+            "type": "integer",
+            "title": "Cited By"
+          },
+          "paper_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Id"
+          },
+          "is_here": {
+            "type": "boolean",
+            "title": "Is Here"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "year",
+          "doi",
+          "cited_by",
+          "paper_id",
+          "is_here"
+        ],
+        "title": "Suggestion"
+      },
+      "Table": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "Table"
       },
       "TagCreate": {
         "properties": {

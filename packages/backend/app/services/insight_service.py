@@ -8,6 +8,7 @@ from time import perf_counter
 
 import httpx
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.engine import SessionLocal
@@ -19,6 +20,7 @@ from app.db.models import (
     PdfCollection,
     PdfSummary,
 )
+from app.modules.jobs import JobPayload, enqueue, is_active
 from app.services.job_access import JobAccessDenied, resolve_job_access
 from app.services.llm_service import LLMService
 from app.services.quota_service import DEFAULT_TIER
@@ -80,6 +82,49 @@ async def _get_insight_row(
         )
     )
     return result.scalar_one_or_none()
+
+
+async def reserve_insight(
+    db: AsyncSession,
+    collection_id: uuid.UUID,
+    user_id: uuid.UUID,
+    kind: str,
+    job: JobPayload,
+) -> CollectionInsight | None:
+    """Mark an insight as being written and queue its job, or return None if that
+    job is waiting or running already.
+
+    The row stays locked until the caller commits, so of two requests at once only
+    one queues the job. What was written before stays until there is something new.
+    """
+    await db.execute(
+        insert(CollectionInsight)
+        .values(
+            collection_id=collection_id,
+            user_id=user_id,
+            kind=kind,
+            status="generating",
+        )
+        .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
+    )
+    row = (
+        await db.execute(
+            select(CollectionInsight)
+            .where(
+                CollectionInsight.collection_id == collection_id,
+                CollectionInsight.kind == kind,
+            )
+            .with_for_update()
+        )
+    ).scalar_one()
+    if await is_active(db, job):
+        return None
+    row.status = "generating"
+    row.progress_pct = 0
+    row.is_stale = False
+    row.error_message = None
+    await enqueue(db, job)
+    return row
 
 
 async def _mark_failed(collection_id: uuid.UUID, kind: str, error: str) -> None:
@@ -230,7 +275,7 @@ async def run_insight(
             paper_count = len(effective_refs)
 
             row.progress_pct = 30
-            row.payload = {"paper_count": paper_count}
+            row.payload = {**(row.payload or {}), "paper_count": paper_count}
             await db.commit()
 
         # Phase 2: LLM call (no DB session held across the network call).
@@ -331,6 +376,11 @@ async def run_insight(
                     "skipped_over_cap": skipped_over_cap,
                 }
 
+            # The text calls papers [1], [2] and so on: this says which they are.
+            payload["papers"] = [
+                {"pdf_id": str(pdf_id), "title": title}
+                for pdf_id, title, _ in effective_refs
+            ]
             row.status = "complete"
             row.progress_pct = 100
             row.payload = payload
@@ -338,15 +388,25 @@ async def run_insight(
             row.model = model
             row.generated_at = datetime.now(timezone.utc)
             await db.commit()
-    except ValueError as exc:
-        await _mark_failed(collection_id, kind, f"Insight parsing failed: {exc}")
+    except ValueError:
+        logger.warning(
+            "Unreadable insight: collection_id=%s kind=%s",
+            collection_id,
+            kind,
+            exc_info=True,
+        )
+        await _mark_failed(
+            collection_id, kind, "The model's answer couldn't be read. Try again."
+        )
     except Exception:
         logger.exception(
             "Insight generation crashed: collection_id=%s kind=%s",
             collection_id,
             kind,
         )
-        await _mark_failed(collection_id, kind, "Unexpected insight failure")
+        await _mark_failed(
+            collection_id, kind, "Something went wrong while writing. Try again."
+        )
 
 
 async def load_summarized_papers(

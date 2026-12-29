@@ -1,5 +1,6 @@
 """What the tests of the new app's modules share."""
 
+import socket
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +9,15 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from app.api import deps
-from app.db.models import Citation, Pdf, PdfChunk, PdfIndexStatus, User
+from app.db.models import (
+    Citation,
+    Collection,
+    Pdf,
+    PdfChunk,
+    PdfCollection,
+    PdfIndexStatus,
+    User,
+)
 from app.main import app
 from app.middleware.rate_limit import limiter
 from tests.helpers import init_http_clients
@@ -81,3 +90,30 @@ def paper(db_session, test_user):
         return pdf
 
     return _paper
+
+
+@pytest.fixture
+def collection(db_session, test_user):
+    async def _collection(name: str, *papers: Pdf, user: User = test_user) -> str:
+        row = Collection(user_id=user.id, name=name, position=0)
+        db_session.add(row)
+        await db_session.flush()
+        for pdf in papers:
+            db_session.add(PdfCollection(pdf_id=pdf.id, collection_id=row.id))
+        await db_session.commit()
+        return str(row.id)
+
+    return _collection
+
+
+@pytest.fixture
+def internet(monkeypatch, respx_mock):
+    """Every name leads to a public address, and respx answers for it."""
+    real = socket.getaddrinfo
+
+    def resolve(host, *args, **kwargs):
+        numeric = str(host).replace(".", "").isdigit() or host == "localhost"
+        return real(host if numeric else "93.184.215.14", *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    return respx_mock

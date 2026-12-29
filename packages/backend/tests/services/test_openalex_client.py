@@ -8,14 +8,71 @@ from httpx import Response
 
 from app.services.openalex_client import (
     _OPENALEX_NOT_FOUND,
+    OpenAlexWork,
     _parse_work,
     fetch_works_by_dois,
     fetch_works_batch,
+    find_copies,
+    is_same_work,
     normalize_doi,
     select_backfill_targets,
 )
 
 _BASE_URL = "https://api.openalex.org"
+
+
+class TestCopies:
+    @pytest.mark.parametrize(
+        ("title", "year", "expected"),
+        [
+            ("Adam: A Method for Stochastic Optimization", 2014, True),
+            ("ADAM - a method for stochastic optimization.", None, True),
+            ("Adam: A Method for Convex Optimization", 2015, False),
+            ("", 2015, False),
+            (None, 2015, False),
+        ],
+    )
+    def test_the_title_decides(self, title, year, expected):
+        work = OpenAlexWork(
+            "W1", title="Adam: A Method for Stochastic Optimization", year=2015
+        )
+        assert is_same_work(work, title, year) is expected
+
+    @pytest.mark.parametrize(
+        ("year", "expected"), [(1999, True), (2012, False), (None, False)]
+    )
+    def test_with_a_short_title_the_year_has_to_fit(self, year, expected):
+        work = OpenAlexWork("W1", title="Random Forests", year=2001)
+        assert is_same_work(work, "Random forests", year) is expected
+
+    @respx.mock
+    async def test_looks_up_what_is_cited_most_in_batches(self):
+        route = respx.get(f"{_BASE_URL}/works").mock(
+            side_effect=[
+                Response(
+                    200,
+                    json={
+                        "results": [
+                            {"id": "https://openalex.org/W7", "display_name": "A b c d"}
+                        ]
+                    },
+                ),
+                Response(500),
+            ]
+        )
+        often = ["W7", "W1"]
+        rest = [f"W{number}" for number in range(100, 160)]
+
+        copies = await find_copies({"W1": ("A, b: C d", 2020)}, [often, often, rest])
+
+        # What was found before the second request failed still counts.
+        assert copies == {"W7": "W1"}
+        asked = route.calls[0].request.url.params["filter"]
+        assert asked.startswith("ids.openalex:W7|W100|")
+        assert len(route.calls) == 2
+
+    async def test_asks_nothing_without_papers(self):
+        assert await find_copies({}, [["W1"]]) == {}
 
 
 class TestSelectBackfillTargets:

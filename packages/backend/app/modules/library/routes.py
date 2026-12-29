@@ -20,7 +20,14 @@ from app.middleware.rate_limit import rate_limit
 from app.modules.auth import get_current_user
 from app.modules.library import adding, details, papers, passages
 from app.modules.library.details import PaperDetails
-from app.modules.library.papers import Library, Paper, PaperPage, Show, Sort
+from app.modules.library.papers import (
+    AddedPaper,
+    Library,
+    Paper,
+    PaperPage,
+    Show,
+    Sort,
+)
 from app.modules.library.passages import Passage
 from app.services import pdf_files
 from app.services.insight_service import mark_collections_stale_for_pdf
@@ -109,11 +116,6 @@ async def find_passages(
 
 
 # --- adding -----------------------------------------------------------------
-
-
-class AddedPaper(BaseModel):
-    paper: Paper
-    is_new: bool  # False if the same file was in the library already
 
 
 async def _read_pdf(file: UploadFile) -> bytes:
