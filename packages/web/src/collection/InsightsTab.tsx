@@ -7,10 +7,11 @@ import { labelOf } from '@/chat/names'
 import { briefingQuery, byId } from '@/collection/queries'
 import { asSentences, papersIn } from '@/collection/sentences'
 import { Suggestions } from '@/collection/Suggestions'
-import { modelLine, useModel } from '@/credits'
+import { useModel } from '@/credits'
 import { countOf } from '@/library/papers'
 import { creditsQuery } from '@/queries'
 import { collectionRoute } from '@/router'
+import { ModelLine } from '@/settings/ModelLine'
 import { Button, buttonClass } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 
@@ -120,7 +121,7 @@ function Status({ id, papers, briefing }: StatusProps) {
             >
               {isFirst ? 'Write the briefing' : 'Write it again'}
             </Button>
-            <span className="text-[0.8125rem] text-soft">{modelLine(model)}</span>
+            <ModelLine kind="analysis" />
           </>
         )}
         {missing.length > 0 && <ToCompare isMain={!canWrite} />}

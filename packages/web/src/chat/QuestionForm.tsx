@@ -1,7 +1,8 @@
 import { type SubmitEvent, useEffect, useRef } from 'react'
 import { type Chat, useChat } from '@/chat/Chat'
 import { LONGEST_QUESTION, withQuote } from '@/chat/quote'
-import { modelLine, useModel } from '@/credits'
+import { useModel } from '@/credits'
+import { ModelLine } from '@/settings/ModelLine'
 import { Button } from '@/ui/Button'
 import { CloseIcon } from '@/ui/icons'
 
@@ -80,7 +81,7 @@ export function QuestionForm({ chat }: { chat: Chat }) {
           </Button>
         )}
       </div>
-      <p className="min-h-5 text-[0.8125rem] text-soft">{modelLine(model)}</p>
+      <ModelLine kind="conversation" />
     </form>
   )
 }

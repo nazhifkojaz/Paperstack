@@ -15,6 +15,7 @@ import { readCollectionSearch } from '@/collection/search'
 import { readPaperSearch } from '@/library/search'
 import { isSignedOut, meQuery } from '@/queries'
 import { readReaderSearch } from '@/reader/search'
+import { readSettingsSearch } from '@/settings/search'
 import { Button, buttonClass } from '@/ui/Button'
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -52,6 +53,13 @@ export const libraryRoute = createRoute({
   path: '/',
   validateSearch: readPaperSearch,
   component: lazyRouteComponent(() => import('@/library/LibraryPage'), 'LibraryPage'),
+})
+
+export const settingsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/settings',
+  validateSearch: readSettingsSearch,
+  component: lazyRouteComponent(() => import('@/settings/SettingsPage'), 'SettingsPage'),
 })
 
 export const collectionRoute = createRoute({
@@ -128,7 +136,7 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
   return createRouter({
     routeTree: rootRoute.addChildren([
       signedInRoute.addChildren([
-        shellRoute.addChildren([libraryRoute]),
+        shellRoute.addChildren([libraryRoute, settingsRoute]),
         collectionRoute,
         paperRoute,
       ]),

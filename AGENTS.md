@@ -302,7 +302,11 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 - **Explain and Paraphrase** are messages in the paper's chat (`POST /v2/conversations/{id}/passages`). The words of the question are written twice, in `src/reader/passage.ts` and `app/modules/reader/passages.py`: change them together, or the question jumps when the answer is done.
 - **Citations:** models only name a page (`[p.6]`). `citations.ts` turns that into a button and keeps the sentence before it, and `src/reader/evidence.ts` looks on that page for the sentence that shares the most words with it. If none fits well, it only goes to the page. Don't make it guess. Answers about a collection name the paper as well (`[BERT, p.1]`): `names.ts` finds it, or leaves the text as it is. The link to the reader takes the sentence along in the history state (`claim`).
 - **Answers are untrusted.** They are shown with `src/chat/Markdown.tsx`: no HTML and no pictures, because loading a picture can tell its server what was asked.
-- **Credits:** show the model and what is left with `modelLine(useModel(…))` from `src/credits.ts` next to anything that costs credits.
+- **Credits:** put `<ModelLine kind=…>` (`src/settings/ModelLine.tsx`) next to anything that costs credits. It says who answers and what is left, and lets people pick another model without leaving the page.
+
+### Settings
+
+`src/settings` is one page, `/settings`. It uses the current site's endpoints (`/v1/settings`, `/v1/profile`); only what an account signs in with and stores is new (`app/modules/account`). After a change to a key, call `refreshKeys`: keys decide which models there are and which pick is valid.
 
 ## Testing
 

@@ -8,9 +8,10 @@ import {
 } from 'api-client'
 import { type SubmitEvent, useEffect, useState } from 'react'
 import { ApiError, ask, messageOf } from '@/api'
-import { modelLine, useModel } from '@/credits'
+import { useModel } from '@/credits'
 import { PanelBody } from '@/ui/SidePanel'
 import { creditsQuery } from '@/queries'
+import { ModelLine } from '@/settings/ModelLine'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 
@@ -169,7 +170,7 @@ function WriteButton({ isFirst, hasEdits, onWrite, onEdit }: WriteProps) {
         )}
       </div>
       {hasEdits && <p>What you wrote yourself stays as it is.</p>}
-      <p className="text-[0.8125rem] text-soft">{modelLine(model)}</p>
+      <ModelLine kind="analysis" />
     </div>
   )
 }

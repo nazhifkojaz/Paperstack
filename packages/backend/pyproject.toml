@@ -73,7 +73,7 @@ type = "layers"
 layers = [
     "app.main",
     "app.worker | app.api",
-    "app.modules.reader | app.modules.collections",
+    "app.modules.account | app.modules.reader | app.modules.collections",
     "app.modules.library",
     "app.services : app.agent",
     "app.modules.auth",
@@ -112,6 +112,12 @@ protected_modules = [
     "app.modules.auth.sessions",
 ]
 allowed_importers = ["app.modules.auth"]
+
+[[tool.importlinter.contracts]]
+name = "Internals of app.modules.account"
+type = "protected"
+protected_modules = ["app.modules.account.routes"]
+allowed_importers = ["app.modules.account"]
 
 [[tool.importlinter.contracts]]
 name = "Internals of app.modules.library"
