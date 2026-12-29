@@ -247,7 +247,18 @@ A server-side request to an address that a user typed in, or that can lead anywh
 pnpm generate:api
 ```
 
-A client function is named after the Python route function (`list_pdfs` becomes `listPdfs()`), so route function names must be unique across the whole app. Give every new endpoint a real response model: a bare `dict` reaches the client as an untyped object. The current site (`packages/frontend`) doesn't use this client; the new app will.
+A client function is named after the Python route function (`list_pdfs` becomes `listPdfs()`), so route function names must be unique across the whole app. Give every new endpoint a real response model: a bare `dict` reaches the client as an untyped object. Only the new app uses this client; the current site (`packages/frontend`) doesn't.
+
+## The new app
+
+`packages/web` is the new app: React, TanStack Router and Query, Tailwind. It runs beside the current site (`packages/frontend`) until the switch, on port 5174 in development. New screens go here. The current site only gets fixes.
+
+- **Data:** call the API with `ask(client function, options)` from `src/api.ts`, never with `fetch`. It turns a failure into an `ApiError` whose message can be shown as it is. Queries used in more than one place are in `src/queries.ts`.
+- **What is on screen belongs in the address** (view, sort, filter, search), so that Back, reload and a shared link work. `src/library/search.ts` shows how.
+- **Colours and fonts** come from the theme in `src/styles.css`, which has a light and a dark value for each colour. Never write a colour in a component: it would be wrong in one of the two.
+- **Dialogs** use `src/ui/Dialog.tsx`, which is the browser's own `<dialog>`. Render one only while it is open.
+- **No inline scripts or styles**, no `style` attribute in HTML, and nothing loaded from another site, fonts included: the content security policy will block them. React's `style` prop is fine.
+- **Tests** open the whole app at an address with a fake API (`openApp` in `src/test/app.tsx`) and find things by role and name, as a user does.
 
 ## Testing
 
@@ -263,6 +274,11 @@ pnpm --filter frontend test --run
 # Frontend lint + build
 pnpm --filter frontend lint
 pnpm --filter frontend build
+
+# New app
+pnpm --filter web lint
+pnpm --filter web test --run
+pnpm --filter web build
 ```
 
 Note: The Playwright end-to-end test suite was intentionally removed from this
