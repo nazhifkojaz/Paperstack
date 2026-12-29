@@ -273,6 +273,17 @@ class TestLookupDoiCrossref:
         assert result["isbn"] is None
 
     @pytest.mark.asyncio
+    async def test_lookup_doi_uses_the_shared_address_check(self, respx_mock) -> None:
+        from app.core.url_safety import UrlSafetyError
+        from app.services.citation_extractor import lookup_doi_crossref
+
+        respx_mock.get("https://doi.org/10.1234/moved").respond(
+            302, headers={"location": "http://127.0.0.1/"}
+        )
+        with pytest.raises(UrlSafetyError):
+            await lookup_doi_crossref("10.1234/moved")
+
+    @pytest.mark.asyncio
     async def test_lookup_doi_handles_errors(self, mock_crossref_api) -> None:
         """Test that lookup returns data with proper mock."""
         from app.services.citation_extractor import lookup_doi_crossref

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.config import settings
+from app.core.url_safety import UrlSafetyError, ssrf_request_hook
 from app.db.engine import SessionLocal
 from app.db.models import (
     Annotation,
@@ -213,9 +214,17 @@ async def check_pdf_url(
     url_str = str(data.url)
 
     # Phase 1: HEAD request to check reachability and content-type
-    async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=30.0,
+        event_hooks={"request": [ssrf_request_hook]},
+    ) as client:
         try:
             head_resp = await client.head(url_str)
+        except UrlSafetyError:
+            return PdfUrlCheckResponse(
+                valid=False, error="This address can't be used. Check the URL."
+            )
         except httpx.TimeoutException:
             return PdfUrlCheckResponse(
                 valid=False,
@@ -269,7 +278,7 @@ async def check_pdf_url(
         # Phase 2: GET to check CORS and extract metadata
         try:
             get_resp = await client.get(url_str)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, UrlSafetyError):
             return PdfUrlCheckResponse(
                 valid=False, error="Failed to download the PDF content."
             )
