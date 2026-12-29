@@ -331,7 +331,7 @@ Google may still show an unverified-app warning or request app verification. If 
 
 ### Sign-in for the new app
 
-Off until `APP_URL` is set. The new app has its own address and asks for less, so it needs its own setup:
+Off until `APP_URL` is set. The new app has its own address (see [The new app](#the-new-app)) and asks for less, so it needs its own setup:
 
 1. **GitHub:** under **Settings > Developer settings > OAuth Apps**, create a second app with the callback `https://<new address>/v2/auth/github/callback`. Don't change the existing one: the current site and the papers in GitHub repos need it.
 2. **Google:** add `https://<new address>/v2/auth/google/callback` to the redirect URIs of the existing client.
@@ -355,6 +355,8 @@ docker-compose.prod.yml
 packages/backend/Dockerfile
 packages/frontend/Dockerfile
 packages/frontend/nginx.conf
+packages/web/Dockerfile
+packages/web/nginx.conf
 .dockerignore
 ```
 
@@ -362,6 +364,7 @@ The Compose file exposes containers only on localhost:
 
 ```text
 Frontend container: 127.0.0.1:3001 -> container port 80
+New app container:  127.0.0.1:3011 -> container port 8080
 Backend container:  127.0.0.1:8001 -> container port 8000
 Database container: no host port; reachable only as `db` from this project's containers
 Worker container:   no port; it takes its work from the database
@@ -419,6 +422,7 @@ Check logs:
 docker compose -f docker-compose.prod.yml logs -f api
 docker compose -f docker-compose.prod.yml logs -f worker
 docker compose -f docker-compose.prod.yml logs -f web
+docker compose -f docker-compose.prod.yml logs -f app
 ```
 
 Test the backend locally on the VPS:
@@ -515,6 +519,55 @@ Verify renewal:
 sudo certbot renew --dry-run
 ```
 
+### The new app
+
+Until the switch, the new app runs beside the current site at an address of its own, here `beta.paperstack.nazhif.dev`. Both use the same api and database, so an account has the same papers in both.
+
+1. **DNS:** add an `A` record for `beta.paperstack` that points to the VPS, as in [DNS](#2-dns).
+2. **Nginx:** create `/etc/nginx/sites-available/paperstack-beta` with the config below. The api has to answer at the same address as the app, because the session cookie depends on it.
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name beta.paperstack.nazhif.dev;
+
+    # A PDF can be 50 MB, and the request around it is a little larger.
+    client_max_body_size 52M;
+
+    # Search engines should only know the real address.
+    add_header X-Robots-Tag "noindex" always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    location ~ ^/v[12]/ {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:3011;
+    }
+}
+```
+
+3. **Enable it, with HTTPS.** Without HTTPS nobody can sign in, because browsers refuse the session cookie:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/paperstack-beta /etc/nginx/sites-enabled/paperstack-beta
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d beta.paperstack.nazhif.dev
+```
+
+4. **Sign-in:** follow [Sign-in for the new app](#sign-in-for-the-new-app), with `APP_URL=https://beta.paperstack.nazhif.dev`.
+
+The app's own container sets the content security policy and the other safety headers, in `packages/web/nginx.conf`. To see that they arrive: `curl -sI https://beta.paperstack.nazhif.dev/`.
+
 ## 12. Smoke Test Production
 
 Check health from your local machine:
@@ -571,7 +624,7 @@ The workflow applies migrations automatically but never downgrades them. Just be
 
 ### Where the images come from
 
-CI builds the `paperstack-api` and `paperstack-web` images and, on a push to `main`, uploads them to GitHub's registry as `ghcr.io/nazhifkojaz/paperstack-api:<commit>` and `paperstack-web:<commit>`. The deploy job then runs `scripts/fetch-images.sh` on the VPS, which pulls that pair and names it `paperstack-api:latest` and `paperstack-web:latest`, the names Compose runs. If the pull fails, the script builds the images on the VPS instead and the deploy log shows a warning. The pair that was running before is kept as `:previous` for [Rollback](#15-rollback).
+CI builds the images `paperstack-api`, `paperstack-web` (the current site) and `paperstack-app` (the new app) and, on a push to `main`, uploads them to GitHub's registry, tagged with the commit, for example `ghcr.io/nazhifkojaz/paperstack-api:<commit>`. The deploy job then runs `scripts/fetch-images.sh` on the VPS, which pulls the three and names them `paperstack-api:latest` and so on, the names Compose runs. If the pull fails, the script builds the images on the VPS instead and the deploy log shows a warning. The set that was running before is kept as `:previous` for [Rollback](#15-rollback).
 
 The registry packages are private, and nothing needs setting up: the workflow uses its own `GITHUB_TOKEN`, which expires when the job ends and is never saved on the VPS. Keep the packages private: older API images contain `pymupdf-layout`, whose licence allows only non-commercial use. Newer ones don't.
 
@@ -909,9 +962,11 @@ To go back to the version that ran before the last deploy, switch to the images 
 
 ```bash
 cd /opt/paperstack
-for s in api web; do docker image tag "paperstack-$s:previous" "paperstack-$s:latest"; done
+for s in api web app; do docker image tag "paperstack-$s:previous" "paperstack-$s:latest"; done
 docker compose -f docker-compose.prod.yml up -d --no-build
 ```
+
+Right after its first deploy, `app` has no earlier image, so for that one the command reports an error you can ignore.
 
 The next deploy from `main` replaces them as usual, so revert or fix the bad commit before merging anything else.
 
@@ -1003,6 +1058,7 @@ Assign unique localhost ports per project:
 
 ```text
 Paperstack frontend: 127.0.0.1:3001
+Paperstack new app:  127.0.0.1:3011
 Paperstack backend:  127.0.0.1:8001
 Next project web:    127.0.0.1:3002
 Next project api:    127.0.0.1:8002

@@ -10,6 +10,9 @@ const api = { target: 'http://localhost:8000', xfwd: true }
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  // Never put a small font or picture into the CSS itself: nginx.conf only allows
+  // files from our own address.
+  build: { assetsInlineLimit: 0 },
   server: { port: 5174, strictPort: true, proxy: { '/v1': api, '/v2': api } },
   test: { environment: 'jsdom', setupFiles: './src/test/setup.ts' },
 })

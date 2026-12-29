@@ -179,6 +179,9 @@ jobs:
             web.tags=ghcr.io/nazhifkojaz/paperstack-web:${{ github.sha }}
             web.cache-from=type=gha,scope=web
             web.cache-to=type=gha,scope=web,mode=max
+            app.tags=ghcr.io/nazhifkojaz/paperstack-app:${{ github.sha }}
+            app.cache-from=type=gha,scope=app
+            app.cache-to=type=gha,scope=app,mode=max
 
   quality-gate:
     name: CI passed
@@ -304,9 +307,9 @@ jobs:
 
           # Without the worker the site loads, but nothing gets indexed.
           if ! "${compose[@]}" up -d --no-build --wait --wait-timeout 180 \
-            worker </dev/null; then
+            worker app </dev/null; then
             "${compose[@]}" ps
-            "${compose[@]}" logs --tail=100 worker
+            "${compose[@]}" logs --tail=100 worker app
             exit 1
           fi
 
