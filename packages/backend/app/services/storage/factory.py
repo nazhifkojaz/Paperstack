@@ -27,7 +27,7 @@ async def get_storage_backend(
     result = await db.execute(stmt)
     oauth_account = result.scalar_one_or_none()
 
-    if not oauth_account:
+    if not oauth_account or not oauth_account.encrypted_access_token:
         raise HTTPException(
             status_code=400,
             detail=f"No {provider} account linked. Please reconnect via Settings.",

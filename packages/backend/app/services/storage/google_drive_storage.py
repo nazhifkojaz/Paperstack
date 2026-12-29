@@ -30,14 +30,11 @@ class GoogleDriveStorageBackend(StorageBackend):
 
     async def _get_valid_token(self) -> str:
         """Return a valid plaintext access token, refreshing from DB if needed."""
-        now = datetime.now(timezone.utc)
+        soon = datetime.now(timezone.utc) + timedelta(seconds=_REFRESH_BUFFER_SECONDS)
+        token = self._account.encrypted_access_token
         expires_at = self._account.token_expires_at
 
-        needs_refresh = expires_at is None or expires_at <= now + timedelta(
-            seconds=_REFRESH_BUFFER_SECONDS
-        )
-
-        if needs_refresh:
+        if token is None or expires_at is None or expires_at <= soon:
             if not self._account.encrypted_refresh_token:
                 raise HTTPException(
                     status_code=401,
@@ -55,7 +52,7 @@ class GoogleDriveStorageBackend(StorageBackend):
             await self._db.commit()
             return new_token
 
-        return security.decrypt_token(self._account.encrypted_access_token)
+        return security.decrypt_token(token)
 
     async def _get_folder_id(self) -> str:
         """Get the cached Drive folder ID, creating the folder if needed."""

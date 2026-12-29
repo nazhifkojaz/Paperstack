@@ -12,6 +12,9 @@ _key_hash = hashlib.sha256(settings.ENCRYPTION_KEY.encode()).digest()
 _fernet_key = base64.urlsafe_b64encode(_key_hash)
 fernet = Fernet(_fernet_key)
 
+# The new app's session (app/modules/auth).
+SESSION_COOKIE = "__Host-session"
+
 # JWT configuration
 SECRET_KEY = settings.JWT_SECRET
 ALGORITHM = settings.JWT_ALGORITHM

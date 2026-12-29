@@ -28,6 +28,20 @@ class Settings(BaseSettings):
     GITHUB_CLIENT_ID: str
     GITHUB_CLIENT_SECRET: str
 
+    # The new app: its address, and a GitHub OAuth app that only signs people in
+    # and never sees their repos. While the address is empty, its sign-in is off.
+    APP_URL: str = ""  # https://beta.example.com, without a slash at the end
+    GITHUB_LOGIN_CLIENT_ID: str = ""
+    GITHUB_LOGIN_CLIENT_SECRET: str = ""
+
+    @model_validator(mode="after")
+    def _app_needs_github(self) -> Self:
+        self.APP_URL = self.APP_URL.rstrip("/")
+        github = self.GITHUB_LOGIN_CLIENT_ID and self.GITHUB_LOGIN_CLIENT_SECRET
+        if self.APP_URL and not github:
+            raise ValueError("APP_URL needs the two GITHUB_LOGIN_* settings.")
+        return self
+
     # Google OAuth + Drive
     GOOGLE_CLIENT_ID: str
     GOOGLE_CLIENT_SECRET: str

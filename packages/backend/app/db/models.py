@@ -16,6 +16,7 @@ from sqlalchemy import (
     Float,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -291,7 +292,9 @@ class UserOAuthAccount(Base):
         String(255), nullable=False
     )  # GitHub numeric ID or Google sub
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    encrypted_access_token: Mapped[str] = mapped_column(Text, nullable=False)
+    # For the user's GitHub repo or Google Drive. None if they only ever signed in
+    # with the new login, which doesn't ask for access to those.
+    encrypted_access_token: Mapped[Optional[str]] = mapped_column(Text)
     encrypted_refresh_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     token_expires_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -305,6 +308,28 @@ class UserOAuthAccount(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
     )
+
+
+class UserSession(Base):
+    """A browser signed in to the new app (app/modules/auth)."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    device: Mapped[str] = mapped_column(String(255))  # the browser's user agent
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Pdf(Base):
