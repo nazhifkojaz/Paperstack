@@ -1,0 +1,137 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/libre-franklin/wght.css';
+@import '@fontsource-variable/newsreader/opsz.css';
+@import '@fontsource/courier-prime/400.css';
+
+/* A drawer of catalogue cards: ivory card stock on a cool grey ground, typewriter
+   numbers, and one red stamp for what matters most. */
+:root {
+  --chrome: #2a3338;
+  --chrome-raised: #3a454b;
+  --on-chrome: #f2f0e9;
+  --on-chrome-soft: #bcc3c5;
+  --ground: #dce1e2;
+  --stock: #f2f0e9;
+  --stock-raised: #e6e3d8;
+  --rule: #c3bfb2;
+  --ink: #23201b;
+  --soft: #5c564a;
+  --stamp: #a8324a;
+  --on-stamp: #fff;
+  --hit: #f5e26b;
+  --lift: 0 1px 0 rgb(35 32 27 / 0.16), 0 6px 14px -10px rgb(20 26 30 / 0.5);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --chrome: #12171a;
+  --chrome-raised: #252d32;
+  --on-chrome: #ebe8df;
+  --on-chrome-soft: #a9b1b4;
+  --ground: #1a2023;
+  --stock: #293136;
+  --stock-raised: #343e44;
+  --rule: #4b565c;
+  --ink: #ebe8df;
+  --soft: #b5b1a5;
+  --stamp: #ee8a9c;
+  --on-stamp: #23141a;
+  --hit: #695a0c;
+  --lift: 0 1px 0 rgb(0 0 0 / 0.4);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-chrome: var(--chrome);
+  --color-chrome-raised: var(--chrome-raised);
+  --color-on-chrome: var(--on-chrome);
+  --color-on-chrome-soft: var(--on-chrome-soft);
+  --color-ground: var(--ground);
+  --color-stock: var(--stock);
+  --color-stock-raised: var(--stock-raised);
+  --color-rule: var(--rule);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-stamp: var(--stamp);
+  --color-on-stamp: var(--on-stamp);
+  --color-hit: var(--hit);
+  --shadow-lift: var(--lift);
+  --font-sans: 'Libre Franklin Variable', system-ui, sans-serif;
+  --font-serif: 'Newsreader Variable', Georgia, serif;
+  --font-mono: 'Courier Prime', 'Courier New', monospace;
+  --radius-card: 2px;
+}
+
+@layer base {
+  body {
+    @apply bg-ground font-sans text-sm leading-normal text-ink;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+  :focus-visible {
+    outline: 2px solid var(--stamp);
+    outline-offset: 2px;
+  }
+  mark {
+    background: var(--hit);
+    color: inherit;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after,
+    ::backdrop {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility page-title {
+  @apply font-serif text-[2.125rem] leading-[1.1] font-medium tracking-[-0.01em];
+}
+
+@utility card {
+  @apply rounded-card bg-stock shadow-lift;
+}
+
+/* On the dark rail and the selection bar, red wouldn't stand out. */
+@utility focus-on-dark {
+  & :focus-visible {
+    outline-color: var(--on-chrome);
+  }
+}
+
+/* The rod hole at the bottom of every catalogue card, which selects it. */
+@utility hole {
+  @apply grid size-5 place-items-center rounded-full bg-ground;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+}
+@utility hole-chosen {
+  @apply grid size-5 place-items-center rounded-full bg-stamp text-on-stamp;
+}
+
+/* Something is going on, and we don't know how long it takes. */
+@utility working-bar {
+  @apply relative h-1 overflow-hidden bg-rule;
+  &::after {
+    content: '';
+    @apply absolute inset-y-0 left-0 w-1/3 bg-ink;
+    animation: working 1.6s ease-in-out infinite alternate;
+  }
+}
+@keyframes working {
+  to {
+    transform: translateX(200%);
+  }
+}
