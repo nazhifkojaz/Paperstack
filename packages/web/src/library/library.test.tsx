@@ -229,7 +229,7 @@ test('goes on adding while someone opens a paper', async () => {
       await new Promise((done) => setTimeout(done, 30))
       return { paper: paper({ title: 'Dropped' }), is_new: true }
     },
-    [`GET /v1/pdfs/${paper().id}`]: new Refusal(404, 'PDF not found'),
+    [`GET /v2/papers/${paper().id}`]: new Refusal(404, 'Paper not found'),
   })
   await screen.findByRole('heading', { name: 'All papers' })
   const dataTransfer = { types: ['Files'], files: [pdf('1.pdf'), pdf('2.pdf'), pdf('3.pdf')] }

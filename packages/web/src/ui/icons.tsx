@@ -22,6 +22,31 @@ export const PlusIcon = () => (
   </Icon>
 )
 
+export const MinusIcon = () => (
+  <Icon>
+    <path d="M3 8h10" />
+  </Icon>
+)
+
+export const BackIcon = () => (
+  <Icon size={18}>
+    <path d="m10 3-5 5 5 5" />
+  </Icon>
+)
+
+export const ThemeIcon = () => (
+  <Icon size={18}>
+    <circle cx="8" cy="8" r="5.25" />
+    <path d="M8 2.75a5.25 5.25 0 0 1 0 10.5z" fill="currentColor" />
+  </Icon>
+)
+
+export const TurnIcon = () => (
+  <Icon size={18}>
+    <path d="M13 8a5 5 0 1 1-1.6-3.7M11.5 1.5v3h-3" />
+  </Icon>
+)
+
 export const SearchIcon = () => (
   <Icon size={18}>
     <circle cx="7" cy="7" r="4.5" />

@@ -3,7 +3,6 @@ import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { type CollectionInfo, signOut } from 'api-client'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ask } from '@/api'
-import { AddingContext, useAddingQueue } from '@/library/adding'
 import { CollectionDialog } from '@/library/CollectionDialog'
 import { asTree } from '@/library/collections'
 import type { LibrarySearch } from '@/library/search'
@@ -12,10 +11,9 @@ import { setTheme, useTheme } from '@/theme'
 import { useModal } from '@/ui/Dialog'
 import { MenuIcon, PlusIcon } from '@/ui/icons'
 
-/** What surrounds every page after signing in: a rail with the collections, or a
- *  bar with a menu on narrow screens. */
+/** What surrounds the library: a rail with the collections, or a bar with a menu on
+ *  narrow screens. */
 export function Shell() {
-  const adding = useAddingQueue()
   return (
     <div className="lg:grid lg:grid-cols-[17rem_minmax(0,1fr)]">
       <a
@@ -28,9 +26,7 @@ export function Shell() {
         <Rail />
       </div>
       <TopBar />
-      <AddingContext value={adding}>
-        <Outlet />
-      </AddingContext>
+      <Outlet />
     </div>
   )
 }

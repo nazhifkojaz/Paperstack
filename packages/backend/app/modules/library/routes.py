@@ -116,6 +116,15 @@ class AddedPaper(BaseModel):
     is_new: bool  # False if the same file was in the library already
 
 
+async def _read_pdf(file: UploadFile) -> bytes:
+    data = await file.read(settings.MAX_PDF_BYTES + 1)
+    if len(data) > settings.MAX_PDF_BYTES:
+        raise adding.too_large()
+    if not adding.looks_like_pdf(data):
+        raise HTTPException(status_code=422, detail="This file isn't a PDF.")
+    return data
+
+
 @router.post("/papers", response_model=AddedPaper)
 async def add_paper(
     file: UploadFile,
@@ -124,11 +133,7 @@ async def add_paper(
     user: User = Depends(get_current_user),
 ) -> AddedPaper:
     """Add a PDF. Its title and authors are looked up in the background."""
-    data = await file.read(settings.MAX_PDF_BYTES + 1)
-    if len(data) > settings.MAX_PDF_BYTES:
-        raise adding.too_large()
-    if not adding.looks_like_pdf(data):
-        raise HTTPException(status_code=422, detail="This file isn't a PDF.")
+    data = await _read_pdf(file)
     paper_id, is_new = await adding.save_paper(
         db, user, data, file.filename or "paper.pdf", collection_id=collection_id
     )
@@ -173,6 +178,19 @@ async def fetch_paper_file(
     """Get a copy of a paper that so far is only a link."""
     user_id, paper_id = pdf.user_id, pdf.id
     await adding.fetch_file(db, user_id, paper_id)
+    (paper,) = await papers.read_papers(db, user_id, [paper_id])
+    return paper
+
+
+@router.put("/papers/{paper_id}/file", response_model=Paper)
+async def upload_paper_file(
+    file: UploadFile, pdf: Pdf = Depends(own_paper), db: AsyncSession = Depends(get_db)
+) -> Paper:
+    """Add the PDF of a paper that so far is only a link."""
+    user_id, paper_id = pdf.user_id, pdf.id
+    if pdf.has_file:
+        raise HTTPException(status_code=409, detail="This paper has a file already.")
+    await adding.save_file(db, user_id, paper_id, await _read_pdf(file))
     (paper,) = await papers.read_papers(db, user_id, [paper_id])
     return paper
 

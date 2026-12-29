@@ -464,6 +464,28 @@ async def test_getting_the_file_of_a_linked_paper(
     assert response.json()["detail"].startswith("No free PDF found there.")
 
 
+async def test_uploading_the_file_of_a_linked_paper(
+    browser, paper, paper_storage, db_session, test_user
+):
+    pdf = await paper(
+        storage_key=None, index=None, title="Mine", source_url="https://gone.test/"
+    )
+    url = f"/v2/papers/{pdf.id}/file"
+
+    async def upload(data: bytes):
+        return await browser.put(url, files={"file": ("p.pdf", data)})
+
+    assert (await upload(b"<html>Log in to download</html>")).status_code == 422
+    card = (await upload(MINIMAL_PDF)).json()
+
+    assert (card["id"], card["title"]) == (str(pdf.id), "Mine")
+    assert (card["has_file"], card["state"]) == (True, "working")
+    await db_session.refresh(pdf)
+    assert await pdf_files.read(pdf, test_user, db_session) == MINIMAL_PDF
+    # Highlights belong to the file they were made in, so it stays.
+    assert (await upload(MINIMAL_PDF)).status_code == 409
+
+
 # --- finding out what a paper is --------------------------------------------
 
 

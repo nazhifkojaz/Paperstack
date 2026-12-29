@@ -778,6 +778,16 @@ export type BodyAddPaper = {
 };
 
 /**
+ * Body_upload_paper_file
+ */
+export type BodyUploadPaperFile = {
+    /**
+     * File
+     */
+    file: Blob | File;
+};
+
+/**
  * Body_upload_pdf
  */
 export type BodyUploadPdf = {
@@ -3875,6 +3885,36 @@ export type FetchPaperFileResponses = {
 };
 
 export type FetchPaperFileResponse = FetchPaperFileResponses[keyof FetchPaperFileResponses];
+
+export type UploadPaperFileData = {
+    body: BodyUploadPaperFile;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/file';
+};
+
+export type UploadPaperFileErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UploadPaperFileError = UploadPaperFileErrors[keyof UploadPaperFileErrors];
+
+export type UploadPaperFileResponses = {
+    /**
+     * Successful Response
+     */
+    200: Paper;
+};
+
+export type UploadPaperFileResponse = UploadPaperFileResponses[keyof UploadPaperFileResponses];
 
 export type GetPaperDetailsData = {
     body?: never;

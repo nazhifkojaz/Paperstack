@@ -1,31 +1,7 @@
-import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from 'react'
+import { type SubmitEvent, useEffect, useId, useRef, useState } from 'react'
 import type { AddedItem, Adding } from '@/library/adding'
-import { Button, type ButtonLook } from '@/ui/Button'
-
-type FilesProps = { adding: Adding; look?: ButtonLook; children: ReactNode }
-
-export function ChooseFiles({ adding, look, children }: FilesProps) {
-  const input = useRef<HTMLInputElement>(null)
-  return (
-    <>
-      <Button look={look} onClick={() => input.current?.click()}>
-        {children}
-      </Button>
-      <input
-        ref={input}
-        type="file"
-        accept="application/pdf,.pdf"
-        multiple
-        hidden
-        data-testid="files"
-        onChange={(event) => {
-          adding.addFiles([...(event.target.files ?? [])])
-          event.target.value = '' // or the same file can't be chosen again
-        }}
-      />
-    </>
-  )
-}
+import { Button } from '@/ui/Button'
+import { ChooseFiles } from '@/ui/ChooseFiles'
 
 export function AddPanel({ adding }: { adding: Adding }) {
   const [address, setAddress] = useState('')
@@ -42,7 +18,7 @@ export function AddPanel({ adding }: { adding: Adding }) {
     <section aria-label="Add a paper" className="card flex flex-wrap gap-5 p-5">
       <div className="grid min-h-28 flex-[1_1_16rem] place-content-center justify-items-center gap-2 rounded-card border border-dashed border-soft p-4 text-center">
         <span>Drop PDFs here, or anywhere on this page</span>
-        <ChooseFiles adding={adding}>Choose files</ChooseFiles>
+        <ChooseFiles multiple onFiles={adding.addFiles}>Choose files</ChooseFiles>
       </div>
       <form
         onSubmit={submit}

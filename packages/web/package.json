@@ -18,6 +18,7 @@
     "@tanstack/react-query": "5.109.0",
     "@tanstack/react-router": "1.172.1",
     "api-client": "workspace:*",
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
