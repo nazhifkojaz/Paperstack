@@ -81,7 +81,7 @@ class GatedSummaryResolver:
 
         quota_result = await quota_service.check_credits(user.id, db)
         resolution = MagicMock(
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             is_in_house=True,

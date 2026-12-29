@@ -6,7 +6,7 @@ model preference names its **source**:
 * ``paperstack``: our keys (OpenCode Go, or Claude for a Claude-served
   alias), charged to the user's daily credits. The model is a catalog id,
   coerced to the default when the user's tier can't select it.
-* ``openrouter``, ``opencode-go``, ``opencode-zen``: the user's own key,
+* ``opencode-go``, ``opencode-zen``: the user's own key,
   with the model they picked from that provider's list. Never charged.
 
 Services raise custom exceptions, never HTTPException. Route handlers
@@ -35,7 +35,7 @@ from app.services.model_formats import model_formats
 logger = logging.getLogger(__name__)
 
 
-ModelSource = Literal["paperstack", "openrouter", "opencode-go", "opencode-zen"]
+ModelSource = Literal["paperstack", "opencode-go", "opencode-zen"]
 
 LLMFeature = Literal[
     "chat",
@@ -66,7 +66,6 @@ _RESOLVER_FOR_FEATURE: dict[LLMFeature, str] = {
 # Which stored key pays for each of the user's own sources. One OpenCode key
 # serves both of its plans.
 KEY_FOR_SOURCE: dict[str, str] = {
-    "openrouter": "openrouter",
     "opencode-go": "opencode",
     "opencode-zen": "opencode",
 }
@@ -80,8 +79,8 @@ class ApiKeyResolution:
         provider: How LLMService routes the call. 'opencode' is our key (the
             Paperstack models): an alias whose catalog row says 'anthropic'
             is routed to Claude inside LLMService, which records the provider
-            that actually answered. 'openrouter', 'opencode-go' and
-            'opencode-zen' are the user's own key, called as is.
+            that actually answered. 'opencode-go' and 'opencode-zen' are the
+            user's own key, called as is.
         api_key: The decrypted API key
         is_in_house: True if using our key (credits apply), False if the user's
         model: The model to ask for. None means the Paperstack default.
@@ -151,7 +150,7 @@ class ApiKeyService:
     async def get_user_key(
         self, user_id, provider: str, db: AsyncSession
     ) -> UserApiKey | None:
-        """The stored key row for one provider ('openrouter' or 'opencode')."""
+        """The stored key row for one provider."""
         return (
             await db.execute(
                 select(UserApiKey).where(

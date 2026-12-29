@@ -90,14 +90,6 @@
             {
                 "code": "reportArgumentType",
                 "range": {
-                    "startColumn": 31,
-                    "endColumn": 39,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
                     "startColumn": 21,
                     "endColumn": 24,
                     "lineCount": 1
@@ -1290,16 +1282,6 @@
                 }
             }
         ],
-        "./app/services/embedding_service.py": [
-            {
-                "code": "reportReturnType",
-                "range": {
-                    "startColumn": 9,
-                    "endColumn": 13,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./app/services/explain_service.py": [
             {
                 "code": "reportArgumentType",
@@ -1436,14 +1418,6 @@
                     "endColumn": 66,
                     "lineCount": 1
                 }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 55,
-                    "endColumn": 63,
-                    "lineCount": 1
-                }
             }
         ],
         "./app/services/model_formats.py": [
@@ -1488,24 +1462,6 @@
                 "range": {
                     "startColumn": 22,
                     "endColumn": 30,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./app/services/reranker_service.py": [
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 19,
-                    "endColumn": 24,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 17,
-                    "endColumn": 38,
                     "lineCount": 1
                 }
             }

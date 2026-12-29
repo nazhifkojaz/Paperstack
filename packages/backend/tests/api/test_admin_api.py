@@ -71,7 +71,7 @@ async def isolated_config(monkeypatch):
 
     Teardown restores the ``settings`` object. Applying an override writes to
     the process-wide singleton, which the db_session savepoint rollback cannot
-    undo — without this, a test that sets RERANKER_POOL_K leaves it set for
+    undo — without this, a test that sets RECOMMENDATIONS_MAX_BACKFILL leaves it set for
     every test that runs afterwards.
     """
     service = ConfigService()
@@ -317,17 +317,21 @@ class TestModelCatalog:
         # The rejected request changed nothing, alias included.
         assert isolated_config.upstream_model_for("paper-nullable") == "vendor/first"
 
-    async def test_the_catalog_refuses_openrouter_rows(
+    async def test_the_catalog_refuses_other_providers(
         self, admin_api, isolated_config
     ):
         """The catalog is the models on our keys.
 
-        Users on their own OpenRouter key pick straight from OpenRouter's list,
-        so there is nothing for an admin to add there.
+        Users on their own key pick straight from OpenCode's list, so there is
+        nothing for an admin to add there.
         """
         resp = await admin_api.post(
             "/v1/admin/models",
-            json={"model_id": "vendor/byok", "provider": "openrouter", "label": "BYOK"},
+            json={
+                "model_id": "vendor/byok",
+                "provider": "opencode-zen",
+                "label": "BYOK",
+            },
         )
         assert resp.status_code == 422
 
@@ -593,7 +597,6 @@ class TestRuntimeSettings:
             "DATABASE_URL",
             "GITHUB_CLIENT_SECRET",
             "GOOGLE_CLIENT_SECRET",
-            "OPENROUTER_API_KEY",
             "OPENCODE_API_KEY",
         ):
             assert secret not in keys
@@ -610,50 +613,53 @@ class TestRuntimeSettings:
     ):
         from app.core.config import settings as app_settings
 
-        monkeypatch.setattr(app_settings, "RERANKER_POOL_K", 50)
+        monkeypatch.setattr(app_settings, "RECOMMENDATIONS_MAX_BACKFILL", 50)
 
         resp = await admin_api.patch(
-            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 25}}
+            "/v1/admin/settings", json={"values": {"RECOMMENDATIONS_MAX_BACKFILL": 25}}
         )
         assert resp.status_code == 200
-        assert app_settings.RERANKER_POOL_K == 25
+        assert app_settings.RECOMMENDATIONS_MAX_BACKFILL == 25
 
     async def test_clearing_an_override_restores_the_default(
         self, admin_api, isolated_config, monkeypatch, db_session
     ):
         from app.core.config import settings as app_settings
 
-        monkeypatch.setattr(app_settings, "RERANKER_POOL_K", 50)
+        monkeypatch.setattr(app_settings, "RECOMMENDATIONS_MAX_BACKFILL", 50)
         await admin_api.patch(
-            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 25}}
+            "/v1/admin/settings", json={"values": {"RECOMMENDATIONS_MAX_BACKFILL": 25}}
         )
-        assert app_settings.RERANKER_POOL_K == 25
+        assert app_settings.RECOMMENDATIONS_MAX_BACKFILL == 25
 
         await admin_api.patch(
-            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": None}}
+            "/v1/admin/settings",
+            json={"values": {"RECOMMENDATIONS_MAX_BACKFILL": None}},
         )
 
-        assert app_settings.RERANKER_POOL_K == 50
+        assert app_settings.RECOMMENDATIONS_MAX_BACKFILL == 50
         stored = (await db_session.execute(select(AppSetting))).scalars().all()
-        assert "RERANKER_POOL_K" not in {s.key for s in stored}
+        assert "RECOMMENDATIONS_MAX_BACKFILL" not in {s.key for s in stored}
 
     async def test_out_of_range_value_is_rejected(self, admin_api, isolated_config):
         resp = await admin_api.patch(
-            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 100_000}}
+            "/v1/admin/settings",
+            json={"values": {"RECOMMENDATIONS_MAX_BACKFILL": 100_000}},
         )
         assert resp.status_code == 422
 
     async def test_bool_is_not_accepted_as_a_number(self, admin_api, isolated_config):
         # bool is a subclass of int in Python, so True would otherwise pass as 1.
         resp = await admin_api.patch(
-            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": True}}
+            "/v1/admin/settings",
+            json={"values": {"RECOMMENDATIONS_MAX_BACKFILL": True}},
         )
         assert resp.status_code == 422
 
     async def test_invalid_choice_is_rejected(self, admin_api, isolated_config):
         resp = await admin_api.patch(
             "/v1/admin/settings",
-            json={"values": {"OPENROUTER_REASONING_EFFORT": "maximum"}},
+            json={"values": {"ANTHROPIC_EFFORT": "maximum"}},
         )
         assert resp.status_code == 422
 
@@ -748,7 +754,7 @@ class TestAuditLog:
         self, admin_api, isolated_config, db_session
     ):
         await admin_api.patch(
-            "/v1/admin/settings", json={"values": {"RERANKER_POOL_K": 30}}
+            "/v1/admin/settings", json={"values": {"RECOMMENDATIONS_MAX_BACKFILL": 30}}
         )
         await admin_api.patch(
             "/v1/admin/settings", json={"values": {"EXPLAIN_TOP_K": 6}}
@@ -766,8 +772,8 @@ class TestAuditLog:
             .all()
         )
         # The second edit must not mention the first key at all.
-        assert "RERANKER_POOL_K" not in entries[-1].before
-        assert "RERANKER_POOL_K" not in entries[-1].after
+        assert "RECOMMENDATIONS_MAX_BACKFILL" not in entries[-1].before
+        assert "RECOMMENDATIONS_MAX_BACKFILL" not in entries[-1].after
 
     async def test_secret_shaped_keys_are_scrubbed(self, db_session, platform_admin):
         from app.services.audit_service import record_admin_action
@@ -845,13 +851,13 @@ class TestClaudeRepoint:
         assert back.json()["provider"] == "opencode"
         assert back.json()["fallback_model"] is None
 
-    async def test_app_key_rows_cannot_move_to_openrouter(
+    async def test_app_key_rows_cannot_move_to_another_provider(
         self, admin_api, isolated_config
     ):
         row = await self._create(admin_api, model_id="vendor/app", provider="opencode")
 
         resp = await admin_api.patch(
-            f"/v1/admin/models/{row['id']}", json={"provider": "openrouter"}
+            f"/v1/admin/models/{row['id']}", json={"provider": "opencode-zen"}
         )
 
         assert resp.status_code == 422
@@ -965,7 +971,6 @@ class TestUpstreamModels:
                     "id": "glm-5.3",
                     "name": None,
                     "deprecated": False,
-                    "tools": None,
                     "format": None,
                     "unsupported": False,
                 },
@@ -973,7 +978,6 @@ class TestUpstreamModels:
                     "id": "old",
                     "name": "Old",
                     "deprecated": True,
-                    "tools": None,
                     "format": None,
                     "unsupported": False,
                 },

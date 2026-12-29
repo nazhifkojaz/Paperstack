@@ -146,4 +146,4 @@ async def test_a_burst_of_first_requests_probes_once():
 @pytest.mark.asyncio
 async def test_only_opencode_is_probed():
     async with httpx.AsyncClient() as client:
-        assert await _detect(client, provider="openrouter") is None
+        assert await _detect(client, provider="anthropic") is None

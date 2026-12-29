@@ -30,8 +30,7 @@ def test_each_opencode_key_maps_to_its_plan():
     assert source_for_provider("opencode") == "opencode-go"
     assert source_for_provider("opencode-go") == "opencode-go"
     assert source_for_provider("opencode-zen") == "opencode-zen"
-    # OpenRouter and Claude speak one format each; nothing to learn.
-    assert source_for_provider("openrouter") is None
+    # Claude speaks one format; nothing to learn.
     assert source_for_provider("anthropic") is None
 
 
@@ -49,7 +48,7 @@ def test_a_format_is_known_at_once_without_a_database():
     formats.record("opencode-zen", "gpt-6-luna", "responses")
     formats.record("opencode", "claude-haiku-5-5", "messages")
     formats.record("opencode-zen", "gemini-3.8-flash", "none")
-    formats.record("openrouter", "anything", "messages")  # not OpenCode: ignored
+    formats.record("anthropic", "anything", "messages")  # not OpenCode: ignored
     formats.record("opencode", "", "messages")  # no model: ignored
     formats.record("opencode", "glm-5.3", "telepathy")  # not a format: ignored
 

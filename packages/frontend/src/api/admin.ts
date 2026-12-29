@@ -10,7 +10,7 @@ import type { UserRole, UserTier } from '@/types/user'
 export type ModelProvider = 'opencode' | 'anthropic'
 export type AppKeyProvider = ModelProvider
 /** Every provider whose model list the console can read. */
-export type ListingProvider = 'opencode' | 'opencode-zen' | 'anthropic' | 'openrouter'
+export type ListingProvider = 'opencode' | 'opencode-zen' | 'anthropic'
 
 export interface AdminModel {
     id: string
@@ -59,12 +59,10 @@ export async function updateAdminModel(id: string, data: AdminModelUpdate): Prom
 /** One model a provider says it serves. */
 export interface UpstreamModel {
     id: string
-    /** The provider's display name, when it publishes one (Claude, OpenRouter). */
+    /** The provider's display name, when it publishes one (Claude). */
     name: string | null
     /** The provider has announced a retirement date. */
     deprecated: boolean
-    /** OpenRouter only: whether it takes tools. Null where the provider is silent. */
-    tools: boolean | null
     /**
      * OpenCode: the wire format it was found answering in, when it isn't chat.
      * Paperstack speaks Messages and Responses too, so those still work;
@@ -487,7 +485,7 @@ export async function fetchDashboardFeatureDetail(
     )
 }
 
-// OpenRouter model ids contain slashes (`openai/gpt-4o`), so a model id
+// Some model ids contain slashes (`openai/gpt-4o`), so a model id
 // can never be a single path segment. Links and API paths encode each id
 // segment separately, leaving the slashes literal — `%2F` never appears,
 // which sidesteps its flaky round-tripping through routers and proxies.

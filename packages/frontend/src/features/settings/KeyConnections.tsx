@@ -21,25 +21,6 @@ const PROVIDERS: {
     help: React.ReactNode
 }[] = [
     {
-        id: 'openrouter',
-        name: 'OpenRouter',
-        pitch: 'Hundreds of models, billed to your OpenRouter account.',
-        help: (
-            <>
-                Create one at{' '}
-                <a
-                    href="https://openrouter.ai/settings/keys"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline underline-offset-2 hover:text-foreground"
-                >
-                    openrouter.ai/settings/keys
-                </a>
-                .
-            </>
-        ),
-    },
-    {
         id: 'opencode',
         name: 'OpenCode',
         pitch: 'One key for the Go plan, Zen balance, or both.',
@@ -52,9 +33,6 @@ const PROVIDERS: {
     },
 ]
 
-/** Live account state only arrives from a check, so it's kept for the session. */
-type LastCheck = Pick<ApiKeyInfo, 'is_free_tier' | 'limit_remaining'>
-
 function opencodePlans(plans: string[] | null): string {
     const go = plans?.includes('go') ?? false
     const zen = plans?.includes('zen') ?? false
@@ -62,12 +40,6 @@ function opencodePlans(plans: string[] | null): string {
     if (go) return 'Go plan. Zen isn’t enabled on this key.'
     if (zen) return 'Zen balance. No Go plan on this key.'
     return 'Plans not checked yet'
-}
-
-function openrouterState(check: LastCheck | undefined): string | null {
-    if (!check) return null
-    if (check.limit_remaining != null) return `$${check.limit_remaining.toFixed(2)} left`
-    return check.is_free_tier ? 'Free tier' : 'No spending limit set'
 }
 
 /**
@@ -90,7 +62,6 @@ export function KeyConnections({
     const queryClient = useQueryClient()
     const keys = useQuery({ queryKey: ['api-keys'], queryFn: fetchApiKeys })
     const [ownExpanded, setOwnExpanded] = useState<KeyProvider | null>(null)
-    const [lastCheck, setLastCheck] = useState<Partial<Record<KeyProvider, LastCheck>>>({})
     const open = expanded !== undefined ? expanded : ownExpanded
     const setOpen = (provider: KeyProvider | null) => {
         setOwnExpanded(provider)
@@ -103,20 +74,9 @@ export function KeyConnections({
         }
     }
 
-    function remember(info: ApiKeyInfo) {
-        setLastCheck((prev) => ({
-            ...prev,
-            [info.provider]: {
-                is_free_tier: info.is_free_tier,
-                limit_remaining: info.limit_remaining,
-            },
-        }))
-    }
-
     const recheck = useMutation({
         mutationFn: (provider: KeyProvider) => recheckApiKey(provider),
         onSuccess: (info) => {
-            remember(info)
             refreshAll()
             toast.success(`${nameOf(info.provider)} key checked`)
         },
@@ -139,12 +99,10 @@ export function KeyConnections({
                     provider={p}
                     info={keys.data?.find((k) => k.provider === p.id)}
                     loading={keys.isPending}
-                    lastCheck={lastCheck[p.id]}
                     open={open === p.id}
                     onOpen={() => setOpen(p.id)}
                     onClose={() => setOpen(null)}
-                    onConnected={(info) => {
-                        remember(info)
+                    onConnected={() => {
                         refreshAll()
                         setOpen(null)
                         toast.success(`${p.name} key connected`)
@@ -167,7 +125,6 @@ function KeyRow({
     provider,
     info,
     loading,
-    lastCheck,
     open,
     onOpen,
     onClose,
@@ -180,11 +137,10 @@ function KeyRow({
     provider: (typeof PROVIDERS)[number]
     info: ApiKeyInfo | undefined
     loading: boolean
-    lastCheck: LastCheck | undefined
     open: boolean
     onOpen: () => void
     onClose: () => void
-    onConnected: (info: ApiKeyInfo) => void
+    onConnected: () => void
     onRecheck: () => void
     rechecking: boolean
     onRemove: () => void
@@ -196,9 +152,9 @@ function KeyRow({
     const [confirmRemove, setConfirmRemove] = useState(false)
     const connect = useMutation({
         mutationFn: () => connectApiKey(provider.id, key.trim()),
-        onSuccess: (data) => {
+        onSuccess: () => {
             setKey('')
-            onConnected(data)
+            onConnected()
         },
     })
 
@@ -207,9 +163,7 @@ function KeyRow({
         if (open) rowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
     }, [open])
 
-    const status =
-        info &&
-        (provider.id === 'opencode' ? opencodePlans(info.plans) : openrouterState(lastCheck))
+    const status = info && opencodePlans(info.plans)
 
     return (
         <li ref={rowRef} className="space-y-2 p-3" aria-label={`${provider.name} key`}>

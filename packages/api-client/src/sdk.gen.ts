@@ -2245,7 +2245,7 @@ export const dashboardFeatureDetail = <ThrowOnError extends boolean = false>(opt
  * Drill-down for one (provider, model): KPIs, daily series, features,
  * key modes.
  *
- * OpenRouter model ids contain slashes (``openai/gpt-4o``), so ``model``
+ * Older model ids contain slashes (``openai/gpt-4o``), so ``model``
  * is a ``:path`` param — the frontend builds links with each id segment
  * encoded separately and the slashes left literal, so ``%2F`` never
  * appears and its round-tripping quirks never come into play. The same

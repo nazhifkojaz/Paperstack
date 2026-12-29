@@ -43,8 +43,6 @@ class UpstreamModelEntry(BaseModel):
     id: str
     name: Optional[str] = None
     deprecated: bool = False
-    # OpenRouter only: whether it takes tools. None where the provider is silent.
-    tools: Optional[bool] = None
     # OpenCode: the wire format it was found answering in, when not chat
     # ('messages' or 'responses'); 'none' when it answers in none of them.
     # Null for chat and for providers that only speak one. See model_formats.
@@ -54,7 +52,7 @@ class UpstreamModelEntry(BaseModel):
 
 
 class UpstreamModelListResponse(BaseModel):
-    provider: Literal["opencode", "opencode-zen", "anthropic", "openrouter"]
+    provider: Literal["opencode", "opencode-zen", "anthropic"]
     models: list[UpstreamModelEntry]
     # Why the list is empty, when it is. The console still accepts a typed id.
     error: Optional[str] = None

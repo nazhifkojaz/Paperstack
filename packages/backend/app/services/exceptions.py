@@ -86,12 +86,6 @@ class EmbeddingError(Exception):
         super().__init__(message)
 
 
-class RerankError(Exception):
-    def __init__(self, message: str):
-        self.message = message
-        super().__init__(message)
-
-
 class IndexingError(Exception):
     def __init__(self, message: str):
         self.message = message
@@ -111,7 +105,6 @@ class ApiKeyNotFoundError(Exception):
 
 
 _SOURCE_NAMES = {
-    "openrouter": "OpenRouter",
     "opencode-go": "OpenCode Go",
     "opencode-zen": "OpenCode Zen",
 }
@@ -123,11 +116,10 @@ class KeyNotConnectedError(ApiKeyNotFoundError):
     def __init__(self, source: str):
         self.quota_type = source
         self.source = source
-        name = "OpenRouter" if source == "openrouter" else "OpenCode"
         Exception.__init__(
             self,
             f"This uses your {_SOURCE_NAMES.get(source, source)} model, but no "
-            f"{name} key is connected. Connect it in Settings, or pick a "
+            "OpenCode key is connected. Connect it in Settings, or pick a "
             "Paperstack model.",
         )
 

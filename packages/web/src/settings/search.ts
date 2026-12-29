@@ -6,5 +6,5 @@ export type SettingsSearch = {
 }
 
 export function readSettingsSearch({ connect }: Record<string, unknown>): SettingsSearch {
-  return connect === 'openrouter' || connect === 'opencode' ? { connect } : {}
+  return connect === 'opencode' ? { connect } : {}
 }

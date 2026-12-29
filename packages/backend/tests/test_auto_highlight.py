@@ -32,20 +32,20 @@ async def test_get_quota_with_key(admin_client: AsyncClient, auth_headers, monke
     from app.main import app
     from app.services.key_check_service import KeyStatus
 
-    async def accepted(provider, key, client):
-        return KeyStatus()
+    async def accepted(key, client):
+        return KeyStatus(plans=["go"])
 
     monkeypatch.setattr("app.api.routes.api_keys.check_key", accepted)
     monkeypatch.setattr(app.state, "llm_http_client", None, raising=False)
     await admin_client.post(
         "/v1/settings/api-keys",
-        json={"provider": "openrouter", "api_key": "test-key"},
+        json={"provider": "opencode", "api_key": "test-key"},
         headers=auth_headers,
     )
     resp = await admin_client.get("/v1/auto-highlight/quota", headers=auth_headers)
     data = resp.json()
     assert data["has_own_key"] is True
-    assert "openrouter" in data["providers"]
+    assert data["providers"] == ["opencode"]
     assert data["analysis_source"] == "paperstack"
 
 
@@ -239,7 +239,7 @@ async def test_run_llm_analysis_filters_hallucinated_highlights():
         llm_svc,
         [_Passage("The paper says the model improves accuracy by 20 percent.")],
         ["findings"],
-        "openrouter",
+        "opencode-go",
         "test-key",
         None,
         cache_id,
@@ -275,7 +275,7 @@ async def test_run_llm_analysis_marks_cache_failed_on_llm_error():
             llm_svc,
             [_Passage("source passage")],
             ["findings"],
-            "openrouter",
+            "opencode-go",
             "test-key",
             None,
             cache_id,
@@ -296,7 +296,7 @@ async def test_run_llm_analysis_retries_transient_provider_error():
     llm_svc.last_reasoning_trace = None
     llm_svc.extract_highlights_from_passages = AsyncMock(
         side_effect=[
-            LLMProviderError("openrouter", 503, "temporarily unavailable"),
+            LLMProviderError("opencode-go", 503, "temporarily unavailable"),
             [
                 {
                     "text": "the treatment reduced symptoms",
@@ -315,7 +315,7 @@ async def test_run_llm_analysis_retries_transient_provider_error():
             llm_svc,
             [_Passage("In the trial, the treatment reduced symptoms.")],
             ["findings"],
-            "openrouter",
+            "opencode-go",
             "test-key",
             None,
             cache_id,
@@ -341,7 +341,7 @@ async def test_run_llm_analysis_does_not_retry_auth_error():
     cache_id = uuid.uuid4()
     llm_svc = MagicMock()
     llm_svc.extract_highlights_from_passages = AsyncMock(
-        side_effect=LLMProviderError("openrouter", 401, "invalid key")
+        side_effect=LLMProviderError("opencode-go", 401, "invalid key")
     )
 
     with patch(
@@ -352,7 +352,7 @@ async def test_run_llm_analysis_does_not_retry_auth_error():
             llm_svc,
             [_Passage("source passage")],
             ["findings"],
-            "openrouter",
+            "opencode-go",
             "test-key",
             None,
             cache_id,
@@ -364,7 +364,7 @@ async def test_run_llm_analysis_does_not_retry_auth_error():
     # The user's own key: they get told which one and what to do.
     mock_mark_failed.assert_awaited_once_with(
         cache_id,
-        "OpenRouter didn't accept your key. Check it in Settings.",
+        "OpenCode Go didn't accept your key. Check it in Settings.",
     )
 
 
@@ -599,7 +599,7 @@ async def test_run_quick_analysis_stops_before_llm_when_cancelled():
             pdf_id=uuid.uuid4(),
             user_id=uuid.uuid4(),
             categories=["findings"],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             llm_svc=llm_svc,
@@ -713,7 +713,7 @@ async def test_run_analysis_background_quick_success():
             user_id=user_id,
             categories=["findings"],
             pages=[1, 2],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             tier="quick",
@@ -844,7 +844,7 @@ async def test_run_analysis_background_thorough_combines_non_empty_reasoning_tra
             user_id=user_id,
             categories=["findings"],
             pages=[1, 2],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             tier="thorough",
@@ -939,7 +939,7 @@ async def test_run_thorough_analysis_concurrent_preserves_order(monkeypatch):
             pdf_id=pdf_id,
             user_id=user_id,
             categories=["findings"],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             llm_client=MagicMock(),
@@ -970,7 +970,7 @@ async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
     llm_svc.last_reasoning_trace = None
     llm_svc.extract_highlights_from_passages = AsyncMock(
         side_effect=[
-            LLMRateLimitError("openrouter"),
+            LLMRateLimitError("opencode-go"),
             [
                 {
                     "text": "the model improves accuracy",
@@ -990,7 +990,7 @@ async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
             llm_svc,
             [_Passage("The paper says the model improves accuracy")],
             ["findings"],
-            "openrouter",
+            "opencode-go",
             "test-key",
             None,
             cache_id,
@@ -1014,7 +1014,7 @@ async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
     other_svc.last_reasoning_trace = None
     other_svc.extract_highlights_from_passages = AsyncMock(
         side_effect=[
-            LLMProviderError("openrouter", 503, "temporarily unavailable"),
+            LLMProviderError("opencode-go", 503, "temporarily unavailable"),
             [
                 {
                     "text": "the model improves accuracy",
@@ -1033,7 +1033,7 @@ async def test_run_llm_analysis_invokes_on_rate_limit_for_429():
             other_svc,
             [_Passage("The paper says the model improves accuracy")],
             ["findings"],
-            "openrouter",
+            "opencode-go",
             "test-key",
             None,
             cache_id,
@@ -1156,7 +1156,7 @@ async def test_run_thorough_analysis_survives_transient_rate_limit(monkeypatch):
             # succeeds (mimicking retry recovery).
             if not first_call_done["v"]:
                 first_call_done["v"] = True
-                raise LLMRateLimitError("openrouter")
+                raise LLMRateLimitError("opencode-go")
             head = batch[0].content.split()[1]
             svc.last_reasoning_trace = f"reasoning for passage {head}"
             return [
@@ -1200,7 +1200,7 @@ async def test_run_thorough_analysis_survives_transient_rate_limit(monkeypatch):
             pdf_id=pdf_id,
             user_id=user_id,
             categories=["findings"],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             llm_client=MagicMock(),
@@ -1295,7 +1295,7 @@ async def test_run_analysis_background_setup_failure_no_shortlist():
             user_id=user_id,
             categories=["findings"],
             pages=[1, 2],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             tier="quick",
@@ -1499,7 +1499,7 @@ async def test_run_analysis_background_stops_when_cancelled_before_start():
             user_id=uuid.uuid4(),
             categories=["findings"],
             pages=[1],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             tier="quick",
@@ -1550,7 +1550,7 @@ class TestUsageEventWiring:
         )  # keep the test savepoint
         llm_svc = MagicMock()
         llm_svc.last_usage = TokenUsage(input_tokens=50, output_tokens=60)
-        llm_svc.last_model = "openrouter/x"
+        llm_svc.last_model = "glm-5.3"
         llm_svc.extract_highlights_from_passages = AsyncMock(return_value=[_HIGHLIGHT])
 
         with patch(
@@ -1561,7 +1561,7 @@ class TestUsageEventWiring:
                 llm_svc,
                 [_Passage("The paper says the model improves accuracy")],
                 ["findings"],
-                "openrouter",
+                "opencode-go",
                 "test-key",
                 None,
                 uuid.uuid4(),
@@ -1578,7 +1578,7 @@ class TestUsageEventWiring:
         assert row.feature == "auto_highlight_quick"
         assert row.key_mode == "app"
         assert row.user_id == test_user.id
-        assert row.model == "openrouter/x"
+        assert row.model == "glm-5.3"
         assert row.input_tokens == 50
         assert row.output_tokens == 60
         assert row.status == "ok"
@@ -1602,7 +1602,7 @@ class TestUsageEventWiring:
                 llm_svc,
                 [_Passage("The paper says the model improves accuracy")],
                 ["findings"],
-                "openrouter",
+                "opencode-go",
                 "test-key",
                 None,
                 uuid.uuid4(),
@@ -1627,7 +1627,7 @@ class TestUsageEventWiring:
         monkeypatch.setattr(db_session, "commit", db_session.flush)
         llm_svc = MagicMock()
         llm_svc.extract_highlights_from_passages = AsyncMock(
-            side_effect=LLMProviderError("openrouter", 401, "invalid key")
+            side_effect=LLMProviderError("opencode-go", 401, "invalid key")
         )
 
         with (
@@ -1644,7 +1644,7 @@ class TestUsageEventWiring:
                 llm_svc,
                 [_Passage("source")],
                 ["findings"],
-                "openrouter",
+                "opencode-go",
                 "test-key",
                 None,
                 uuid.uuid4(),
@@ -1680,7 +1680,7 @@ class TestUsageEventWiring:
                 llm_svc,
                 [_Passage("The paper says the model improves accuracy")],
                 ["findings"],
-                "openrouter",
+                "opencode-go",
                 "test-key",
                 None,
                 uuid.uuid4(),
@@ -1700,7 +1700,7 @@ class TestUsageEventWiring:
         monkeypatch.setattr(db_session, "commit", db_session.flush)
         llm_svc = MagicMock()
         llm_svc.last_usage = TokenUsage(input_tokens=9, output_tokens=1)
-        llm_svc.last_model = "openrouter/y"
+        llm_svc.last_model = "glm-5.3"
         llm_svc.generate_paper_queries = AsyncMock(return_value={"findings": "query"})
         setup = MagicMock()
         setup.pdf_title = "A Paper"
@@ -1716,7 +1716,7 @@ class TestUsageEventWiring:
                 llm_svc,
                 setup,
                 ["findings"],
-                "openrouter",
+                "opencode-go",
                 "test-key",
                 None,
                 user_id=test_user.id,
@@ -1758,7 +1758,7 @@ class TestUsageEventWiring:
 
         llm_svc = MagicMock()
         llm_svc.last_usage = None
-        llm_svc.last_model = "openrouter/y"
+        llm_svc.last_model = "glm-5.3"
         llm_svc.generate_paper_queries = AsyncMock(
             side_effect=LLMRateLimitError("opencode")
         )
@@ -1817,7 +1817,7 @@ class TestUsageEventWiring:
                 llm_svc,
                 setup,
                 ["findings"],
-                "openrouter",
+                "opencode-go",
                 "test-key",
                 None,
                 user_id=test_user.id,

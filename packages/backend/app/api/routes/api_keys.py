@@ -1,4 +1,4 @@
-"""A user's own API keys: OpenRouter, and one OpenCode key for Go and/or Zen.
+"""A user's own API key: one from OpenCode, for Go and/or Zen.
 
 Keys are checked with their provider before they're stored (see
 key_check_service), and never leave the server: responses carry a masked
@@ -29,12 +29,11 @@ from app.services.key_check_service import (
 
 router = APIRouter()
 
-KeyProvider = Literal["openrouter", "opencode"]
+KeyProvider = Literal["opencode"]
 
 # The preference sources each key pays for. Removing the key sends any pick on
 # them back to the Paperstack default.
 SOURCES_FOR_KEY: dict[str, tuple[str, ...]] = {
-    "openrouter": ("openrouter",),
     "opencode": ("opencode-go", "opencode-zen"),
 }
 
@@ -46,23 +45,19 @@ def mask_key(key: str) -> str:
     return "••••" + key[-4:]
 
 
-def _response(
-    row: UserApiKey, key: str, status: KeyStatus | None = None
-) -> ApiKeyResponse:
+def _response(row: UserApiKey, key: str) -> ApiKeyResponse:
     return ApiKeyResponse(
         provider=row.provider,
         key_preview=mask_key(key),
         created_at=row.created_at,
         verified_at=row.verified_at,
         plans=row.plans,
-        is_free_tier=status.is_free_tier if status else None,
-        limit_remaining=status.limit_remaining if status else None,
     )
 
 
-async def _check(provider: str, key: str, client: httpx.AsyncClient) -> KeyStatus:
+async def _check(key: str, client: httpx.AsyncClient) -> KeyStatus:
     try:
-        return await check_key(provider, key, client)
+        return await check_key(key, client)
     except KeyRejected as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except KeyCheckUnavailable as exc:
@@ -100,7 +95,7 @@ async def create_api_key(
     http_client: httpx.AsyncClient = Depends(get_llm_http_client),
 ):
     """Check the key with its provider, then store it encrypted (upsert)."""
-    status = await _check(data.provider, data.api_key, http_client)
+    status = await _check(data.api_key, http_client)
     values = {
         "encrypted_key": encrypt_token(data.api_key),
         "plans": status.plans or None,
@@ -114,7 +109,7 @@ async def create_api_key(
     )
     row = (await db.execute(stmt)).scalars().first()
     await db.commit()
-    return _response(row, data.api_key, status)
+    return _response(row, data.api_key)
 
 
 @router.post("/api-keys/{provider}/check", response_model=ApiKeyResponse)
@@ -141,12 +136,12 @@ async def recheck_api_key(
     if row is None:
         raise HTTPException(status_code=404, detail="API key not found")
     key = decrypt_token(row.encrypted_key)
-    status = await _check(provider, key, http_client)
+    status = await _check(key, http_client)
     row.plans = status.plans or None
     row.verified_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(row)
-    return _response(row, key, status)
+    return _response(row, key)
 
 
 @router.delete("/api-keys/{provider}", status_code=204)

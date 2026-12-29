@@ -145,8 +145,8 @@ export function ModelsPage() {
         }
       </Loaded>
       <p className="max-w-prose">
-        What people use with their own OpenRouter or OpenCode key isn’t here. They pick it from
-        the provider’s own list. The dashboard shows how much they use it.
+        What people use with their own OpenCode key isn’t here. They pick it from OpenCode’s own
+        list. The dashboard shows how much they use it.
       </p>
 
       {open?.what === 'add' && <ModelEditor onClose={close} />}

@@ -57,13 +57,6 @@ const SOURCES: SourceGroup[] = [
         ],
     },
     {
-        source: 'openrouter',
-        connected: true,
-        model_count: 1,
-        error: null,
-        models: [source('openai/gpt-5.5', { label: 'OpenAI: GPT-5.5', tools: true })],
-    },
-    {
         source: 'opencode-go',
         connected: true,
         model_count: 2,
@@ -75,22 +68,11 @@ const SOURCES: SourceGroup[] = [
 
 const KEYS: ApiKeyInfo[] = [
     {
-        provider: 'openrouter',
-        key_preview: '••••3f9a',
-        created_at: '2026-10-11T00:00:00Z',
-        verified_at: '2026-10-11T00:00:00Z',
-        plans: null,
-        is_free_tier: null,
-        limit_remaining: null,
-    },
-    {
         provider: 'opencode',
         key_preview: '••••77aa',
         created_at: '2026-10-11T00:00:00Z',
         verified_at: '2026-10-11T00:00:00Z',
         plans: ['go'],
-        is_free_tier: null,
-        limit_remaining: null,
     },
 ]
 
@@ -146,19 +128,18 @@ describe('ModelChoices', () => {
         renderChoices()
         const list = await openPicker('Chat and explain')
 
-        fireEvent.click(within(list).getByRole('option', { name: /^openai\/gpt-5\.5/ }))
+        fireEvent.click(within(list).getByRole('option', { name: /^glm-5\.3/ }))
 
         await waitFor(() =>
             expect(settings.updateLLMPreferences).toHaveBeenCalledWith({
-                conversation: { source: 'openrouter', model: 'openai/gpt-5.5' },
+                conversation: { source: 'opencode-go', model: 'glm-5.3' },
             }),
         )
         expect(
-            await screen.findByText('Billed to your OpenRouter key. No credits used.'),
+            await screen.findByText('Uses your OpenCode Go plan. No credits used.'),
         ).toBeInTheDocument()
-        // OpenRouter's "Vendor: Model" name, without the vendor the id already has.
         expect(screen.getByRole('combobox', { name: 'Chat and explain' })).toHaveTextContent(
-            'OpenRouteropenai/gpt-5.5GPT-5.5',
+            'OpenCode Goglm-5.3',
         )
     })
 
@@ -169,7 +150,7 @@ describe('ModelChoices', () => {
         const groups = within(list)
             .getAllByRole('group')
             .map((g) => g.getAttribute('aria-label'))
-        expect(groups).toEqual(['Paperstack', 'OpenRouter', 'OpenCode Go', 'OpenCode Zen'])
+        expect(groups).toEqual(['Paperstack', 'OpenCode Go', 'OpenCode Zen'])
         expect(within(list).getByText('your daily credits')).toBeInTheDocument()
         expect(within(list).getByText('your balance')).toBeInTheDocument()
     })
@@ -213,7 +194,7 @@ describe('ModelChoices', () => {
     })
 
     it('invites you to connect a provider you have no key for', async () => {
-        vi.mocked(settings.fetchApiKeys).mockResolvedValue([KEYS[0]])
+        vi.mocked(settings.fetchApiKeys).mockResolvedValue([])
         vi.mocked(settings.fetchModelSources).mockResolvedValue(
             SOURCES.map((g) =>
                 g.source === 'opencode-go' ? { ...g, connected: false, models: [] } : g,
@@ -236,11 +217,11 @@ describe('ModelChoices', () => {
             target: { value: 'vendor/brand-new' },
         })
 
-        fireEvent.click(screen.getByRole('option', { name: 'Use vendor/brand-new on OpenRouter' }))
+        fireEvent.click(screen.getByRole('option', { name: 'Use vendor/brand-new on OpenCode Go' }))
 
         await waitFor(() =>
             expect(settings.updateLLMPreferences).toHaveBeenCalledWith({
-                conversation: { source: 'openrouter', model: 'vendor/brand-new' },
+                conversation: { source: 'opencode-go', model: 'vendor/brand-new' },
             }),
         )
     })
@@ -257,16 +238,16 @@ describe('ModelChoices', () => {
 
     it('puts the old pick back when the save fails', async () => {
         vi.mocked(settings.updateLLMPreferences).mockRejectedValue(
-            new Error('Connect your OpenRouter key in Settings first.'),
+            new Error('Connect your OpenCode Go key in Settings first.'),
         )
         renderChoices()
         const list = await openPicker('Chat and explain')
 
-        fireEvent.click(within(list).getByRole('option', { name: /^openai\/gpt-5\.5/ }))
+        fireEvent.click(within(list).getByRole('option', { name: /^glm-5\.3/ }))
 
         await waitFor(() =>
             expect(toast.error).toHaveBeenCalledWith(
-                'Connect your OpenRouter key in Settings first.',
+                'Connect your OpenCode Go key in Settings first.',
             ),
         )
         expect(screen.getByRole('combobox', { name: 'Chat and explain' })).toHaveTextContent(

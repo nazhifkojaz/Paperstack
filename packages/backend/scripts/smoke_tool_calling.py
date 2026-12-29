@@ -34,14 +34,11 @@ running the probe on a model OpenCode just added pre-warms it: the admin
 picker shows its format, and no user's first request pays for detecting it.
 Run inside the api container, that is the production database.
 
-OpenRouter has no catalog rows: users pick its models straight from its list.
-``--provider openrouter --model <id>`` probes a raw OpenRouter id, and
-``--provider opencode --model <id>`` does the same for an OpenCode id the
-catalog doesn't carry, e.g. one a user might pick on their own Go key
-(``grok-4.7`` over Responses, ``claude-haiku-5-5`` over Messages).
+``--provider opencode --model <id>`` probes an OpenCode id that the catalog
+doesn't carry, e.g. one a user might pick on their own Go key (``grok-4.7`` over
+Responses, ``claude-haiku-5-5`` over Messages).
 
-Requires OPENCODE_API_KEY, OPENROUTER_API_KEY and/or ANTHROPIC_API_KEY in
-.env. Mirrors smoke_opencode.py: keys and provider flakiness stay out of CI.
+Requires OPENCODE_API_KEY and/or ANTHROPIC_API_KEY in .env. Mirrors smoke_opencode.py: keys and provider flakiness stay out of CI.
 
 Run from packages/backend:
     uv run python scripts/smoke_tool_calling.py                # full catalog
@@ -51,8 +48,6 @@ Run from packages/backend:
         --model claude-haiku-5-5 --model claude-sonnet-5-5
     uv run python scripts/smoke_tool_calling.py --provider opencode \
         --model grok-4.7 --model claude-haiku-5-5
-    uv run python scripts/smoke_tool_calling.py --provider openrouter \
-        --model openai/gpt-5.5
 """
 
 import argparse
@@ -65,7 +60,6 @@ import httpx
 from app.core.config import settings
 from app.services.config_service import config_service
 from app.services.llm_service import (
-    OPENROUTER_BASE_URL,
     AppModelRoute,
     LLMService,
     resolve_app_model,
@@ -157,82 +151,6 @@ def _extract_tool_call(data: dict) -> tuple[dict | None, str]:
             return None, f"malformed tool_call: {str(call)[:120]}"
         return message, ""
     return None, ""
-
-
-async def probe_model(
-    client: httpx.AsyncClient,
-    *,
-    base_url: str,
-    api_key: str,
-    model: str,
-    provider_name: str,
-) -> tuple[bool, str]:
-    """Two-round native tool-calling round trip. Returns (ok, detail)."""
-    url = f"{base_url}/chat/completions"
-    headers = {"Authorization": f"Bearer {api_key}"}
-    # Explicit max_tokens: without it OpenRouter applies provider defaults as
-    # high as 65536, which 402s against a small credit balance.
-    base_payload = {
-        "model": model,
-        "temperature": 0.0,
-        "tools": TOOLS,
-        "max_tokens": 300,
-    }
-
-    messages: list[dict] = [
-        {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": PROMPT},
-    ]
-
-    # Round 1: the model must emit a tool call.
-    payload = {**base_payload, "messages": messages, "tool_choice": "auto"}
-    try:
-        resp = await client.post(url, headers=headers, json=payload)
-    except httpx.HTTPError as exc:
-        return False, f"round 1 transport error: {exc}"
-    if resp.status_code != 200:
-        return False, f"round 1 HTTP {resp.status_code}: {resp.text[:120]}"
-    data = resp.json()
-    if "error" in data:
-        return False, f"round 1 error body: {str(data['error'])[:120]}"
-    message, err = _extract_tool_call(data)
-    if message is None:
-        if err:
-            return False, f"round 1 {err}"
-        text = (data.get("choices") or [{}])[0].get("message", {}).get("content")
-        return False, f"no tool_call emitted (content: {str(text)[:60]!r})"
-    call = message["tool_calls"][0]
-
-    # Round 2: feed the tool result, expect a final text answer.
-    messages = messages + [
-        message,
-        {"role": "tool", "tool_call_id": call["id"], "content": TOOL_RESULT},
-    ]
-    payload = {**base_payload, "messages": messages}
-    try:
-        resp = await client.post(url, headers=headers, json=payload)
-    except httpx.HTTPError as exc:
-        return False, f"round 2 transport error: {exc}"
-    if resp.status_code != 200:
-        return False, f"round 2 HTTP {resp.status_code}: {resp.text[:120]}"
-    data = resp.json()
-    if "error" in data:
-        return False, f"round 2 error body: {str(data['error'])[:120]}"
-    try:
-        text = data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError):
-        return False, f"round 2 malformed: {str(data)[:120]}"
-    if not (isinstance(text, str) and text.strip()):
-        again = data["choices"][0]["message"].get("tool_calls")
-        if again:
-            return False, "round 2 re-emitted tool_calls instead of answering"
-        return False, "round 2 returned empty content"
-
-    fn = call["function"]
-    return (
-        True,
-        f"called {fn['name']}({fn['arguments']}), answered: {text.strip()[:50]!r}",
-    )
 
 
 async def probe_anthropic(route: AppModelRoute) -> tuple[bool, str]:
@@ -372,7 +290,7 @@ def claude_routes(model_filter: list[str]) -> list[AppModelRoute]:
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--provider", choices=["opencode", "openrouter", "anthropic"])
+    parser.add_argument("--provider", choices=["opencode", "anthropic"])
     parser.add_argument(
         "--model", action="append", default=[], help="limit to these model ids"
     )
@@ -382,7 +300,6 @@ async def main() -> int:
 
     keys = {
         "opencode": settings.OPENCODE_API_KEY,
-        "openrouter": settings.OPENROUTER_API_KEY,
         "anthropic": settings.ANTHROPIC_API_KEY,
     }
 
@@ -426,16 +343,7 @@ async def main() -> int:
                 print(f"      (no models match --model for {provider})")
             for model_id in models:
                 upstream = config_service.upstream_model_for(model_id)
-                if provider == "opencode":
-                    ok, detail = await probe_opencode(client, keys[provider], upstream)
-                else:
-                    ok, detail = await probe_model(
-                        client,
-                        base_url=OPENROUTER_BASE_URL,
-                        api_key=keys[provider],
-                        model=upstream,
-                        provider_name=provider,
-                    )
+                ok, detail = await probe_opencode(client, keys[provider], upstream)
                 results[model_id] = ok
                 shown = (
                     f"{model_id} -> {upstream}" if upstream != model_id else model_id

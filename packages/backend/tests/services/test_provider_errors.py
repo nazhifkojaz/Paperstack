@@ -14,8 +14,8 @@ from app.services.provider_errors import own_key_error_message
 @pytest.mark.parametrize(
     "exc, expected",
     [
-        (LLMProviderError("openrouter", 401), "OpenRouter didn't accept your key"),
-        (LLMProviderError("openrouter", 402), "Your OpenRouter balance has run out"),
+        (LLMProviderError("opencode-go", 401), "OpenCode Go didn't accept your key"),
+        (LLMProviderError("opencode-go", 402), "Your OpenCode Go balance has run out"),
         (LLMProviderError("opencode-zen", 403), "Your OpenCode Zen key can't use"),
         (LLMRateLimitError("opencode-go"), "OpenCode Go is rate limiting your key"),
         (
@@ -26,7 +26,7 @@ from app.services.provider_errors import own_key_error_message
             ModelUnavailableError("opencode-zen", "old-model"),
             "OpenCode Zen doesn't serve old-model any more",
         ),
-        (LLMProviderError("openrouter", 500), "OpenRouter couldn't answer"),
+        (LLMProviderError("opencode-go", 500), "OpenCode Go couldn't answer"),
     ],
 )
 def test_an_own_key_failure_says_what_to_do(exc, expected):

@@ -6,8 +6,8 @@
  * only what changed. Picking a model from the other provider's group is the
  * provider move, carrying the old model over as the fallback; an id no list
  * has can still be typed; a refused model can't be picked until it's allowed
- * again; and new models are added from the same panel. There is no OpenRouter
- * section: users pick those from OpenRouter's own list.
+ * again; and new models are added from the same panel. What users
+ * pick on their own keys isn't here.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -73,7 +73,6 @@ function listed(id: string, extra: Partial<UpstreamModel> = {}): UpstreamModel {
         id,
         name: null,
         deprecated: false,
-        tools: null,
         format: null,
         unsupported: false,
         ...extra,
@@ -170,7 +169,7 @@ describe('AdminModelsPage table', () => {
 
         // One catalog: models on people's own keys aren't catalogued at all.
         expect(screen.getAllByRole('table')).toHaveLength(1)
-        expect(screen.getByText(/pick those from the provider’s own list/)).toBeInTheDocument()
+        expect(screen.getByText(/pick those from OpenCode’s own list/)).toBeInTheDocument()
     })
 
     it('flags a model OpenCode refused in every format', async () => {

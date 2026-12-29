@@ -6,14 +6,12 @@ vectors deterministically.
 """
 
 import json
-from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select
 
 from app.agent.tools_chat import build_chat_tool_registry
 from app.agent.tools import ToolContext, ToolRegistry
-from app.core.config import settings
 from app.db.models import Citation, PdfChunk, PdfCollection, UserUsageQuota
 from app.services.exceptions import EmbeddingError
 from app.services.quota_service import quota_service
@@ -91,11 +89,10 @@ class TestSearchPaper:
         )
 
         tool = build_chat_tool_registry().get("search_paper")
-        with patch.object(settings, "RERANKER_MODEL", None):
-            result = await tool.run(
-                {"query": "hybrid search retrieval"},
-                _pdf_ctx(test_user, db_session, pdf.id),
-            )
+        result = await tool.run(
+            {"query": "hybrid search retrieval"},
+            _pdf_ctx(test_user, db_session, pdf.id),
+        )
 
         assert result.ok
         assert len(result.chunks) >= 1
@@ -171,11 +168,10 @@ class TestSearchCollection:
         )
 
         tool = build_chat_tool_registry().get("search_collection")
-        with patch.object(settings, "RERANKER_MODEL", None):
-            result = await tool.run(
-                {"query": "transformer attention"},
-                _collection_ctx(test_user, db_session, collection.id),
-            )
+        result = await tool.run(
+            {"query": "transformer attention"},
+            _collection_ctx(test_user, db_session, collection.id),
+        )
 
         assert result.ok
         assert result.chunks

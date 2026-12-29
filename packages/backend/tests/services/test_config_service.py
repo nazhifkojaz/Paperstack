@@ -177,7 +177,7 @@ class TestProviderDefaults:
         # A pick on a user's own key always names its model. Asking for a
         # default there would quietly bill their key for a model they never
         # chose, so it is refused outright.
-        for source in ("openrouter", "opencode-go", "opencode-zen"):
+        for source in ("opencode-go", "opencode-zen"):
             with pytest.raises(ValueError):
                 config_service.default_model_for(source)
 
@@ -316,7 +316,7 @@ class TestUpstreamAliases:
     """The branded ids users pick vs. the ids the provider is actually sent."""
 
     async def test_fallback_catalog_maps_the_branded_ids(self, config_service):
-        assert config_service.upstream_model_for("paper-fast") == "deepseek-v4-flash"
+        assert config_service.upstream_model_for("paper-fast") == "deepseek-v4.1-flash"
         assert config_service.upstream_model_for("paper-balanced") == "deepseek-v4-pro"
         assert config_service.upstream_model_for("paper-smart") == "glm-5.3"
 
@@ -483,15 +483,15 @@ class TestTierQuotas:
         from app.core.config import settings
         from app.db.models import AppSetting
 
-        boot_value = settings.RERANKER_POOL_K
-        db_session.add(AppSetting(key="RERANKER_POOL_K", value=17))
+        boot_value = settings.RECOMMENDATIONS_MAX_BACKFILL
+        db_session.add(AppSetting(key="RECOMMENDATIONS_MAX_BACKFILL", value=17))
         await db_session.commit()
         await config_service.refresh(db_session)
-        assert settings.RERANKER_POOL_K == 17
+        assert settings.RECOMMENDATIONS_MAX_BACKFILL == 17
 
         config_service.restore_settings()
 
-        assert settings.RERANKER_POOL_K == boot_value
+        assert settings.RECOMMENDATIONS_MAX_BACKFILL == boot_value
 
     async def test_clearing_an_override_restores_the_env_value(
         self, config_service, db_session
@@ -518,12 +518,12 @@ class TestTierQuotas:
         from app.core.config import settings
         from app.db.models import AppSetting
 
-        boot_value = settings.RERANKER_POOL_K
-        db_session.add(AppSetting(key="RERANKER_POOL_K", value=999_999))
+        boot_value = settings.RECOMMENDATIONS_MAX_BACKFILL
+        db_session.add(AppSetting(key="RECOMMENDATIONS_MAX_BACKFILL", value=999_999))
         await db_session.commit()
         await config_service.refresh(db_session)
 
-        assert settings.RERANKER_POOL_K == boot_value
+        assert settings.RECOMMENDATIONS_MAX_BACKFILL == boot_value
 
     async def test_missing_row_returns_none_so_the_env_default_applies(
         self, config_service, db_session

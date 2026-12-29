@@ -39,7 +39,6 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # OpenCode Go (the subscription) and OpenCode Zen (pay-as-you-go) share one
 # account-wide key and differ only in base URL. Our own key is on Go.
 OPENCODE_BASE_URL = "https://opencode.ai/zen/go/v1"
@@ -372,7 +371,6 @@ def _make_error_checker(provider: str) -> Callable[[dict], None]:
     return _check
 
 
-_check_openrouter_error = _make_error_checker("openrouter")
 _check_opencode_error = _make_error_checker("opencode")
 _OPENCODE_ERROR_CHECKERS = {
     "opencode": _check_opencode_error,
@@ -392,6 +390,9 @@ def _opencode_error_type(body: str) -> tuple[str | None, str]:
     return err.get("type"), str(err.get("message") or "")
 
 
+_MODEL_GONE = ("Model is unavailable", "isn't included in OpenCode Go")
+
+
 def _provider_error(
     provider: str, status: int, body: str, model: str | None
 ) -> LLMProviderError:
@@ -399,15 +400,15 @@ def _provider_error(
 
     Two OpenCode 400s are not request bugs, and get their own types:
     ``ModelProtocolUnsupported`` (this model doesn't speak the format asked;
-    the dispatcher detects the one it does and retries) and ``Model is
-    unavailable`` (the model is gone). Either way another attempt could
+    the dispatcher detects the one it does and retries) and a model that is
+    gone, from OpenCode or from the Go plan. Either way another attempt could
     answer, which is what the dispatcher and the fallback ladder need to know.
     """
     if provider in _OPENCODE_BASE_URLS and status == 400 and model:
         kind, message = _opencode_error_type(body)
         if kind == "ModelProtocolUnsupported":
             return ModelUnsupportedError(provider, model, message or body[:200])
-        if "Model is unavailable" in message:
+        if any(words in message for words in _MODEL_GONE):
             return ModelUnavailableError(provider, model, message)
     return LLMProviderError(provider, status, body[:200])
 
@@ -447,15 +448,6 @@ def _parse_token_usage(usage: Any) -> TokenUsage | None:
         input_tokens=usage.get("prompt_tokens"),
         output_tokens=usage.get("completion_tokens"),
         cached_tokens=cached,
-    )
-
-
-def _default_reasoning_effort() -> str | None:
-    """Reasoning effort for OpenRouter calls; ignored by the OpenCode path."""
-    return (
-        settings.OPENROUTER_REASONING_EFFORT
-        if settings.OPENROUTER_REASONING_ENABLED
-        else None
     )
 
 
@@ -874,105 +866,6 @@ class LLMService:
         if on_response:
             on_response(data)
         return extract_fn(data)
-
-    async def call_openrouter(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        api_key: str,
-        model: str | None = None,
-        reasoning_effort: str | None = None,
-    ) -> str:
-        """Call OpenRouter API (OpenAI-compatible) and return text content.
-
-        When reasoning_effort is set (e.g. "medium"), OpenRouter will enable
-        extended reasoning/thinking on the model and include a reasoning trace
-        in the response. The trace is stored on self.last_reasoning_trace.
-
-        If a reasoning call times out (httpx timeout or Cloudflare 524),
-        the call is automatically retried without reasoning to avoid
-        blocking the pipeline on slow model responses.
-        """
-        model = _require_model("openrouter", model)
-        self.last_model = model
-        self.last_model_alias = None
-        self.last_provider = "openrouter"
-        logger.info(
-            "Calling OpenRouter %s (prompt: %d chars, reasoning: %s)",
-            model,
-            len(user_prompt),
-            reasoning_effort or "off",
-        )
-
-        json_body: dict[str, Any] = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": 0.2,
-        }
-        if reasoning_effort:
-            json_body["reasoning"] = {"effort": reasoning_effort}
-
-        def _on_response(data: dict) -> None:
-            reasoning = data["choices"][0]["message"].get("reasoning")
-            if reasoning:
-                self.last_reasoning_trace = reasoning
-                logger.debug("OpenRouter reasoning trace (%d chars)", len(reasoning))
-            else:
-                self.last_reasoning_trace = None
-
-        # Use a longer read timeout for reasoning calls to avoid
-        # httpx-side timeouts while the model is thinking
-        call_timeout = (
-            httpx.Timeout(
-                connect=10.0,
-                read=settings.OPENROUTER_REASONING_TIMEOUT_READ,
-                write=10.0,
-                pool=10.0,
-            )
-            if reasoning_effort
-            else None
-        )
-
-        try:
-            result = await self._call_provider(
-                url=f"{OPENROUTER_BASE_URL}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json_body=json_body,
-                extract_fn=lambda d: d["choices"][0]["message"]["content"],
-                provider_name="openrouter",
-                pre_check_fn=_check_openrouter_error,
-                on_response=_on_response,
-                timeout=call_timeout,
-            )
-            logger.info("OpenRouter responded successfully")
-            return result
-        except LLMProviderError as e:
-            if not reasoning_effort:
-                raise
-            if e.status_code not in (0, 400, 422, 524):
-                raise
-            logger.warning(
-                "OpenRouter reasoning call failed (status=%d), retrying without reasoning: %s",
-                e.status_code,
-                e,
-            )
-            self.last_reasoning_trace = None
-            del json_body["reasoning"]
-            result = await self._call_provider(
-                url=f"{OPENROUTER_BASE_URL}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json_body=json_body,
-                extract_fn=lambda d: d["choices"][0]["message"]["content"],
-                provider_name="openrouter",
-                pre_check_fn=_check_openrouter_error,
-            )
-            logger.info(
-                "OpenRouter responded successfully (fallback without reasoning)"
-            )
-            return result
 
     async def call_opencode(
         self,
@@ -1699,14 +1592,12 @@ class LLMService:
         user_prompt: str,
         api_key: str,
         model: str | None = None,
-        reasoning_effort: str | None = None,
         session_id: str | None = None,
     ) -> str:
         """Provider dispatch for non-streaming calls.
 
-        reasoning_effort only applies on the OpenRouter path. OpenCode calls
-        retry once on settings.OPENCODE_FALLBACK_MODEL when rate-limited,
-        timed out, or 5xxed.
+        Calls on our key retry once on settings.OPENCODE_FALLBACK_MODEL when
+        rate-limited, timed out, or 5xxed.
 
         ``provider == "opencode"`` is the in-house key path, not the wire: an
         alias whose catalog row says 'anthropic' is served by Claude, and any
@@ -1715,14 +1606,6 @@ class LLMService:
         OpenCode ladder. Users always get an answer; the log says why.
         """
         self._reset_last_call()
-        if provider == "openrouter":
-            return await self.call_openrouter(
-                system_prompt,
-                user_prompt,
-                api_key,
-                model=_require_model(provider, model),
-                reasoning_effort=reasoning_effort,
-            )
         if provider in BYOK_OPENCODE_PROVIDERS:
             # A user's own key, with the model they picked: no alias, no Claude
             # hop, no fallback. Failures are theirs to see.
@@ -1794,9 +1677,7 @@ class LLMService:
     ) -> ToolCallResponse:
         """One non-streaming OpenAI-compatible chat/completions call with tools.
 
-        Both providers speak the same protocol, so one request builder covers
-        them; only the endpoint and the error pre-check differ. Usage lands in
-        ``self.last_usage`` via ``_call_provider`` as usual.
+        Usage lands in ``self.last_usage`` via ``_call_provider`` as usual.
 
         ``model`` is the upstream id to send; ``model_alias`` is the branded
         catalog id it came from, when there was one. Callers resolve the pair
@@ -1807,11 +1688,7 @@ class LLMService:
         self.last_provider = provider_name
         message = await self._call_provider(
             url=url,
-            headers=(
-                _opencode_headers(api_key, session_id)
-                if provider_name in _OPENCODE_BASE_URLS
-                else {"Authorization": f"Bearer {api_key}"}
-            ),
+            headers=_opencode_headers(api_key, session_id),
             json_body={
                 "model": model,
                 "messages": [
@@ -1826,11 +1703,7 @@ class LLMService:
             },
             extract_fn=lambda d: d["choices"][0]["message"],
             provider_name=provider_name,
-            pre_check_fn=(
-                _check_openrouter_error
-                if provider_name == "openrouter"
-                else _OPENCODE_ERROR_CHECKERS[provider_name]
-            ),
+            pre_check_fn=_OPENCODE_ERROR_CHECKERS[provider_name],
         )
         return _parse_tool_call_response(message)
 
@@ -1855,16 +1728,6 @@ class LLMService:
         Claude again with them intact.
         """
         self._reset_last_call()
-        if provider == "openrouter":
-            return await self._call_chat_with_tools(
-                url=f"{OPENROUTER_BASE_URL}/chat/completions",
-                provider_name="openrouter",
-                system_prompt=system_prompt,
-                messages=messages,
-                tools=tools,
-                api_key=api_key,
-                model=_require_model(provider, model),
-            )
         if provider in BYOK_OPENCODE_PROVIDERS:
             return await self._opencode_tool_round(
                 provider,
@@ -1968,33 +1831,6 @@ class LLMService:
                     except (KeyError, IndexError):
                         continue
 
-    async def stream_openrouter(
-        self,
-        system_prompt: str,
-        messages: list[ChatMessageDict],
-        api_key: str,
-        model: str | None = None,
-    ) -> AsyncIterator[str]:
-        """Stream tokens from OpenRouter (OpenAI-compatible SSE)."""
-        model = _require_model("openrouter", model)
-        self.last_model = model
-        self.last_model_alias = None
-        self.last_provider = "openrouter"
-        async for token in self._stream_openai_compatible(
-            url=f"{OPENROUTER_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            payload={
-                "model": model,
-                "messages": [{"role": "system", "content": system_prompt}]
-                + anthropic_adapter.strip_private_keys(messages),
-                "temperature": 0.3,
-                "stream": True,
-                "stream_options": {"include_usage": True},
-            },
-            provider_name="openrouter",
-        ):
-            yield token
-
     def stream_opencode(
         self,
         system_prompt: str,
@@ -2038,15 +1874,6 @@ class LLMService:
         fallback, and from there into the OpenCode ladder.
         """
         self._reset_last_call()
-        if provider == "openrouter":
-            async for token in self.stream_openrouter(
-                system_prompt,
-                messages,
-                api_key,
-                model=_require_model(provider, model),
-            ):
-                yield token
-            return
         if provider in BYOK_OPENCODE_PROVIDERS:
             async for token in self._stream_opencode_at(
                 provider,
@@ -2179,7 +2006,6 @@ CRITICAL:
             user_prompt,
             api_key,
             model=model,
-            reasoning_effort=_default_reasoning_effort(),
         )
 
         return _parse_highlights_json(raw)
@@ -2236,7 +2062,6 @@ CRITICAL:
             user_prompt,
             api_key,
             model=model,
-            reasoning_effort=_default_reasoning_effort(),
         )
         return _parse_queries_json(raw, categories)
 
@@ -2282,7 +2107,6 @@ CRITICAL:
             user_prompt,
             api_key,
             model=model,
-            reasoning_effort=_default_reasoning_effort(),
         )
         return _parse_summary_json(raw)
 
@@ -2335,7 +2159,6 @@ CRITICAL:
             user_prompt,
             api_key,
             model=model,
-            reasoning_effort=_default_reasoning_effort(),
         )
 
     async def generate_collection_synthesis(

@@ -35,7 +35,7 @@ TOO_FEW_SUMMARIES = "Generate summaries for at least 2 papers first."
 MAX_BUNDLE_PAPERS = 20
 _MAX_BLOCK_CHARS = 1200
 
-# One-shot retry for transient LLM transport errors (a single OpenRouter blip
+# One-shot retry for transient LLM transport errors (a single provider blip
 # shouldn't cost the user a manual re-trigger + quota). Only transport errors
 # are retried — parse failures (ValueError) fall straight through to _mark_failed.
 _INSIGHT_LLM_ATTEMPTS = 2

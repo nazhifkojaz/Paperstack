@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from time import perf_counter
-from typing import Any, Optional
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -113,15 +113,13 @@ class ExplainService:
         user_prompt: str,
         model: Optional[str] = None,
     ) -> str:
-        kwargs: dict[str, Any] = {
-            "system_prompt": system_prompt,
-            "user_prompt": user_prompt,
-            "api_key": api_key,
-            "model": model,
-        }
-        if settings.OPENROUTER_REASONING_ENABLED:
-            kwargs["reasoning_effort"] = settings.OPENROUTER_REASONING_EFFORT
-        return await self._llm_service.call_llm(provider, **kwargs)
+        return await self._llm_service.call_llm(
+            provider,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            api_key=api_key,
+            model=model,
+        )
 
     async def _record_usage(
         self,

@@ -112,24 +112,6 @@ _SPECS: tuple[SettingSpec, ...] = (
         minimum=0.0,
         maximum=1.0,
     ),
-    # --- Reranker ---
-    SettingSpec(
-        "RERANKER_POOL_K",
-        "int",
-        "Reranker pool size",
-        "Candidates pulled before reranking. Voyage bills per token, so cost "
-        "scales with this value.",
-        minimum=1,
-        maximum=200,
-    ),
-    SettingSpec(
-        "COLLECTION_RERANK_PER_PDF_CAP",
-        "int",
-        "Per-PDF rerank cap",
-        "Max pool candidates one paper may contribute in collection chat.",
-        minimum=1,
-        maximum=50,
-    ),
     # --- Collection analysis ---
     SettingSpec(
         "DUPLICATE_SIMILARITY_THRESHOLD",
@@ -214,19 +196,6 @@ _SPECS: tuple[SettingSpec, ...] = (
         maximum=200,
     ),
     # --- Reasoning ---
-    SettingSpec(
-        "OPENROUTER_REASONING_ENABLED",
-        "bool",
-        "Reasoning enabled",
-        "Enable extended reasoning on OpenRouter calls.",
-    ),
-    SettingSpec(
-        "OPENROUTER_REASONING_EFFORT",
-        "str",
-        "Reasoning effort",
-        "Reasoning depth for OpenRouter calls.",
-        choices=("low", "medium", "high"),
-    ),
     SettingSpec(
         "ANTHROPIC_EFFORT",
         "str",

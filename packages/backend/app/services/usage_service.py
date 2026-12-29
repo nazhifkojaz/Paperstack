@@ -112,7 +112,7 @@ async def charge_and_record(
     recording usage it never charges for — the failure mode that let the agent
     loop run a whole multi-call turn on a single quota unit.
 
-    **BYOK is fully exempt.** A user spending their own OpenRouter key is
+    **BYOK is fully exempt.** A user spending their own key is
     neither gated nor charged, so only ``key_mode == "app"`` reaches the
     deduction — literally, not ``(key_mode or "app")``: a caller that could
     not say which key paid for the call has not established that ours did.

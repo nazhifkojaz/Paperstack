@@ -139,113 +139,6 @@ class TestPreparePdfContext:
         assert result.training_chunks_payload[0]["retrieval_score"] == 0.82
         assert result.training_chunks_payload[0]["content"] == "chunk text"
 
-    async def test_prepare_pdf_context_uses_rerank_when_enabled(
-        self, orchestrator, mock_user, mock_db, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "app.core.config.settings.RERANKER_MODEL", "cohere/rerank-v3.5"
-        )
-        pdf_id = uuid.uuid4()
-        pdf_row = MagicMock()
-        pdf_row.title = "Test Paper"
-        pdf_row.id = pdf_id
-
-        scalar_result = MagicMock()
-        scalar_result.scalar_one_or_none = MagicMock(return_value=pdf_row)
-        mock_db.execute = AsyncMock(return_value=scalar_result)
-
-        rerank_chunk = MagicMock()
-        rerank_chunk.page_number = 3
-        rerank_chunk.end_page_number = None
-        rerank_chunk.content = "reranked text"
-        rerank_chunk.section_title = None
-        rerank_chunk.section_level = None
-        rerank_chunk.chunk_id = str(uuid.uuid4())
-        rerank_chunk.score = 0.95
-
-        with (
-            patch(
-                "app.services.reranker_service.get_reranker",
-                return_value=MagicMock(pool_k=50),
-            ) as mock_get,
-            patch(
-                "app.services.reranker_service.retrieve_with_rerank",
-                new_callable=AsyncMock,
-                return_value=[rerank_chunk],
-            ) as mock_rerank,
-            patch(
-                "app.services.chat_orchestrator.vector_search_service.search_pdf",
-                new_callable=AsyncMock,
-            ) as mock_search,
-        ):
-            result = await orchestrator.prepare_context(
-                query="test query",
-                pdf_id=pdf_id,
-                collection_id=None,
-                user=mock_user,
-                db=mock_db,
-            )
-
-        assert mock_get.called
-        assert mock_rerank.called
-        assert not mock_search.called  # rerank path taken, plain search skipped
-        assert len(result.top_chunks) == 1
-        assert result.top_chunks[0].content == "reranked text"
-
-    async def test_prepare_pdf_context_rerank_failure_falls_back(
-        self, orchestrator, mock_user, mock_db, monkeypatch
-    ):
-        from app.services.exceptions import RerankError
-
-        monkeypatch.setattr(
-            "app.core.config.settings.RERANKER_MODEL", "cohere/rerank-v3.5"
-        )
-        pdf_id = uuid.uuid4()
-        pdf_row = MagicMock()
-        pdf_row.title = "Test Paper"
-        pdf_row.id = pdf_id
-
-        scalar_result = MagicMock()
-        scalar_result.scalar_one_or_none = MagicMock(return_value=pdf_row)
-        mock_db.execute = AsyncMock(return_value=scalar_result)
-
-        fallback_chunk = MagicMock()
-        fallback_chunk.page_number = 1
-        fallback_chunk.end_page_number = None
-        fallback_chunk.content = "fallback chunk"
-        fallback_chunk.section_title = None
-        fallback_chunk.section_level = None
-        fallback_chunk.chunk_id = str(uuid.uuid4())
-        fallback_chunk.score = 0.5
-
-        with (
-            patch(
-                "app.services.reranker_service.get_reranker",
-                return_value=MagicMock(pool_k=50),
-            ),
-            patch(
-                "app.services.reranker_service.retrieve_with_rerank",
-                new_callable=AsyncMock,
-                side_effect=RerankError("boom"),
-            ),
-            patch(
-                "app.services.chat_orchestrator.vector_search_service.search_pdf",
-                new_callable=AsyncMock,
-                return_value=[fallback_chunk],
-            ) as mock_search,
-        ):
-            result = await orchestrator.prepare_context(
-                query="test query",
-                pdf_id=pdf_id,
-                collection_id=None,
-                user=mock_user,
-                db=mock_db,
-            )
-
-        assert mock_search.called  # fell back to plain hybrid retrieval
-        assert len(result.top_chunks) == 1
-        assert result.top_chunks[0].content == "fallback chunk"
-
     async def test_prepare_pdf_context_pdf_not_found(
         self, orchestrator, mock_user, mock_db
     ):
@@ -415,165 +308,6 @@ class TestPrepareCollectionContext:
                     db=mock_db,
                 )
 
-    async def test_prepare_collection_context_uses_rerank_when_enabled(
-        self, orchestrator, mock_user, mock_db, monkeypatch
-    ):
-        monkeypatch.setattr(
-            "app.core.config.settings.RERANKER_MODEL", "cohere/rerank-v3.5"
-        )
-        collection_id = uuid.uuid4()
-
-        rerank_chunk = MagicMock()
-        rerank_chunk.pdf_id = str(uuid.uuid4())
-        rerank_chunk.pdf_title = "Reranked Paper"
-        rerank_chunk.page_number = 1
-        rerank_chunk.end_page_number = None
-        rerank_chunk.content = "reranked collection text"
-        rerank_chunk.section_title = None
-        rerank_chunk.section_level = None
-        rerank_chunk.chunk_id = str(uuid.uuid4())
-        rerank_chunk.score = 0.95
-
-        # Citation fetch mock.
-        cite_scalar_result = MagicMock()
-        cite_scalar_result.scalars = MagicMock()
-        cite_scalar_result.scalars.return_value.all = MagicMock(return_value=[])
-        mock_db.execute = AsyncMock(return_value=cite_scalar_result)
-
-        with (
-            patch(
-                "app.services.reranker_service.get_reranker",
-                return_value=MagicMock(pool_k=50),
-            ) as mock_get,
-            patch(
-                "app.services.reranker_service.retrieve_collection_with_rerank",
-                new_callable=AsyncMock,
-                return_value=[rerank_chunk],
-            ) as mock_rerank,
-            patch(
-                "app.services.chat_orchestrator.vector_search_service.search_collection",
-                new_callable=AsyncMock,
-            ) as mock_search,
-        ):
-            result = await orchestrator.prepare_context(
-                query="test query",
-                pdf_id=None,
-                collection_id=collection_id,
-                user=mock_user,
-                db=mock_db,
-            )
-
-        assert mock_get.called
-        assert mock_rerank.called
-        assert not mock_search.called  # rerank path taken, plain search skipped
-        assert len(result.top_chunks) == 1
-        assert result.top_chunks[0].content == "reranked collection text"
-
-    async def test_prepare_collection_context_rerank_failure_falls_back(
-        self, orchestrator, mock_user, mock_db, monkeypatch
-    ):
-        from app.services.exceptions import RerankError
-
-        monkeypatch.setattr(
-            "app.core.config.settings.RERANKER_MODEL", "cohere/rerank-v3.5"
-        )
-        collection_id = uuid.uuid4()
-
-        fallback_chunk = MagicMock()
-        fallback_chunk.pdf_id = str(uuid.uuid4())
-        fallback_chunk.pdf_title = "Fallback Paper"
-        fallback_chunk.page_number = 2
-        fallback_chunk.end_page_number = None
-        fallback_chunk.content = "fallback chunk"
-        fallback_chunk.section_title = None
-        fallback_chunk.section_level = None
-        fallback_chunk.chunk_id = str(uuid.uuid4())
-        fallback_chunk.score = 0.5
-
-        cite_scalar_result = MagicMock()
-        cite_scalar_result.scalars = MagicMock()
-        cite_scalar_result.scalars.return_value.all = MagicMock(return_value=[])
-        mock_db.execute = AsyncMock(return_value=cite_scalar_result)
-
-        with (
-            patch(
-                "app.services.reranker_service.get_reranker",
-                return_value=MagicMock(pool_k=50),
-            ),
-            patch(
-                "app.services.reranker_service.retrieve_collection_with_rerank",
-                new_callable=AsyncMock,
-                side_effect=RerankError("boom"),
-            ),
-            patch(
-                "app.services.chat_orchestrator.vector_search_service.search_collection",
-                new_callable=AsyncMock,
-                return_value=[fallback_chunk],
-            ) as mock_search,
-        ):
-            result = await orchestrator.prepare_context(
-                query="test query",
-                pdf_id=None,
-                collection_id=collection_id,
-                user=mock_user,
-                db=mock_db,
-            )
-
-        assert mock_search.called  # fell back to plain hybrid retrieval
-        assert len(result.top_chunks) == 1
-        assert result.top_chunks[0].content == "fallback chunk"
-
-    async def test_prepare_collection_context_reranker_none_uses_plain_search(
-        self, orchestrator, mock_user, mock_db, monkeypatch
-    ):
-        # RERANKER_MODEL set but get_reranker() returns None (e.g. no key) —
-        # plain search_collection must run.
-        monkeypatch.setattr(
-            "app.core.config.settings.RERANKER_MODEL", "cohere/rerank-v3.5"
-        )
-        collection_id = uuid.uuid4()
-
-        chunk = MagicMock()
-        chunk.pdf_id = str(uuid.uuid4())
-        chunk.pdf_title = "Plain Paper"
-        chunk.page_number = 1
-        chunk.end_page_number = None
-        chunk.content = "plain chunk"
-        chunk.section_title = None
-        chunk.section_level = None
-        chunk.chunk_id = str(uuid.uuid4())
-        chunk.score = 0.7
-
-        cite_scalar_result = MagicMock()
-        cite_scalar_result.scalars = MagicMock()
-        cite_scalar_result.scalars.return_value.all = MagicMock(return_value=[])
-        mock_db.execute = AsyncMock(return_value=cite_scalar_result)
-
-        with (
-            patch("app.services.reranker_service.get_reranker", return_value=None),
-            patch(
-                "app.services.reranker_service.retrieve_collection_with_rerank",
-                new_callable=AsyncMock,
-            ) as mock_rerank,
-            patch(
-                "app.services.chat_orchestrator.vector_search_service.search_collection",
-                new_callable=AsyncMock,
-                return_value=[chunk],
-            ) as mock_search,
-        ):
-            result = await orchestrator.prepare_context(
-                query="test query",
-                pdf_id=None,
-                collection_id=collection_id,
-                user=mock_user,
-                db=mock_db,
-            )
-
-        assert not mock_rerank.called
-        assert mock_search.called
-        assert len(result.top_chunks) == 1
-        assert result.top_chunks[0].content == "plain chunk"
-
 
 # ---------------------------------------------------------------------------
 # build_messages
@@ -716,7 +450,7 @@ class TestStreamAndSave:
             prompt_context="context",
             system_prompt="system",
             prompt_messages=[{"role": "user", "content": "hi"}],
-            llm_provider="openrouter",
+            llm_provider="opencode-go",
             llm_model="test-model",
             generation_config={},
             training_eligible=True,
@@ -735,7 +469,7 @@ class TestStreamAndSave:
         async for event in orchestrator.stream_and_save(
             system_prompt="system",
             messages=[{"role": "user", "content": "hi"}],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             conversation_id=conversation_id,
@@ -771,7 +505,7 @@ class TestStreamAndSave:
         async for event in orchestrator.stream_and_save(
             system_prompt="system",
             messages=[{"role": "user", "content": "hi"}],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model="test-model",
             conversation_id=conversation_id,
@@ -809,7 +543,7 @@ class TestStreamAndSave:
         async for event in orchestrator.stream_and_save(
             system_prompt="system",
             messages=[{"role": "user", "content": "hi"}],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model="test-model",
             conversation_id=conversation_id,
@@ -824,7 +558,7 @@ class TestStreamAndSave:
 
     async def test_stream_and_save_rate_limit(self, orchestrator, mock_chat, mock_db):
         async def mock_stream(*args, **kwargs):
-            raise LLMRateLimitError("openrouter")
+            raise LLMRateLimitError("opencode-go")
             yield
 
         mock_chat.stream_reply = mock_stream
@@ -833,7 +567,7 @@ class TestStreamAndSave:
         async for event in orchestrator.stream_and_save(
             system_prompt="system",
             messages=[{"role": "user", "content": "hi"}],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             conversation_id=uuid.uuid4(),
@@ -873,7 +607,7 @@ class TestStreamAndSave:
             async for event in orchestrator.stream_and_save(
                 system_prompt="system",
                 messages=[{"role": "user", "content": "hi"}],
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="test-key",
                 model=None,
                 conversation_id=uuid.uuid4(),
@@ -900,7 +634,7 @@ class TestStreamAndSave:
         async for event in orchestrator.stream_and_save(
             system_prompt="system",
             messages=[{"role": "user", "content": "hi"}],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             model=None,
             conversation_id=uuid.uuid4(),

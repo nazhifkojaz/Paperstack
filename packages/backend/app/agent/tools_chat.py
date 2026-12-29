@@ -15,7 +15,6 @@ import logging
 from sqlalchemy import select
 
 from app.agent.tools import ToolContext, ToolRegistry, ToolResult, error_result
-from app.core.config import settings
 from app.db.models import Citation, Pdf, PdfChunk, PdfCollection
 
 logger = logging.getLogger(__name__)
@@ -91,22 +90,6 @@ def _chunks_result(
     )
 
 
-async def _search_with_rerank(search_fn, query: str, query_vector: list, top_k: int):
-    """Two-stage retrieval when a reranker is configured, mirroring the
-    one-shot orchestrator path; plain hybrid otherwise. Rerank blips degrade
-    to hybrid rather than failing the tool."""
-    if settings.RERANKER_MODEL:
-        from app.services.reranker_service import get_reranker, RerankError
-
-        reranker = get_reranker()
-        if reranker is not None:
-            try:
-                return await search_fn(query, query_vector, top_k, reranker)
-            except RerankError:
-                logger.warning("Agent tool rerank failed; falling back to hybrid")
-    return None
-
-
 class SearchPaperTool:
     name = "search_paper"
     description = (
@@ -148,33 +131,14 @@ class SearchPaperTool:
 
         from app.services.vector_search_service import vector_search_service
 
-        async def _reranked(q: str, qv: list, k: int, reranker):
-            from app.services.reranker_service import retrieve_with_rerank
-
-            return await retrieve_with_rerank(
-                vector_search_service,
-                reranker,
-                q,
-                qv,
-                ctx.pdf_id,
-                ctx.user.id,
-                k,
-                ctx.db,
-            )
-
-        results = await _search_with_rerank(_reranked, query, query_vector, top_k)
-        # ``not results`` (rather than ``is None``) also covers an empty
-        # result from a *successful* rerank — same fallback rule as the
-        # one-shot orchestrator path.
-        if not results:
-            results = await vector_search_service.search_pdf(
-                query_vector=query_vector,
-                pdf_id=ctx.pdf_id,
-                user_id=ctx.user.id,
-                top_k=top_k,
-                db=ctx.db,
-                query_text=query,
-            )
+        results = await vector_search_service.search_pdf(
+            query_vector=query_vector,
+            pdf_id=ctx.pdf_id,
+            user_id=ctx.user.id,
+            top_k=top_k,
+            db=ctx.db,
+            query_text=query,
+        )
         chunks = [_chunk_payload(r) for r in results]
         return _chunks_result(chunks, _pages_summary(chunks))
 
@@ -220,33 +184,14 @@ class SearchCollectionTool:
 
         from app.services.vector_search_service import vector_search_service
 
-        async def _reranked(q: str, qv: list, k: int, reranker):
-            from app.services.reranker_service import retrieve_collection_with_rerank
-
-            return await retrieve_collection_with_rerank(
-                vector_search_service,
-                reranker,
-                q,
-                qv,
-                ctx.collection_id,
-                ctx.user.id,
-                k,
-                ctx.db,
-            )
-
-        results = await _search_with_rerank(_reranked, query, query_vector, top_k)
-        # ``not results`` (rather than ``is None``) also covers an empty
-        # result from a *successful* rerank — same fallback rule as the
-        # one-shot orchestrator path.
-        if not results:
-            results = await vector_search_service.search_collection(
-                query_vector=query_vector,
-                collection_id=ctx.collection_id,
-                user_id=ctx.user.id,
-                top_k=top_k,
-                db=ctx.db,
-                query_text=query,
-            )
+        results = await vector_search_service.search_collection(
+            query_vector=query_vector,
+            collection_id=ctx.collection_id,
+            user_id=ctx.user.id,
+            top_k=top_k,
+            db=ctx.db,
+            query_text=query,
+        )
         chunks = [_chunk_payload(r) for r in results]
         return _chunks_result(chunks, _pages_summary(chunks))
 

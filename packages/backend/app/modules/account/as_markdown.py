@@ -33,8 +33,8 @@ library.json     All of this in one file, for programs. It also has the place of
 The .md files are plain text. Any text editor opens them, and Markdown editors show
 them with headings.
 
-Not in here: your keys for OpenRouter and OpenCode, and the record of your calls to
-models (when, which model, how much text).
+Not in here: your OpenCode key, and the record of your calls to models (when, which
+model, how much text).
 """
 
 

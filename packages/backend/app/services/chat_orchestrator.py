@@ -14,7 +14,6 @@ from time import perf_counter
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Optional
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,7 +47,6 @@ from app.services.exceptions import (
     IndexingError,
     LLMRateLimitError,
     QuotaExhaustedError,
-    RerankError,
 )
 from app.services.indexing_service import (
     REQUEST_WAIT_SECONDS,
@@ -65,7 +63,6 @@ from app.services.training_log_service import (
     training_log_service,
 )
 from app.services.provider_errors import own_key_error_message
-from app.services.upstream_models_service import tools_flag
 from app.services.usage_service import charge_and_record
 from app.services.vector_search_service import vector_search_service
 
@@ -207,43 +204,14 @@ class ChatOrchestrator:
             await db.commit()
             raise
 
-        # Two-stage retrieval (hybrid pool → cross-encoder rerank) when enabled.
-        # Falls back to plain hybrid retrieval on any rerank failure so a
-        # Cohere/OpenRouter blip never breaks chat.
-        top_chunks: list | None = None
-        if settings.RERANKER_MODEL:
-            from app.services.reranker_service import get_reranker, retrieve_with_rerank
-
-            reranker = get_reranker()
-            if reranker is not None:
-                try:
-                    top_chunks = await retrieve_with_rerank(
-                        vector_search_service,
-                        reranker,
-                        query_text,
-                        query_vector,
-                        pdf_id,
-                        user.id,
-                        settings.CHAT_TOP_K_SINGLE_PDF,
-                        db,
-                    )
-                except RerankError:
-                    logger.warning(
-                        "Rerank failed for pdf %s; falling back to hybrid retrieval",
-                        pdf_id,
-                    )
-        # ``not top_chunks`` (rather than ``is None``) also covers an empty
-        # result returned by a *successful* rerank (e.g. an empty candidate
-        # pool) — give plain hybrid retrieval a chance before serving no context.
-        if not top_chunks:
-            top_chunks = await vector_search_service.search_pdf(
-                query_vector=query_vector,
-                pdf_id=pdf_id,
-                user_id=user.id,
-                top_k=settings.CHAT_TOP_K_SINGLE_PDF,
-                db=db,
-                query_text=query_text,
-            )
+        top_chunks = await vector_search_service.search_pdf(
+            query_vector=query_vector,
+            pdf_id=pdf_id,
+            user_id=user.id,
+            top_k=settings.CHAT_TOP_K_SINGLE_PDF,
+            db=db,
+            query_text=query_text,
+        )
         context_input = [
             {
                 "chunk_id": c.chunk_id,
@@ -297,44 +265,14 @@ class ChatOrchestrator:
         if collection_id is None:
             raise ValueError("Conversation has neither pdf_id nor collection_id.")
 
-        # Two-stage retrieval (hybrid pool → cross-encoder rerank) when enabled.
-        # Falls back to plain hybrid retrieval on any rerank failure so a
-        # Cohere/OpenRouter blip never breaks collection chat. Mirrors the
-        # single-PDF path (_prepare_pdf_context).
-        top_chunks: list | None = None
-        if settings.RERANKER_MODEL:
-            from app.services.reranker_service import (
-                get_reranker,
-                retrieve_collection_with_rerank,
-            )
-
-            reranker = get_reranker()
-            if reranker is not None:
-                try:
-                    top_chunks = await retrieve_collection_with_rerank(
-                        vector_search_service,
-                        reranker,
-                        query_text,
-                        query_vector,
-                        collection_id,
-                        user.id,
-                        settings.CHAT_TOP_K_COLLECTION,
-                        db,
-                    )
-                except RerankError:
-                    logger.warning(
-                        "Rerank failed for collection %s; falling back to hybrid retrieval",
-                        collection_id,
-                    )
-        if not top_chunks:
-            top_chunks = await vector_search_service.search_collection(
-                query_vector=query_vector,
-                collection_id=collection_id,
-                user_id=user.id,
-                top_k=settings.CHAT_TOP_K_COLLECTION,
-                db=db,
-                query_text=query_text,
-            )
+        top_chunks = await vector_search_service.search_collection(
+            query_vector=query_vector,
+            collection_id=collection_id,
+            user_id=user.id,
+            top_k=settings.CHAT_TOP_K_COLLECTION,
+            db=db,
+            query_text=query_text,
+        )
         if not top_chunks:
             raise ValueError("No indexed PDFs found in this collection.")
 
@@ -485,7 +423,7 @@ class ChatOrchestrator:
                     "retrieval_rank": retrieval_rank,
                     # None, not 0.0: page reads are never scored against the
                     # query, and recording them as zero-relevance would be as
-                    # wrong for a downstream reranker as recording them as 1.0.
+                    # wrong for a score as recording them as 1.0.
                     "retrieval_score": (
                         float(chunk.score)
                         if getattr(chunk, "score", None) is not None
@@ -781,16 +719,15 @@ class ChatOrchestrator:
         *,
         provider: str,
         model: str | None,
-        http_client: httpx.AsyncClient | None = None,
     ) -> bool:
         """Per-request mode selection: native agent loop vs one-shot RAG.
 
         The loop sends tools, so it runs only where someone vouches for them:
 
         * our models: the catalog's supports_tools, set from the smoke script;
-        * a user's OpenRouter model: OpenRouter's own list says it takes tools;
         * a user's OpenCode model: one of our models is served by the same
-          upstream id with tools on. OpenCode's list says nothing about tools.
+          upstream id with tools on. OpenCode's list says every model takes
+          tools, so it isn't asked.
 
         Anything else gets one-shot RAG. A loop that fails anyway falls back to
         one-shot (stream_agent_reply), so an optimistic flag costs a retry,
@@ -806,13 +743,7 @@ class ChatOrchestrator:
             return config_service.model_supports_tools(
                 model or default_model_for(provider)
             )
-        if not model:
-            return False
-        if provider == "openrouter":
-            if http_client is None:
-                return False
-            return await tools_flag("openrouter", model, http_client) is True
-        if provider in ("opencode-go", "opencode-zen"):
+        if model and provider in ("opencode-go", "opencode-zen"):
             return config_service.upstream_supports_tools(model)
         return False
 

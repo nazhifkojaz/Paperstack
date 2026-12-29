@@ -160,7 +160,7 @@ async def list_models(
 @limiter.limit(settings.RATE_LIMIT_ADMIN)
 async def list_upstream(
     request: Request,
-    provider: Literal["opencode", "opencode-zen", "anthropic", "openrouter"],
+    provider: Literal["opencode", "opencode-zen", "anthropic"],
     # Before the client, so a non-admin is refused before anything else runs.
     _: User = Depends(require_admin),
     http_client: httpx.AsyncClient = Depends(get_llm_http_client),
@@ -180,7 +180,6 @@ async def list_upstream(
                 id=m.id,
                 name=m.name,
                 deprecated=m.deprecated,
-                tools=m.tools,
                 format=learned.get(m.id),
                 unsupported=model_formats.is_unsupported(source, m.id)
                 if source

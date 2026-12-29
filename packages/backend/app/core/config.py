@@ -105,17 +105,15 @@ class Settings(BaseSettings):
     RATE_LIMIT_PROFILE_SETUP: str = "10/minute"
     RATE_LIMIT_PROFILE_UPDATE: str = "20/minute"
 
-    # LLM Providers (in-house keys). OpenCode Go serves free-tier chat
-    # completions; OpenRouter remains for BYOK, embeddings, rerank, and the
-    # free-tier fallback default for BYOK users without a model preference.
-    OPENROUTER_API_KEY: str | None = None
+    # Our key for OpenCode Go, which serves the Paperstack models and the
+    # embeddings that search runs on.
     OPENCODE_API_KEY: str | None = None
     # OpenCode model retried once when the primary Go model is rate-limited,
     # times out, or 5xxes. It bills against the same Go plan, so it covers a
-    # model outage but not the plan's dollar cap running out. (The old target,
-    # the free ox-alpha-free, left OpenCode's list and now 400s.) None
-    # disables the fallback.
-    OPENCODE_FALLBACK_MODEL: str | None = "deepseek-v4.1-flash"
+    # model outage but not the plan's dollar cap running out. It has to be
+    # another model than the Paper* ones use, or they have nothing to fall back
+    # on. None disables the fallback.
+    OPENCODE_FALLBACK_MODEL: str | None = "glm-5.3-flash"
     # Claude, funded by the Max plan's monthly API credits. Serves any app-key
     # catalog row whose provider is 'anthropic'; unset, those rows fall back to
     # their OpenCode model. The spend ceiling is the Console workspace limit,
@@ -151,8 +149,6 @@ class Settings(BaseSettings):
     RATE_LIMIT_REINDEX: str = "5/minute"
     RATE_LIMIT_EXPORT: str = "5/hour"
 
-    # Embedding — server key reused from OPENROUTER_API_KEY
-
     # Daily credit budget for users on the in-house key, in whole credits.
     # One credit buys 1,000 weighted tokens, where the weight is the model's
     # credit_multiplier — so the same budget stretches three times further on
@@ -160,7 +156,7 @@ class Settings(BaseSettings):
     #
     # These are the code-level fallback: the tier_quotas table wins whenever it
     # has a `daily_credits` row, and /admin -> Tiers edits that table. Users on
-    # their own OpenRouter key are never charged and never gated, on any tier.
+    # their own key are never charged and never gated, on any tier.
     QUOTA_CREDITS_DAILY: int = 200
     QUOTA_PAID_CREDITS_DAILY: int = 2000
 
@@ -191,13 +187,6 @@ class Settings(BaseSettings):
     # Per-node top-k cap on shared-reference edges (mirrors the semantic top-k;
     # `cites` edges stay uncapped — they are factual and sparse).
     GRAPH_SHARED_TOP_K: int = 5
-
-    # OpenRouter reasoning (thinking) mode
-    OPENROUTER_REASONING_ENABLED: bool = True
-    OPENROUTER_REASONING_EFFORT: str = "medium"  # "low" | "medium" | "high"
-    OPENROUTER_REASONING_TIMEOUT_READ: float = (
-        180.0  # Longer timeout for reasoning calls
-    )
 
     # Chat rate limits
     RATE_LIMIT_CHAT_CONVERSATIONS: str = "30/minute"
@@ -235,34 +224,6 @@ class Settings(BaseSettings):
     # Hybrid search weights
     HYBRID_SEMANTIC_WEIGHT: float = 0.7
     HYBRID_KEYWORD_WEIGHT: float = 0.3
-
-    # Cross-encoder reranker (second retrieval stage). Retrieval pulls a
-    # RERANKER_POOL_K candidate pool via hybrid search and re-orders it before
-    # truncating to top_k. Set RERANKER_MODEL to None to disable entirely
-    # (behaviour identical to the pre-reranker path).
-    #
-    # RERANKER_BACKEND selects the implementation: "openrouter" calls OpenRouter
-    # /v1/rerank (no extra deps); "local" loads a HuggingFace cross-encoder via
-    # torch + sentence-transformers (lazy, e.g. "BAAI/bge-reranker-v2-m3").
-    #
-    # Default is voyageai/rerank-2.5-lite: billed per *token* ($0.02/M) rather
-    # than per search, ~$0.45/1k chat messages at POOL_K=50 and ~400-token
-    # chunks. Note the per-token model means cost scales with RERANKER_POOL_K,
-    # unlike Cohere's flat per-search pricing. Voyage bills
-    # (query_tokens x n_docs) + sum(doc_tokens).
-    #
-    # RERANKER_FALLBACK_MODEL is consulted only on a 402 (out of credits) from
-    # the primary model — the :free slug keeps rerank alive when credits run
-    # out. Nemotron is a vision-RAG reranker used here on text only, so treat it
-    # as degraded-mode quality, not a peer of the primary.
-    RERANKER_MODEL: str | None = "voyageai/rerank-2.5-lite"
-    RERANKER_BACKEND: str = "openrouter"
-    RERANKER_FALLBACK_MODEL: str | None = "nvidia/llama-nemotron-rerank-vl-1b-v2:free"
-    RERANKER_POOL_K: int = 50
-
-    # In collection chat, cap how many pool candidates a single PDF may
-    # contribute before reranking, so one long paper can't crowd out the rest.
-    COLLECTION_RERANK_PER_PDF_CAP: int = 6
 
     # --- OpenAlex (related-work recommender) ---
     # mailto for OpenAlex's polite pool (faster, more reliable rate limits).

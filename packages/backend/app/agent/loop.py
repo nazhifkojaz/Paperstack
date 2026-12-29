@@ -362,7 +362,7 @@ class AgentRunner:
                     yield events.step_event(nudge_step)
                     # Echo the model's message, then inject the nudge as a
                     # user-role turn: mid-conversation system messages are
-                    # rejected by several OpenRouter models.
+                    # rejected by several models.
                     messages.append(response.raw_message)
                     nudge = build_grounding_nudge(scope_label)
                     messages.append({"role": "user", "content": nudge})

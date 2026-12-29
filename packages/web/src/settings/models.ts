@@ -16,11 +16,6 @@ type SourceInfo = { name: string; key: KeyProvider | null; payment: string }
 
 export const SOURCES: Record<Source, SourceInfo> = {
   paperstack: { name: 'Paperstack', key: null, payment: 'Uses your daily credits' },
-  openrouter: {
-    name: 'OpenRouter',
-    key: 'openrouter',
-    payment: 'Paid with your OpenRouter key',
-  },
   'opencode-go': {
     name: 'OpenCode Go',
     key: 'opencode',

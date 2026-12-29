@@ -5,8 +5,7 @@ Runs against real providers — never CI, never default runs:
     PAPERSTACK_LIVE_E2E=1 uv run pytest tests/live -m live
 
 Optional env:
-    PAPERSTACK_LIVE_PROVIDER  opencode | openrouter   (default opencode)
-    PAPERSTACK_LIVE_MODEL     model id override       (default per provider)
+    PAPERSTACK_LIVE_MODEL     an OpenCode model id
 
 Asserts, per plan § Testing strategy: tool calls actually happen against a
 real model, the answer cites real pages of the seeded fixture, and the step
@@ -30,11 +29,7 @@ from app.services.llm_service import LLMService
 # scripts/ is not a package; make scripts.smoke_tool_calling importable.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.smoke_tool_calling import (
-    OPENROUTER_BASE_URL,
-    probe_model,
-    probe_opencode,
-)  # noqa: E402
+from scripts.smoke_tool_calling import probe_opencode  # noqa: E402
 
 PAGE_TEXTS = [
     # Small public-domain-flavoured fixture text about information retrieval.
@@ -57,23 +52,14 @@ PAGE_TEXTS = [
 
 @pytest.mark.live
 class TestLiveToolCalling:
-    async def test_model_supports_tools(self, live_provider, live_model, live_api_key):
+    async def test_model_supports_tools(self, live_model, live_api_key):
         """Task 0's probe: the chosen model completes the two-round loop.
 
         OpenCode models go through the app's own format layer, so a model
         served over Messages or Responses is probed in that format.
         """
         async with httpx.AsyncClient(timeout=90.0) as client:
-            if live_provider == "opencode":
-                ok, detail = await probe_opencode(client, live_api_key, live_model)
-            else:
-                ok, detail = await probe_model(
-                    client,
-                    base_url=OPENROUTER_BASE_URL,
-                    api_key=live_api_key,
-                    model=live_model,
-                    provider_name=live_provider,
-                )
+            ok, detail = await probe_opencode(client, live_api_key, live_model)
         assert ok, detail
 
 
@@ -83,7 +69,6 @@ class TestLiveAgentRun:
         self,
         db_session,
         test_user,
-        live_provider,
         live_model,
         live_api_key,
     ):
@@ -116,7 +101,7 @@ class TestLiveAgentRun:
                 collection_id=None,
                 user=test_user,
                 db=db_session,
-                provider=live_provider,
+                provider="opencode",
                 api_key=live_api_key,
                 model=live_model,
                 scope=scope,

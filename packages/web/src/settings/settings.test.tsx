@@ -27,13 +27,13 @@ const ours: SourceGroup = {
     { id: 'paper-smart', label: 'PaperSmart', credit_multiplier: 2.5, paid_only: true },
   ],
 }
-const openRouter: SourceGroup = {
-  source: 'openrouter',
+const go: SourceGroup = {
+  source: 'opencode-go',
   connected: true,
   model_count: 40,
   models: [
-    { id: 'qwen/qwen3-max', label: 'Qwen: Qwen3 Max' },
-    ...Array.from({ length: 39 }, (_, n) => ({ id: `lab/model-${n}`, label: `Model ${n}` })),
+    { id: 'qwen3-max' },
+    ...Array.from({ length: 39 }, (_, n) => ({ id: `model-${n}` })),
   ],
 }
 const zen: SourceGroup = {
@@ -43,8 +43,9 @@ const zen: SourceGroup = {
   models: [],
 }
 const key: ApiKeyResponse = {
-  provider: 'openrouter',
+  provider: 'opencode',
   key_preview: '••••ab12',
+  plans: ['go'],
   created_at: '2026-01-01T00:00:00Z',
 }
 const session = {
@@ -56,7 +57,7 @@ const session = {
 }
 
 const server = {
-  'GET /v1/settings/model-sources': { sources: [ours, openRouter, zen] },
+  'GET /v1/settings/model-sources': { sources: [ours, go, zen] },
   'GET /v1/settings/api-keys': { keys: [key] },
   'GET /v2/account': {
     logins: [{ provider: 'github', email: 'ada@example.org' }],
@@ -84,9 +85,7 @@ test('what a browser is called, and when it was used', () => {
 
 test('sizes, searching for models and the address', () => {
   expect([0, 5, 84_200_000, 3.21e9].map(asSize)).toEqual(['0 MB', '1 MB', '84 MB', '3.2 GB'])
-  expect(matching(openRouter.models, 'max qwen').map(({ id }) => id)).toEqual([
-    'qwen/qwen3-max',
-  ])
+  expect(matching(go.models, 'max qwen').map(({ id }) => id)).toEqual(['qwen3-max'])
   expect(readSettingsSearch({ connect: 'opencode' })).toEqual({ connect: 'opencode' })
   expect(readSettingsSearch({ connect: 'https://example.org' })).toEqual({})
 })
@@ -116,7 +115,7 @@ test('changes the profile', async () => {
 
 test('picks a model from every source', async () => {
   const user = userEvent.setup()
-  const saved = { source: 'openrouter', model: 'qwen/qwen3-max', label: 'qwen/qwen3-max' }
+  const saved = { source: 'opencode-go', model: 'qwen3-max', label: 'qwen3-max' }
   const picks = { source: 'paperstack', model: 'paper-fast', label: 'PaperFast' }
   const app = openApp('/settings', {
     ...server,
@@ -134,9 +133,10 @@ test('picks a model from every source', async () => {
   )
   expect(dialog.getByRole('button', { name: /^PaperSmart Paid plan only/ })).toBeDisabled()
   expect(dialog.getByText(/^10 more\./)).toBeVisible()
-  expect(dialog.getByRole('link', { name: /its 51 models/ })).toHaveAttribute(
+  expect(dialog.getByText(/^Your OpenCode key doesn’t include OpenCode Zen/)).toBeVisible()
+  expect(dialog.getByRole('link', { name: 'Check it again in Settings' })).toHaveAttribute(
     'href',
-    '/settings?connect=opencode#keys',
+    '/settings#keys',
   )
 
   await user.type(dialog.getByLabelText('Find a model'), 'qwen max')
@@ -144,16 +144,20 @@ test('picks a model from every source', async () => {
   await user.click(dialog.getByRole('button', { name: /qwen3-max/ }))
 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(models.getByText('qwen/qwen3-max')).toBeVisible()
-  expect(models.getByText(/Paid with your OpenRouter key/)).toBeVisible()
+  expect(models.getByText('qwen3-max')).toBeVisible()
+  expect(models.getByText(/Included in your OpenCode Go plan/)).toBeVisible()
   expect(app.callsTo('PATCH /v1/settings/llm-preferences')[0]?.body).toEqual({
-    conversation: { source: 'openrouter', model: 'qwen/qwen3-max' },
+    conversation: { source: 'opencode-go', model: 'qwen3-max' },
   })
 })
 
 test('goes from the models to connecting a key', async () => {
   const user = userEvent.setup()
-  openApp('/settings', server)
+  openApp('/settings', {
+    ...server,
+    'GET /v1/settings/model-sources': { sources: [ours, zen] },
+    'GET /v1/settings/api-keys': { keys: [] },
+  })
   const models = await section('Models')
   await user.click(
     await models.findByRole('button', { name: 'Change the model for chat and explain' }),
@@ -167,7 +171,7 @@ test('uses a model that is missing from the list, and says when that fails', asy
   const user = userEvent.setup()
   const app = openApp('/settings', {
     ...server,
-    'PATCH /v1/settings/llm-preferences': new Refusal(422, "lab/new can't be used here yet."),
+    'PATCH /v1/settings/llm-preferences': new Refusal(422, "lab-9 can't be used here yet."),
   })
   const models = await section('Models')
   await user.click(
@@ -176,27 +180,27 @@ test('uses a model that is missing from the list, and says when that fails', asy
     }),
   )
   const dialog = within(screen.getByRole('dialog'))
-  await dialog.findByRole('region', { name: 'OpenRouter' })
-  await user.type(dialog.getByLabelText('Find a model'), 'lab/new')
-  await user.click(dialog.getByRole('button', { name: /^Use “lab\/new”/ }))
+  await dialog.findByRole('region', { name: 'OpenCode Go' })
+  await user.type(dialog.getByLabelText('Find a model'), 'lab-9')
+  await user.click(dialog.getByRole('button', { name: /^Use “lab-9”/ }))
 
-  expect(await dialog.findByRole('alert')).toHaveTextContent("lab/new can't be used here yet.")
+  expect(await dialog.findByRole('alert')).toHaveTextContent("lab-9 can't be used here yet.")
   expect(app.callsTo('PATCH /v1/settings/llm-preferences')[0]?.body).toEqual({
-    analysis: { source: 'openrouter', model: 'lab/new' },
+    analysis: { source: 'opencode-go', model: 'lab-9' },
   })
 })
 
 test('connects a key, and keeps what was typed when it is refused', async () => {
   const user = userEvent.setup()
   let isGood = false
-  const connected = { ...key, provider: 'opencode', key_preview: '••••zz99', plans: ['go'] }
+  const connected = { ...key, key_preview: '••••zz99' }
   const app = openApp('/settings?connect=opencode', {
     ...server,
-    'GET /v1/settings/api-keys': () => ({ keys: isGood ? [key, connected] : [key] }),
+    'GET /v1/settings/api-keys': () => ({ keys: isGood ? [connected] : [] }),
     'POST /v1/settings/api-keys': () =>
       isGood ? connected : new Refusal(422, 'OpenCode refused this key.'),
   })
-  const keys = await section('Your own keys')
+  const keys = await section('Your own key')
   await user.type(await keys.findByLabelText('OpenCode key'), ' sk-zz99 ')
   await user.click(keys.getByRole('button', { name: 'Check and save' }))
   expect(await keys.findByRole('alert')).toHaveTextContent('OpenCode refused this key.')
@@ -218,17 +222,17 @@ test('checks and removes a key', async () => {
   openApp('/settings', {
     ...server,
     'GET /v1/settings/api-keys': () => ({ keys: isGone ? [] : [key] }),
-    'POST /v1/settings/api-keys/openrouter/check': { ...key, limit_remaining: 4.5 },
-    'DELETE /v1/settings/api-keys/openrouter': () => void (isGone = true),
+    'POST /v1/settings/api-keys/opencode/check': { ...key, plans: ['go', 'zen'] },
+    'DELETE /v1/settings/api-keys/opencode': () => void (isGone = true),
   })
-  const keys = await section('Your own keys')
-  await user.click(await keys.findByRole('button', { name: 'Check the OpenRouter key' }))
-  expect(await keys.findByText(/with \$4\.50 left/)).toBeVisible()
+  const keys = await section('Your own key')
+  await user.click(await keys.findByRole('button', { name: 'Check the OpenCode key' }))
+  expect(await keys.findByText(/for the Go plan and your Zen balance/)).toBeVisible()
 
-  await user.click(keys.getByRole('button', { name: 'Remove the OpenRouter key' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'Remove your OpenRouter key?' }))
+  await user.click(keys.getByRole('button', { name: 'Remove the OpenCode key' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Remove your OpenCode key?' }))
   await user.click(dialog.getByRole('button', { name: 'Remove' }))
-  expect(await keys.findByRole('button', { name: 'Connect OpenRouter' })).toBeVisible()
+  expect(await keys.findByRole('button', { name: 'Connect OpenCode' })).toBeVisible()
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 

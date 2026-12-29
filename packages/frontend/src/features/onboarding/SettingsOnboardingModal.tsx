@@ -70,7 +70,7 @@ export function SettingsOnboardingModal({ open, onOpenChange }: SettingsOnboardi
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-primary font-medium shrink-0">Your own key</span>
-                <span>Any model OpenRouter or OpenCode serves, billed to your account, with no daily limit.</span>
+                <span>Any model OpenCode serves, billed to your account, with no daily limit.</span>
               </li>
             </ul>
           </div>
@@ -91,24 +91,15 @@ export function SettingsOnboardingModal({ open, onOpenChange }: SettingsOnboardi
 
           <Separator />
 
-          {/* OpenRouter Key */}
+          {/* Own key */}
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <Key className="h-4 w-4 text-blue-500" />
-              <h3 className="text-sm font-medium">Your own keys</h3>
+              <h3 className="text-sm font-medium">Your own key</h3>
             </div>
             <p className="text-sm text-muted-foreground">
-              Connect an OpenRouter key (get one at{' '}
-              <a
-                href="https://openrouter.ai/settings/keys"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-400 hover:underline"
-              >
-                openrouter.ai
-              </a>
-              ) or an OpenCode key under Your keys in Settings. Keys are checked when you save
-              them, and their models appear in the pickers.
+              Connect an OpenCode key under Your keys in Settings. It is checked when you save
+              it, and its models appear in the pickers.
             </p>
           </div>
         </div>

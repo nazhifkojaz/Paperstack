@@ -281,7 +281,7 @@ async def stream_message(
     # failures keep their HTTP status mapping on both paths.
     agent_scope = None
     if await ChatOrchestrator.agent_mode_enabled(
-        provider=resolution.provider, model=resolution.model, http_client=llm_client
+        provider=resolution.provider, model=resolution.model
     ):
         try:
             agent_scope = await orchestrator.prepare_agent_run(

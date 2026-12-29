@@ -54,7 +54,7 @@ class TestChatWiring:
     async def test_success_records_one_ok_event(self):
         llm = MagicMock()
         llm.last_stream_usage = TokenUsage(input_tokens=10, output_tokens=20)
-        llm.last_model = "openrouter/x"
+        llm.last_model = "glm-5.3"
         orchestrator = self._orchestrator(llm)
 
         async def mock_stream(*args, **kwargs):
@@ -69,7 +69,7 @@ class TestChatWiring:
             async for e in orchestrator.stream_and_save(
                 system_prompt="s",
                 messages=[{"role": "user", "content": "hi"}],
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="k",
                 model=None,
                 conversation_id=uuid.uuid4(),
@@ -87,7 +87,7 @@ class TestChatWiring:
         assert row.feature == "chat"
         assert row.key_mode == "byok"
         assert row.status == "ok"
-        assert row.model == "openrouter/x"
+        assert row.model == "glm-5.3"
         assert row.input_tokens == 10
         assert row.output_tokens == 20
         assert row.latency_ms is not None
@@ -136,7 +136,7 @@ class TestChatWiring:
         orchestrator = self._orchestrator(llm)
 
         async def mock_stream(*args, **kwargs):
-            raise LLMRateLimitError("openrouter")
+            raise LLMRateLimitError("opencode-go")
             yield  # pragma: no cover
 
         orchestrator._chat_service.stream_reply = mock_stream
@@ -148,9 +148,9 @@ class TestChatWiring:
             async for e in orchestrator.stream_and_save(
                 system_prompt="s",
                 messages=[],
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="k",
-                model="openrouter/x",
+                model="glm-5.3",
                 conversation_id=uuid.uuid4(),
                 context_chunks_payload=[],
                 db=db,
@@ -223,7 +223,7 @@ class TestChatWiring:
         async for _ in orchestrator.stream_and_save(
             system_prompt="s",
             messages=[],
-            provider="openrouter",
+            provider="opencode-go",
             api_key="k",
             model=None,
             conversation_id=uuid.uuid4(),
@@ -257,7 +257,7 @@ class TestChatWiring:
             async for e in orchestrator.stream_and_save(
                 system_prompt="s",
                 messages=[],
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="k",
                 model=None,
                 conversation_id=uuid.uuid4(),
@@ -281,7 +281,7 @@ class TestExplainWiring:
         llm = MagicMock()
         llm.call_llm = AsyncMock(return_value="an explanation")
         llm.last_usage = TokenUsage(input_tokens=5, output_tokens=7, cached_tokens=2)
-        llm.last_model = "openrouter/x"
+        llm.last_model = "glm-5.3"
         embedding = MagicMock()
         embedding.embed_query = AsyncMock(return_value=[0.1] * 8)
         chat = MagicMock()
@@ -325,7 +325,7 @@ class TestExplainWiring:
                 page_number=1,
                 pdf_row=pdf_row,
                 user=user,
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="k",
                 db=db,
                 model=None,
@@ -354,7 +354,7 @@ class TestExplainWiring:
 
     async def test_explain_error_records_error_event_and_reraises(self):
         service, llm = self._service()
-        llm.call_llm = AsyncMock(side_effect=LLMRateLimitError("openrouter"))
+        llm.call_llm = AsyncMock(side_effect=LLMRateLimitError("opencode-go"))
         db = MagicMock()
         db.commit = AsyncMock()
 
@@ -373,7 +373,7 @@ class TestExplainWiring:
         await service.paraphrase_with_provider(
             selected_text="text",
             page_number=1,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="k",
             level="same",
             model=None,
@@ -396,7 +396,7 @@ class TestExplainWiring:
         result = await service.paraphrase_with_provider(
             selected_text="text",
             page_number=1,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="k",
         )
         assert result.paraphrase == "an explanation"
@@ -620,7 +620,7 @@ class TestInsightWiring:
 
         async def _fake_synthesis(self, **kwargs):
             self.last_usage = TokenUsage(input_tokens=100, output_tokens=200)
-            self.last_model = "openrouter/x"
+            self.last_model = "glm-5.3"
             return {
                 "synthesis": "s",
                 "themes": [],
@@ -637,7 +637,7 @@ class TestInsightWiring:
             kind="synthesis",
             paper_refs=[(pdf.id, "P", 2020)],
             total_members=1,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="k",
             model=None,
             llm_client=MagicMock(),
@@ -661,7 +661,7 @@ class TestInsightWiring:
         monkeypatch.setattr(
             insight_service.LLMService,
             "generate_collection_synthesis",
-            AsyncMock(side_effect=LLMRateLimitError("openrouter")),
+            AsyncMock(side_effect=LLMRateLimitError("opencode-go")),
         )
 
         await insight_service.run_insight(
@@ -671,9 +671,9 @@ class TestInsightWiring:
             kind="synthesis",
             paper_refs=[(pdf.id, "P", 2020)],
             total_members=1,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="k",
-            model="openrouter/x",
+            model="glm-5.3",
             llm_client=MagicMock(),
             key_mode="app",
         )

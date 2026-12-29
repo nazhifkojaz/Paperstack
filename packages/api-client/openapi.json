@@ -5810,10 +5810,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "openrouter",
-                "opencode"
-              ],
+              "const": "opencode",
               "type": "string",
               "title": "Provider"
             }
@@ -5989,8 +5986,7 @@
               "enum": [
                 "opencode",
                 "opencode-zen",
-                "anthropic",
-                "openrouter"
+                "anthropic"
               ],
               "type": "string",
               "title": "Provider"
@@ -6936,7 +6932,7 @@
           "admin"
         ],
         "summary": "Dashboard Model Detail",
-        "description": "Drill-down for one (provider, model): KPIs, daily series, features,\nkey modes.\n\nOpenRouter model ids contain slashes (``openai/gpt-4o``), so ``model``\nis a ``:path`` param — the frontend builds links with each id segment\nencoded separately and the slashes left literal, so ``%2F`` never\nappears and its round-tripping quirks never come into play. The same\nid under another provider is a different model and stays invisible\nhere. Zero matching events in the window is a 404: model ids are only\nknown from usage_events, so empty means unknown.",
+        "description": "Drill-down for one (provider, model): KPIs, daily series, features,\nkey modes.\n\nOlder model ids contain slashes (``openai/gpt-4o``), so ``model``\nis a ``:path`` param — the frontend builds links with each id segment\nencoded separately and the slashes left literal, so ``%2F`` never\nappears and its round-tripping quirks never come into play. The same\nid under another provider is a different model and stays invisible\nhere. Zero matching events in the window is a 404: model ids are only\nknown from usage_events, so empty means unknown.",
         "operationId": "dashboard_model_detail",
         "security": [
           {
@@ -9089,10 +9085,7 @@
         "properties": {
           "provider": {
             "type": "string",
-            "enum": [
-              "openrouter",
-              "opencode"
-            ],
+            "const": "opencode",
             "title": "Provider"
           },
           "api_key": {
@@ -9129,10 +9122,7 @@
         "properties": {
           "provider": {
             "type": "string",
-            "enum": [
-              "openrouter",
-              "opencode"
-            ],
+            "const": "opencode",
             "title": "Provider"
           },
           "key_preview": {
@@ -9169,28 +9159,6 @@
               }
             ],
             "title": "Plans"
-          },
-          "is_free_tier": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Is Free Tier"
-          },
-          "limit_remaining": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Limit Remaining"
           }
         },
         "type": "object",
@@ -12392,7 +12360,6 @@
             "type": "string",
             "enum": [
               "paperstack",
-              "openrouter",
               "opencode-go",
               "opencode-zen"
             ],
@@ -13591,7 +13558,6 @@
             "type": "string",
             "enum": [
               "paperstack",
-              "openrouter",
               "opencode-go",
               "opencode-zen"
             ],
@@ -14102,7 +14068,6 @@
             "type": "string",
             "enum": [
               "paperstack",
-              "openrouter",
               "opencode-go",
               "opencode-zen"
             ],
@@ -14520,17 +14485,6 @@
             "title": "Deprecated",
             "default": false
           },
-          "tools": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tools"
-          },
           "format": {
             "anyOf": [
               {
@@ -14566,8 +14520,7 @@
             "enum": [
               "opencode",
               "opencode-zen",
-              "anthropic",
-              "openrouter"
+              "anthropic"
             ],
             "title": "Provider"
           },

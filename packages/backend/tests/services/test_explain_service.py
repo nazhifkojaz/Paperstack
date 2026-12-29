@@ -91,7 +91,7 @@ class TestExplainWithProvider:
                 page_number=1,
                 pdf_row=pdf_row,
                 user=user,
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="test-key",
                 db=mock_db,
             )
@@ -117,7 +117,7 @@ class TestExplainWithProvider:
                 page_number=1,
                 pdf_row=pdf_row,
                 user=user,
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="test-key",
                 db=mock_db,
             )
@@ -138,13 +138,13 @@ class TestExplainWithProvider:
                 page_number=1,
                 pdf_row=pdf_row,
                 user=user,
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="test-key",
                 db=mock_db,
             )
 
-    async def test_explain_with_openrouter(self, explain_service, mock_db, mock_llm):
-        mock_llm.call_llm = AsyncMock(return_value="OpenRouter explanation.")
+    async def test_explain(self, explain_service, mock_db, mock_llm):
+        mock_llm.call_llm = AsyncMock(return_value="An explanation.")
         pdf_row = MagicMock()
         pdf_row.id = uuid.uuid4()
         user = MagicMock()
@@ -166,13 +166,13 @@ class TestExplainWithProvider:
                 page_number=2,
                 pdf_row=pdf_row,
                 user=user,
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="or-key",
                 db=mock_db,
                 model="test-model",
             )
 
-        assert result.explanation == "OpenRouter explanation."
+        assert result.explanation == "An explanation."
         mock_llm.call_llm.assert_called_once()
 
     async def test_explain_no_search_results(self, explain_service, mock_db, mock_llm):
@@ -191,7 +191,7 @@ class TestExplainWithProvider:
                 page_number=1,
                 pdf_row=pdf_row,
                 user=user,
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="test-key",
                 db=mock_db,
             )
@@ -199,7 +199,7 @@ class TestExplainWithProvider:
         assert isinstance(result, ExplainResult)
         assert result.context_chunks == []
 
-    async def test_openrouter_forwards_model(self, explain_service, mock_db, mock_llm):
+    async def test_forwards_model(self, explain_service, mock_db, mock_llm):
         pdf_row = MagicMock()
         pdf_row.id = uuid.uuid4()
         user = MagicMock()
@@ -221,20 +221,20 @@ class TestExplainWithProvider:
                 page_number=1,
                 pdf_row=pdf_row,
                 user=user,
-                provider="openrouter",
+                provider="opencode-go",
                 api_key="test-key",
                 db=mock_db,
-                model="openrouter/test-model",
+                model="glm-5.3",
             )
 
         mock_llm.call_llm.assert_called_once()
         call_kwargs = mock_llm.call_llm.call_args[1]
-        assert call_kwargs.get("model") == "openrouter/test-model"
+        assert call_kwargs.get("model") == "glm-5.3"
 
     async def test_llm_rate_limit_error_propagates(
         self, explain_service, mock_db, mock_llm
     ):
-        mock_llm.call_llm = AsyncMock(side_effect=LLMRateLimitError("openrouter"))
+        mock_llm.call_llm = AsyncMock(side_effect=LLMRateLimitError("opencode-go"))
         pdf_row = MagicMock()
         pdf_row.id = uuid.uuid4()
         user = MagicMock()
@@ -257,7 +257,7 @@ class TestExplainWithProvider:
                     page_number=1,
                     pdf_row=pdf_row,
                     user=user,
-                    provider="openrouter",
+                    provider="opencode-go",
                     api_key="or-key",
                     db=mock_db,
                 )
@@ -277,7 +277,7 @@ class TestParaphraseWithProvider:
         result = await explain_service.paraphrase_with_provider(
             selected_text="test passage",
             page_number=3,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             level="same",
         )
@@ -300,7 +300,7 @@ class TestParaphraseWithProvider:
         result = await explain_service.paraphrase_with_provider(
             selected_text="test passage",
             page_number=1,
-            provider="openrouter",
+            provider="opencode-go",
             api_key="test-key",
             level="unknown",
         )
