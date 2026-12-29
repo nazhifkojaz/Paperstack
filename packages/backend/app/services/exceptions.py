@@ -184,7 +184,4 @@ class IndexInProgressError(IndexingError):
     def __init__(self, pdf_id: str, updated_at):
         self.pdf_id = pdf_id
         self.updated_at = updated_at
-        super().__init__(
-            f"PDF {pdf_id} indexing is in progress (started {updated_at}). "
-            "Please try again shortly."
-        )
+        super().__init__("This paper is still being indexed. Try again in a minute.")

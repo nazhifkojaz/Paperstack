@@ -130,9 +130,14 @@ class ModelChoice(BaseModel):
     model: Optional[str] = Field(default=None, min_length=1, max_length=100)
 
 
+class PickedModel(ModelChoice):
+    # The name people see. For the user's own sources, that is the model's id.
+    label: str
+
+
 class LLMPreferencesResponse(BaseModel):
-    conversation: ModelChoice
-    analysis: ModelChoice
+    conversation: PickedModel
+    analysis: PickedModel
 
 
 class LLMPreferencesUpdate(BaseModel):
@@ -245,7 +250,7 @@ async def _get_or_create_prefs(
     return prefs
 
 
-def _choice(prefs: UserLLMPreferences, field: str, tier: str) -> ModelChoice:
+def _choice(prefs: UserLLMPreferences, field: str, tier: str) -> PickedModel:
     """A saved pick as the picker should show it: always a model.
 
     A Paperstack pick with no model follows the app-key default (PaperFast
@@ -264,7 +269,9 @@ def _choice(prefs: UserLLMPreferences, field: str, tier: str) -> ModelChoice:
         model is None or model not in config_service.selectable_model_ids_for_tier(tier)
     ):
         model = config_service.default_model_for("opencode")
-    return ModelChoice(source=source, model=model)
+    labels = {str(m["id"]): str(m["label"]) for m in config_service.models()}
+    label = labels.get(model, model) if source == "paperstack" else model
+    return PickedModel(source=source, model=model, label=label)
 
 
 def _preferences_response(

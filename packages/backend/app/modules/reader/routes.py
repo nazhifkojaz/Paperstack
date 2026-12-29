@@ -3,16 +3,20 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.colors import COLOR_HEX, ColorName
+from app.core.config import settings
+from app.core.http_client import HTTPClientState
 from app.db.engine import get_db
-from app.db.models import Annotation, AnnotationSet, Pdf, User
+from app.db.models import Annotation, AnnotationSet, ChatConversation, Pdf, User
+from app.middleware.rate_limit import rate_limit
 from app.modules.auth import get_current_user
 from app.modules.library import own_paper
-from app.modules.reader import highlights
+from app.modules.reader import highlights, passages
 from app.modules.reader.highlights import (
     FoundPlace,
     Highlight,
@@ -38,6 +42,17 @@ async def _own_highlight(
     set_ = await db.get(AnnotationSet, row.set_id) if row else None
     if row is None or set_ is None or set_.user_id != user.id:
         raise HTTPException(status_code=404, detail="Highlight not found")
+    return row
+
+
+async def _own_conversation(
+    conversation_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ChatConversation:
+    row = await db.get(ChatConversation, conversation_id)
+    if row is None or row.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return row
 
 
@@ -159,3 +174,38 @@ async def rename_highlight_color(
     user.color_labels = {**(user.color_labels or {}), COLOR_HEX[color]: data.label}
     await db.commit()
     return highlights.read_colors(user)
+
+
+@router.post("/conversations/{conversation_id}/passages")
+@rate_limit(settings.RATE_LIMIT_AI_GENERATION)
+async def ask_about_passage(
+    request: Request,
+    data: passages.PassageQuestion,
+    conversation: ChatConversation = Depends(_own_conversation),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    """Explain or paraphrase a passage. Streams the answer like the chat does."""
+    pdf = await db.get(Pdf, conversation.pdf_id) if conversation.pdf_id else None
+    if pdf is None or pdf.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Paper not found")
+    highlight = None
+    if data.highlight_id:
+        highlight = await _own_highlight(data.highlight_id, db, user)
+        await highlights.own_set(db, user.id, highlight.set_id, pdf_id=pdf.id)
+    events = await passages.answer(
+        db,
+        user,
+        pdf,
+        conversation,
+        highlight,
+        data,
+        HTTPClientState.get_llm_client(request.app),
+        HTTPClientState.get_embedding_client(request.app),
+    )
+    return StreamingResponse(
+        events,
+        media_type="text/event-stream",
+        # Without the second one, Nginx keeps the answer until it is complete.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

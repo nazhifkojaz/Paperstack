@@ -1,15 +1,30 @@
-"""The new app's reader: highlights and notes on a paper."""
+"""The new app's reader: highlights, notes, and explaining passages of a paper."""
 
+import json
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import func, select
 
 from app.constants.colors import COLOR_HEX, VALID_ANNOTATION_COLORS, color_name
-from app.db.models import Annotation, AnnotationSet, Pdf, PdfChunk
+from app.db.models import (
+    Annotation,
+    AnnotationSet,
+    ChatConversation,
+    Pdf,
+    PdfChunk,
+    UsageEvent,
+)
+from app.services.embedding_service import EmbeddingService
+from app.services.exceptions import QuotaExhaustedError
+from app.services.indexing_service import IndexingService
 from app.services.legacy_notes import split_note
+from app.services.llm_service import LLMService, TokenUsage
+from app.services.quota_service import quota_service
 
 BOX = {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.02}
 OLD_EXPLANATION = "[AI Explanation — 2026-04-25 13:20 UTC]\nBecause of recall."
@@ -324,3 +339,145 @@ async def test_what_belongs_to_others_does_not_exist(
         assert response.status_code == 404, (method, path)
     count = select(func.count()).select_from(Annotation)
     assert await db_session.scalar(count) == 2
+
+
+# --- explaining and paraphrasing ---------------------------------------------
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """A model that answers with these words, and what it was asked."""
+    asked: list[dict] = []
+
+    async def stream_llm(self, provider, **call):
+        asked.append({"provider": provider, **call})
+        self.last_stream_usage = TokenUsage(input_tokens=900, output_tokens=100)
+        for word in ("It ", "says ", "so [p.2]."):
+            yield word
+
+    async def embed_query(self, text):
+        return [0.1] * 1024
+
+    async def is_indexed(self, *args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.core.config.settings.OPENCODE_API_KEY", "key")
+    monkeypatch.setattr("app.core.config.settings.RERANKER_MODEL", "")
+    monkeypatch.setattr(LLMService, "stream_llm", stream_llm)
+    monkeypatch.setattr(EmbeddingService, "embed_query", embed_query)
+    monkeypatch.setattr(IndexingService, "ensure_indexed", is_indexed)
+    return asked
+
+
+@pytest_asyncio.fixture
+async def chat(db_session, paper, test_user):
+    """A paper with some indexed text, and an empty conversation about it."""
+    pdf = await paper(chunks=((2, "Recall went up.", [0.1] * 1024),))
+    conversation = ChatConversation(user_id=test_user.id, pdf_id=pdf.id)
+    db_session.add(conversation)
+    await db_session.commit()
+    return pdf, conversation
+
+
+def _events(response) -> list[dict]:
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/event-stream")
+    return [json.loads(part[6:]) for part in response.text.split("\n\n") if part]
+
+
+async def _credits(browser) -> float:
+    return (await browser.get("/v1/auto-highlight/quota")).json()["credits_remaining"]
+
+
+async def test_explaining_a_passage(browser, chat, model, db_session):
+    _, conversation = chat
+    before = await _credits(browser)
+
+    response = await browser.post(
+        f"/v2/conversations/{conversation.id}/passages",
+        json={"task": "explain", "text": "a recall of\n71%", "page": 2},
+    )
+
+    *words, done = _events(response)
+    assert "".join(event["token"] for event in words) == "It says so [p.2]."
+    assert [source["page_number"] for source in done["context_chunks"]] == [2]
+    (call,) = model
+    assert "Recall went up." in call["system_prompt"]
+    assert '"a recall of\n71%"' in call["messages"][0]["content"]
+
+    messages = await browser.get(f"/v1/chat/conversations/{conversation.id}/messages")
+    assert [(m["role"], m["content"]) for m in messages.json()] == [
+        ("user", "Explain this\n\n> a recall of 71% (p. 2)"),
+        ("assistant", "It says so [p.2]."),
+    ]
+    await db_session.refresh(conversation)
+    assert conversation.title == "Explain this: a recall of\n71%"
+
+    assert await _credits(browser) < before
+    (used,) = (await db_session.scalars(select(UsageEvent))).all()
+    assert (used.feature, used.key_mode) == ("explain_paraphrase", "app")
+
+
+async def test_a_paraphrase_is_kept_with_its_highlight(
+    browser, chat, marks, model, db_session
+):
+    pdf, conversation = chat
+    _, (row,) = await marks(pdf, {"note_content": "Mine.", "ann_metadata": {"a": 1}})
+
+    response = await browser.post(
+        f"/v2/conversations/{conversation.id}/passages",
+        json={
+            "task": "plain",
+            "text": "some words",
+            "page": 1,
+            "highlight_id": str(row.id),
+        },
+    )
+
+    assert _events(response)[-1]["context_chunks"] == []
+    assert "plain language" in model[0]["system_prompt"]
+    listed = (await browser.get(f"/v2/papers/{pdf.id}/highlights")).json()
+    assert listed["highlights"][0]["paraphrase"] == "It says so [p.2]."
+    assert listed["highlights"][0]["note"] == "Mine."
+    await db_session.refresh(row)
+    assert row.ann_metadata["a"] == 1
+
+
+async def test_a_passage_needs_credits(browser, chat, model, monkeypatch):
+    _, conversation = chat
+    monkeypatch.setattr(
+        quota_service, "check_credits", AsyncMock(side_effect=QuotaExhaustedError("No"))
+    )
+    response = await browser.post(
+        f"/v2/conversations/{conversation.id}/passages",
+        json={"task": "same", "text": "words", "page": 1},
+    )
+    assert response.status_code == 402
+    assert model == []
+    messages = await browser.get(f"/v1/chat/conversations/{conversation.id}/messages")
+    assert messages.json() == []
+
+
+async def test_passages_of_somebody_else(
+    browser, chat, marks, model, db_session, paper, test_user_2
+):
+    _, conversation = chat
+    theirs = await paper(user=test_user_2)
+    _, (highlight,) = await marks(theirs, {})
+    their_chat = ChatConversation(user_id=test_user_2.id, pdf_id=theirs.id)
+    # A conversation only holds the id of its paper.
+    about_theirs = ChatConversation(user_id=conversation.user_id, pdf_id=theirs.id)
+    db_session.add_all([their_chat, about_theirs])
+    await db_session.commit()
+
+    passage = {"task": "explain", "text": "words", "page": 1}
+    for chat_id, extra in (
+        (their_chat.id, {}),
+        (about_theirs.id, {}),
+        (conversation.id, {"highlight_id": str(highlight.id)}),
+    ):
+        response = await browser.post(
+            f"/v2/conversations/{chat_id}/passages", json={**passage, **extra}
+        )
+        assert response.status_code == 404
+    assert model == []

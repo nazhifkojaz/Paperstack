@@ -458,6 +458,7 @@ def _mock_session(return_scalars=None):
     session.add = MagicMock(side_effect=_add_side_effect)
     session.flush = AsyncMock()
     session.commit = AsyncMock()
+    session.scalar = AsyncMock(return_value=None)
     session.refresh = AsyncMock()
 
     if return_scalars is not None:

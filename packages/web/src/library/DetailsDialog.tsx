@@ -45,7 +45,7 @@ function DetailsForm({ paper, saved, onClose }: Props & { saved: PaperDetails })
   const path = { paper_id: paper.id }
 
   const lookUp = useMutation({
-    mutationFn: () => ask(lookUpPaperDetails({ path, body: { doi: typed.doi.trim() } })),
+    mutationFn: () => ask(lookUpPaperDetails({ path, body: { identifier: typed.doi.trim() } })),
     onSuccess: (found) => {
       setTyped(asTyped(found))
       void refreshPapers(queryClient)

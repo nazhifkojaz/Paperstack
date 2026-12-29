@@ -334,10 +334,8 @@ class TestLLMPreferences:
         resp = await client.get("/v1/settings/llm-preferences", headers=auth_headers)
 
         assert resp.status_code == 200
-        assert resp.json() == {
-            "conversation": {"source": "paperstack", "model": "paper-fast"},
-            "analysis": {"source": "paperstack", "model": "paper-fast"},
-        }
+        default = {"source": "paperstack", "model": "paper-fast", "label": "PaperFast"}
+        assert resp.json() == {"conversation": default, "analysis": default}
 
     async def test_paperstack_models_need_no_key(
         self, client: AsyncClient, auth_headers: dict
@@ -355,6 +353,7 @@ class TestLLMPreferences:
         assert resp.json()["conversation"] == {
             "source": "paperstack",
             "model": "paper-fast",
+            "label": "PaperFast",
         }
         assert resp.json()["analysis"]["model"] == "paper-smart"
 
@@ -392,6 +391,7 @@ class TestLLMPreferences:
         assert resp.json()["conversation"] == {
             "source": "paperstack",
             "model": "paper-fast",
+            "label": "PaperFast",
         }
 
     async def test_an_unset_pick_follows_the_default_in_admin(
@@ -450,6 +450,7 @@ class TestLLMPreferences:
         assert resp.json()["conversation"] == {
             "source": "openrouter",
             "model": "vendor/brand-new",
+            "label": "vendor/brand-new",
         }
         assert resp.json()["analysis"]["source"] == "opencode-zen"
 
@@ -609,5 +610,6 @@ class TestLLMPreferences:
         assert resp.json()["conversation"] == {
             "source": "paperstack",
             "model": "paper-fast",
+            "label": "PaperFast",
         }
         assert resp.json()["analysis"]["model"] == "paper-fast"

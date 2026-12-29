@@ -224,20 +224,22 @@ async def save_paper_details(
     return await details.read_details(db, pdf)
 
 
-class Doi(BaseModel):
-    doi: str = Field(min_length=5, max_length=255)
+class Identifier(BaseModel):
+    """A DOI, or a book's ISBN."""
+
+    identifier: str = Field(min_length=5, max_length=255)
 
 
 @router.post("/papers/{paper_id}/details/look-up", response_model=PaperDetails)
 @rate_limit(settings.RATE_LIMIT_PDF_CHECK_URL)
 async def look_up_paper_details(
     request: Request,
-    data: Doi,
+    data: Identifier,
     pdf: Pdf = Depends(own_paper),
     db: AsyncSession = Depends(get_db),
 ) -> PaperDetails:
-    """Replace a paper's details by what is registered under a DOI."""
-    await details.look_up_doi(db, pdf, data.doi.strip())
+    """Replace a paper's details by what is registered under a DOI or ISBN."""
+    await details.look_up(db, pdf, data.identifier.strip())
     await db.commit()
     return await details.read_details(db, pdf)
 

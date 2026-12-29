@@ -308,6 +308,44 @@ class TestAutoHighlightAnalyze:
         assert response.status_code == 202
         assert len(await queued_jobs(db_session)) == 1
 
+    async def test_running_it_again_replaces_the_highlights(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ):
+        """It used to fail: the analysis was deleted along with its old set."""
+        from app.db.models import AnnotationSet, AutoHighlightCache
+
+        pdf = await create_test_pdf(db_session, user_id=test_user.id, title="Test")
+        old = AnnotationSet(pdf_id=pdf.id, user_id=test_user.id, name="Auto")
+        db_session.add(old)
+        await db_session.flush()
+        cache = AutoHighlightCache(
+            pdf_id=pdf.id,
+            user_id=test_user.id,
+            categories=["findings"],
+            pages=[1],
+            status="complete",
+            annotation_set_id=old.id,
+        )
+        db_session.add(cache)
+        await db_session.commit()
+
+        with patch(
+            "app.api.routes.auto_highlight.resolve_api_key_with_quota",
+            AsyncMock(return_value=_make_resolve_result()),
+        ):
+            response = await client.post(
+                "/v1/auto-highlight/analyze",
+                json={"pdf_id": str(pdf.id), "categories": ["findings"], "pages": [1]},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 202
+        assert response.json()["cache_id"] == str(cache.id)
+        await db_session.refresh(cache)
+        assert (cache.status, cache.annotation_set_id) == ("pending", None)
+        sets = await db_session.scalar(text("SELECT count(*) FROM annotation_sets"))
+        assert sets == 0
+
     async def test_analyze_failed_cache_is_reset(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ):
@@ -518,6 +556,50 @@ class TestAutoHighlightCache:
         await db_session.refresh(cache)
         assert cache.status == "cancelled"
         assert cache.llm_response == {"error": "Analysis cancelled."}
+
+    async def test_cancelling_can_keep_the_highlights(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ):
+        from app.db.models import Annotation, AnnotationSet, AutoHighlightCache
+
+        pdf = await create_test_pdf(db_session, user_id=test_user.id, title="Test")
+
+        async def cancelled(keep: bool, highlights: int) -> bool:
+            """Whether the set is still there after cancelling."""
+            set_ = AnnotationSet(pdf_id=pdf.id, user_id=test_user.id, name="Auto")
+            db_session.add(set_)
+            await db_session.flush()
+            for _ in range(highlights):
+                db_session.add(
+                    Annotation(
+                        set_id=set_.id, page_number=1, type="highlight", rects=[]
+                    )
+                )
+            cache = AutoHighlightCache(
+                pdf_id=pdf.id,
+                user_id=test_user.id,
+                categories=["findings"],
+                pages=[1, int(keep) + 2, highlights + 5],
+                status="running",
+                annotation_set_id=set_.id,
+            )
+            db_session.add(cache)
+            await db_session.commit()
+            response = await client.post(
+                f"/v1/auto-highlight/cache/entry/{cache.id}/cancel",
+                params={"keep": keep},
+                headers=auth_headers,
+            )
+            assert response.json()["status"] == "cancelled"
+            kept = await db_session.scalar(
+                text("SELECT count(*) FROM annotation_sets WHERE id = :id"),
+                {"id": set_.id},
+            )
+            return bool(kept)
+
+        assert await cancelled(keep=True, highlights=1)
+        assert not await cancelled(keep=False, highlights=1)
+        assert not await cancelled(keep=True, highlights=0)
 
     async def test_cancel_cache_entry_complete_analysis_is_idempotent(
         self, client: AsyncClient, auth_headers, db_session, test_user

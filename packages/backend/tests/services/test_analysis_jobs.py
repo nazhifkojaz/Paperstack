@@ -8,6 +8,8 @@ import pytest_asyncio
 from sqlalchemy import delete
 
 from app.db.models import (
+    Annotation,
+    AnnotationSet,
     AutoHighlightCache,
     Collection,
     CollectionInsight,
@@ -95,6 +97,25 @@ async def test_an_interrupted_analysis_is_not_run_and_charged_twice(
     run_analysis.assert_not_awaited()
     assert row.status == "failed"
     assert "interrupted" in row.llm_response["error"]
+
+
+async def test_an_interrupted_analysis_keeps_what_it_found(
+    job_sessions, concurrent_user, analysis, run_analysis
+):
+    """It used to stay "running": the row was deleted along with its set."""
+    cache_id = await analysis("running", "thorough")
+    async with job_sessions() as db:
+        row = await db.get(AutoHighlightCache, cache_id)
+        set_ = AnnotationSet(pdf_id=row.pdf_id, user_id=concurrent_user.id, name="Auto")
+        db.add(set_)
+        await db.flush()
+        row.annotation_set_id = set_.id
+        db.add(Annotation(set_id=set_.id, page_number=1, type="highlight", rects=[]))
+        await db.commit()
+
+    row = await _run_and_read(job_sessions, concurrent_user, cache_id)
+
+    assert (row.status, row.annotation_set_id) == ("failed", set_.id)
 
 
 async def test_a_cancelled_analysis_never_starts(

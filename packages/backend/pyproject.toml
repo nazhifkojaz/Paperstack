@@ -131,6 +131,7 @@ name = "Internals of app.modules.reader"
 type = "protected"
 protected_modules = [
     "app.modules.reader.highlights",
+    "app.modules.reader.passages",
     "app.modules.reader.routes",
 ]
 allowed_importers = ["app.modules.reader"]
