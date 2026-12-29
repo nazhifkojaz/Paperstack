@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.db.engine import SessionLocal
 from app.db.models import Pdf, PdfChunk, PdfIndexStatus, User
 from app.modules.jobs import IndexPdf, Priority, enqueue
+from app.services import pdf_files
 from app.services.chunking_service import chunk_document
 from app.services.contextualizer import build_embed_inputs
 from app.services.embedding_service import EmbeddingService
@@ -39,7 +40,6 @@ from app.services.pdf_download_service import (
     PdfSource,
     pdf_download_service,
 )
-from app.services.storage.factory import get_storage_backend
 from app.services.text_extractor import validate_extraction
 
 
@@ -240,21 +240,15 @@ class IndexingService:
     ) -> Path:
         try:
             # Case 1: URL-linked PDF (no stored content)
-            if (
-                pdf_row.source_url
-                and not pdf_row.github_sha
-                and not pdf_row.drive_file_id
-            ):
+            if pdf_row.source_url and not pdf_files.has_file(pdf_row):
                 result = await self.download_service.download_to_tempfile(
                     source=PdfSource.EXTERNAL_URL,
                     external_url=pdf_row.source_url,
                 )
                 return result.file_path
 
-            # Case 2: Stored PDF — delegate to the user's active storage backend
-            file_id = pdf_row.drive_file_id or pdf_row.github_sha
-            backend = await get_storage_backend(user, db)
-            return await backend.download_to_tempfile(file_id, pdf_row.filename)
+            # Case 2: Stored PDF
+            return await pdf_files.download(pdf_row, user, db)
 
         except Exception as e:
             raise IndexingError(f"Failed to download PDF: {e}") from e

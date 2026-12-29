@@ -11,6 +11,8 @@ export interface User {
     affiliation?: string | null
     research_interests?: string[] | null
     storage_provider: 'github' | 'google'
+    /** New PDFs go to Paperstack's own storage, whatever `storage_provider` says. */
+    files_hosted?: boolean
     /**
      * Whether signup was completed. Drives the /welcome gate.
      *

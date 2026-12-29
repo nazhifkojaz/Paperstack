@@ -86,7 +86,7 @@ export const logout = <ThrowOnError extends boolean = false>(options?: Options<L
 /**
  * Upload Pdf
  *
- * Upload a new PDF to the user's active storage backend.
+ * Upload a new PDF.
  */
 export const uploadPdf = <ThrowOnError extends boolean = false>(options: Options<UploadPdfData, ThrowOnError>): RequestResult<UploadPdfResponses, UploadPdfErrors, ThrowOnError> => (options.client ?? client).post<UploadPdfResponses, UploadPdfErrors, ThrowOnError>({
     ...formDataBodySerializer,
@@ -143,7 +143,7 @@ export const listPdfs = <ThrowOnError extends boolean = false>(options?: Options
 /**
  * Delete Pdf
  *
- * Delete a PDF from both the database and its storage backend.
+ * Delete a PDF and its file.
  */
 export const deletePdf = <ThrowOnError extends boolean = false>(options: Options<DeletePdfData, ThrowOnError>): RequestResult<DeletePdfResponses, DeletePdfErrors, ThrowOnError> => (options.client ?? client).delete<DeletePdfResponses, DeletePdfErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -202,9 +202,7 @@ export const reindexPdf = <ThrowOnError extends boolean = false>(options: Option
 /**
  * Get Pdf Content
  *
- * Fetch raw PDF content from the user's storage backend.
- *
- * Uses ETag caching based on the storage file identifier.
+ * Return the PDF file itself. Browsers may keep it, checked by ETag.
  */
 export const getPdfContent = <ThrowOnError extends boolean = false>(options: Options<GetPdfContentData, ThrowOnError>): RequestResult<GetPdfContentResponses, GetPdfContentErrors, ThrowOnError> => (options.client ?? client).get<GetPdfContentResponses, GetPdfContentErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

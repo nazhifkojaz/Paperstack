@@ -1,12 +1,16 @@
+import logging
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI
+
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from slowapi.errors import RateLimitExceeded
 
 from app.api import deps
 from app.core.config import settings
 from app.core.http_client import HTTPClientState
+from app.modules.files import FileMissingError, FileStorageError
 from app.services.runtime import runtime
 from app.middleware.security import SecurityHeadersMiddleware
 from app.middleware.rate_limit import limiter, rate_limit_exceeded_handler
@@ -31,6 +35,8 @@ from app.api.routes import (
     admin_tiers,
     admin_users,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -76,6 +82,20 @@ app.add_middleware(
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+
+@app.exception_handler(FileStorageError)
+async def file_storage_error(request: Request, exc: FileStorageError) -> JSONResponse:
+    logger.error("File storage failed on %s: %s", request.url.path, exc)
+    missing = isinstance(exc, FileMissingError)
+    return JSONResponse(
+        status_code=502,
+        content={
+            "detail": "This paper's file is missing."
+            if missing
+            else "The file storage can't be reached right now. Please try again."
+        },
+    )
 
 
 @app.get("/health")

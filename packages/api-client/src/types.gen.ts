@@ -2704,6 +2704,10 @@ export type UserResponse = {
      */
     storage_provider: string;
     /**
+     * Files Hosted
+     */
+    files_hosted?: boolean;
+    /**
      * Profile Completed
      */
     profile_completed?: boolean;

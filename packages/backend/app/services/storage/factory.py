@@ -10,16 +10,19 @@ from app.services.storage.github_storage import GitHubStorageBackend
 from app.services.storage.google_drive_storage import GoogleDriveStorageBackend
 
 
-async def get_storage_backend(user: User, db: AsyncSession) -> StorageBackend:
-    """Resolve the correct StorageBackend for the user's active storage provider.
+async def get_storage_backend(
+    user: User, db: AsyncSession, provider: str | None = None
+) -> StorageBackend:
+    """Resolve the StorageBackend for a provider, by default the user's active one.
 
     Raises:
         HTTPException 400: If no OAuth account exists for the user's storage provider.
         HTTPException 400: If the provider is unknown.
     """
+    provider = provider or user.storage_provider
     stmt = select(UserOAuthAccount).where(
         UserOAuthAccount.user_id == user.id,
-        UserOAuthAccount.provider == user.storage_provider,
+        UserOAuthAccount.provider == provider,
     )
     result = await db.execute(stmt)
     oauth_account = result.scalar_one_or_none()
@@ -27,10 +30,10 @@ async def get_storage_backend(user: User, db: AsyncSession) -> StorageBackend:
     if not oauth_account:
         raise HTTPException(
             status_code=400,
-            detail=f"No {user.storage_provider} account linked. Please reconnect via Settings.",
+            detail=f"No {provider} account linked. Please reconnect via Settings.",
         )
 
-    if user.storage_provider == "github":
+    if provider == "github":
         github_login = (oauth_account.extra_data or {}).get("github_login")
         if not github_login:
             raise HTTPException(
@@ -42,9 +45,7 @@ async def get_storage_backend(user: User, db: AsyncSession) -> StorageBackend:
             github_login=github_login,
         )
 
-    if user.storage_provider == "google":
+    if provider == "google":
         return GoogleDriveStorageBackend(oauth_account=oauth_account, db=db)
 
-    raise HTTPException(
-        status_code=400, detail=f"Unknown storage provider: {user.storage_provider}"
-    )
+    raise HTTPException(status_code=400, detail=f"Unknown storage provider: {provider}")

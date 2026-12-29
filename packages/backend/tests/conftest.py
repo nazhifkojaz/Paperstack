@@ -6,12 +6,14 @@ Uses PostgreSQL via testcontainers to match production behavior.
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import AsyncGenerator, Generator
+from typing import Any, AsyncGenerator, Generator
 
+import boto3
 import pytest
 import pytest_asyncio
 import respx
 from httpx import AsyncClient, ASGITransport, Response
+from moto import mock_aws
 from pgqueuer.db import AsyncpgDriver
 from pgqueuer.queries import Queries
 from sqlalchemy.ext.asyncio import (
@@ -37,7 +39,9 @@ def pytest_configure(config):
 
 from app.main import app  # noqa: E402
 from app.db.models import Base, User, UserOAuthAccount  # noqa: E402
+from app.core.config import settings  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
+from app.modules.files import paper_files  # noqa: E402
 from tests.fixtures.pdf import MINIMAL_PDF  # noqa: E402
 
 
@@ -537,6 +541,28 @@ def mock_crossref_api_not_found() -> Generator[respx.MockRouter, None, None]:
 
     yield respx
     respx.stop()
+
+
+@pytest.fixture
+def paper_storage(monkeypatch) -> Generator[Any, None, None]:
+    """File hosting switched on, with S3 played by moto. Yields the boto3 bucket."""
+    endpoint = "https://files.test"
+    monkeypatch.setenv("MOTO_S3_CUSTOM_ENDPOINTS", endpoint)
+    monkeypatch.setattr(settings, "FILES_ENDPOINT_URL", endpoint)
+    monkeypatch.setattr(settings, "FILES_BUCKET", "papers")
+    monkeypatch.setattr(settings, "FILES_ACCESS_KEY_ID", "test")
+    monkeypatch.setattr(settings, "FILES_SECRET_ACCESS_KEY", "test")
+    paper_files.cache_clear()
+    with mock_aws():
+        s3 = boto3.resource(
+            "s3",
+            endpoint_url=endpoint,
+            region_name="us-east-1",
+            aws_access_key_id="test",
+            aws_secret_access_key="test",
+        )
+        yield s3.create_bucket(Bucket="papers")
+    paper_files.cache_clear()
 
 
 @pytest.fixture

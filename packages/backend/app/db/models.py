@@ -323,6 +323,10 @@ class Pdf(Base):
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
     github_sha: Mapped[Optional[str]] = mapped_column(String(40))
     drive_file_id: Mapped[Optional[str]] = mapped_column(String(255))
+    # Set once the file is in our own storage; the two above are older places.
+    storage_key: Mapped[Optional[str]] = mapped_column(String(255))
+    sha256: Mapped[Optional[str]] = mapped_column(String(64))
+    stored_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     file_size: Mapped[Optional[int]] = mapped_column(BigInteger)
     page_count: Mapped[Optional[int]] = mapped_column(Integer)
     source_url: Mapped[Optional[str]] = mapped_column(String(2048))

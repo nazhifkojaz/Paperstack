@@ -221,6 +221,12 @@ Slow work runs in the worker (`python -m app.worker`, started by `pnpm dev`), ne
 
 The queue's tables belong to PgQueuer. When upgrading it, add a migration with the output of `pgq upgrade --plan`, or `tests/modules/test_jobs.py` fails.
 
+### Paper files
+
+`app/services/pdf_files.py` is the only place that knows where a paper's PDF is: in our own bucket (`storage_key`), in its owner's GitHub repo or Google Drive (older papers), or nowhere (a linked paper). Read, store and delete through it, never through a storage backend or `app/modules/files` directly. The bucket is off until the four `FILES_*` settings are filled in, so both cases have to work. Tests turn it on with the `paper_storage` fixture.
+
+A server-side request to an address a user typed in needs `ssrf_request_hook` (`app/core/url_safety.py`) on the client, and a limit on how much it reads (`MAX_PDF_BYTES`).
+
 ## API client
 
 `packages/api-client` is the TypeScript client for our API. Everything in its `src/`, and `openapi.json`, is generated: never edit them by hand. After changing an endpoint or a schema, run this from the repo root and commit the result, or CI fails:

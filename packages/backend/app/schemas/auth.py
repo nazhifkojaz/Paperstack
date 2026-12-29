@@ -1,6 +1,9 @@
 import uuid
-from pydantic import BaseModel, ConfigDict
 from typing import Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.config import settings
 
 
 class Token(BaseModel):
@@ -26,6 +29,9 @@ class UserResponse(BaseModel):
     affiliation: Optional[str] = None
     research_interests: Optional[list[str]] = None
     storage_provider: str
+    # Whether new papers go to Paperstack's own storage. If so, the setting above
+    # only says where older ones may still be.
+    files_hosted: bool = Field(default_factory=lambda: settings.files_hosted)
     # Drives the client-side signup gate. Advisory in exactly the same sense as
     # `role` and `tier` below: the real check is deps.require_profile_completed,
     # applied in main.py to every router except /auth, /profile, and /admin.

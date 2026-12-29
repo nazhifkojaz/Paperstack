@@ -16,6 +16,7 @@ from app.modules.jobs import (
     AutoHighlight,
     BuildGraph,
     BuildInsight,
+    DeleteFile,
     IndexPdf,
     JobPayload,
     SummarizePdf,
@@ -24,6 +25,7 @@ from app.services.auto_highlight_service import run_auto_highlight_job
 from app.services.graph_service import run_graph_build
 from app.services.indexing_service import run_indexing
 from app.services.insight_service import run_insight_job
+from app.services.pdf_files import run_delete_file
 from app.services.summary_service import run_summary_job
 
 MAX_ATTEMPTS = 3
@@ -46,6 +48,9 @@ def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
     async def auto_highlight(job: AutoHighlight) -> None:
         await run_auto_highlight_job(job.cache_id, job.user_id, llm_client)
 
+    async def delete_file(job: DeleteFile) -> None:
+        await run_delete_file(job.storage_key)
+
     # Summaries and highlights wait for their paper's index job, so indexing has
     # to keep a limit of its own: under a shared one they could fill every slot
     # and wait for each other forever.
@@ -54,6 +59,7 @@ def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
     _register(pgq, AutoHighlight, auto_highlight, at_once=4)
     _register(pgq, BuildInsight, build_insight, at_once=4)
     _register(pgq, BuildGraph, build_graph, at_once=2)
+    _register(pgq, DeleteFile, delete_file, at_once=4)
 
 
 def _register[Payload: JobPayload](

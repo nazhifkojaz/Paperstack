@@ -571,6 +571,26 @@ The `worker` container runs everything slow: indexing, summaries, insights, grap
 docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, entrypoint, dedupe_key, created FROM pgqueuer WHERE status = '"'"'failed'"'"'"'
 ```
 
+### Paper storage
+
+Papers can be stored in a private bucket of ours instead of each user's GitHub repo or Google Drive. It is off until all four `FILES_*` variables are set. From then on, new papers go to the bucket; older ones stay where they are and keep working. These steps are for Cloudflare R2:
+
+1. In the Cloudflare dashboard, open **R2 object storage** and create a bucket, for example `paperstack-papers`. Leave public access off (no `r2.dev` address, no custom domain): the api checks who is asking and passes the file on.
+2. Under **Account Details**, choose **Manage** next to **API Tokens** and create an **Account API token** with the permission **Object Read & Write**, for this bucket only. The secret is shown once.
+3. Add this to `packages/backend/.env` on the VPS:
+
+```env
+FILES_ENDPOINT_URL=https://<account id>.r2.cloudflarestorage.com
+FILES_BUCKET=paperstack-papers
+FILES_ACCESS_KEY_ID=...
+FILES_SECRET_ACCESS_KEY=...
+```
+
+4. Restart both services that use it: `docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate api worker`. With only some of the four set, they refuse to start and say so.
+5. Upload a paper, open it, and delete it. The object `u/<user id>/<paper id>.pdf` appears in the bucket and is gone again a few seconds after the deletion.
+
+A bucket created in a jurisdiction has its own address, for example `https://<account id>.eu.r2.cloudflarestorage.com`. **Don't remove these variables once papers are stored there:** those papers could no longer be opened. If the storage can't be reached, opening a paper answers 502 and everything else keeps working.
+
 ### GitHub production environment
 
 Create an environment named `production` under:
@@ -903,7 +923,7 @@ git pull --ff-only origin main
 
 ## 16. Backups
 
-The production database lives on this VPS, in the `paperstack_postgres-data` volume, so the box is no longer disposable. PDFs are not at risk: they stay in each user's own GitHub repo.
+The production database lives on this VPS, in the `paperstack_postgres-data` volume, so the box is no longer disposable. PDFs are not on it: they are in the storage bucket ([Paper storage](#paper-storage)), or in their owner's GitHub repo or Google Drive.
 
 `scripts/backup-db.sh [label]` writes a `pg_dump -Fc` of the `db` service to `~/backups/paperstack/paperstack-<label>-<UTC time>.dump`, mode 600, and prunes dumps older than 14 days (`PAPERSTACK_BACKUP_KEEP_DAYS`). It only prunes after a successful dump, so a broken backup job never eats the last good copies. Two things call it:
 

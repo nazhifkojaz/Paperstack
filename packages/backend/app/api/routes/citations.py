@@ -19,7 +19,7 @@ from app.schemas.citation import (
     LookupResponse,
     ValidateRequest,
 )
-from app.services import citation_extractor
+from app.services import citation_extractor, pdf_files
 
 logger = logging.getLogger(__name__)
 
@@ -143,9 +143,7 @@ async def auto_extract_citation(
     if not pdf:
         raise HTTPException(status_code=404, detail="PDF not found")
 
-    is_linked_pdf = bool(
-        pdf.source_url and not pdf.github_sha and not pdf.drive_file_id
-    )
+    is_linked_pdf = bool(pdf.source_url and not pdf_files.has_file(pdf))
     if is_linked_pdf:
         try:
             validate_external_url(pdf.source_url)
@@ -166,11 +164,7 @@ async def auto_extract_citation(
                 response.raise_for_status()
                 pdf_bytes = response.content
         else:
-            from app.services.storage.factory import get_storage_backend
-
-            backend = await get_storage_backend(current_user, db)
-            file_id = pdf.drive_file_id or pdf.github_sha
-            pdf_bytes = await backend.download_bytes(file_id, pdf.filename)
+            pdf_bytes = await pdf_files.read(pdf, current_user, db)
     except UrlSafetyError as exc:
         raise HTTPException(
             status_code=422, detail=f"Refused unsafe PDF URL: {exc}"

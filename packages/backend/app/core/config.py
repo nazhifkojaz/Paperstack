@@ -1,3 +1,6 @@
+from typing import Self
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,6 +41,33 @@ class Settings(BaseSettings):
     # one-way — removing an email here never demotes an existing admin, so an
     # env edit can't lock you out mid-incident. Demote via the admin console.
     ADMIN_EMAILS: str = ""
+
+    # Where papers are stored: a private bucket on Cloudflare R2 or another
+    # S3-compatible service. Fill in all four, or none to keep storing papers in
+    # each user's GitHub repo or Google Drive.
+    FILES_ENDPOINT_URL: str = ""  # https://<account id>.r2.cloudflarestorage.com
+    FILES_BUCKET: str = ""
+    FILES_ACCESS_KEY_ID: str = ""
+    FILES_SECRET_ACCESS_KEY: str = ""
+
+    @property
+    def files_hosted(self) -> bool:
+        return bool(self.FILES_BUCKET)
+
+    @model_validator(mode="after")
+    def _files_all_or_none(self) -> Self:
+        values = (
+            self.FILES_ENDPOINT_URL,
+            self.FILES_BUCKET,
+            self.FILES_ACCESS_KEY_ID,
+            self.FILES_SECRET_ACCESS_KEY,
+        )
+        if any(values) and not all(values):
+            raise ValueError("Fill in all four FILES_* settings, or none of them.")
+        return self
+
+    # Also the limit in the host's Nginx (client_max_body_size).
+    MAX_PDF_BYTES: int = 50 * 1024 * 1024
 
     # Rate Limiting
     RATE_LIMIT_AUTH_OAUTH: str = "10/minute"

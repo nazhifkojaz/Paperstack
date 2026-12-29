@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from app.core.config import settings
 from app.core.security import decrypt_token
 from app.core.url_safety import UrlSafetyError, ssrf_request_hook, validate_external_url
 from app.services.exceptions import (
@@ -286,6 +287,8 @@ class PdfDownloadService:
                     async for chunk in response.aiter_bytes(chunk_size=CHUNK_SIZE):
                         tmp.write(chunk)
                         file_size += len(chunk)
+                        if file_size > settings.MAX_PDF_BYTES:
+                            raise ValueError("the file is too large")
                     tmp.close()
                     logger.info("Downloaded %d bytes from external URL", file_size)
                     return PdfDownloadResult(
@@ -298,7 +301,7 @@ class PdfDownloadService:
                     Path(tmp.name).unlink(missing_ok=True)
                     raise ExternalUrlError(
                         url=url,
-                        detail=f"Failed to write temp file: {e}",
+                        detail=f"Failed to save the download: {e}",
                     ) from e
 
     async def _download_from_url_bytes(self, url: str | None) -> bytes:
