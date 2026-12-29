@@ -1,48 +1,16 @@
 from typing import AsyncGenerator
 import logging
-import uuid
 import httpx
 from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from app.core import security
 from app.core.http_client import HTTPClientState
-from app.db.engine import SessionLocal
+from app.db.engine import get_db as get_db
 from app.db.models import User
+from app.modules.auth import get_current_user as get_current_user
 from app.services.api_key_service import LLMFeature
 
 logger = logging.getLogger(__name__)
-
-reusable_oauth2 = OAuth2PasswordBearer(
-    tokenUrl="/v1/auth/github/login"  # Used for OpenAPI docs; actual auth is OAuth flow
-)
-
-
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    async with SessionLocal() as session:
-        yield session
-
-
-async def get_current_user(
-    db: AsyncSession = Depends(get_db), token: str = Depends(reusable_oauth2)
-) -> User:
-    user_id = security.verify_access_token(token)
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-        )
-
-    stmt = select(User).where(User.id == uuid.UUID(user_id))
-    result = await db.execute(stmt)
-    user = result.scalar_one_or_none()
-
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    return user
 
 
 async def require_admin(user: User = Depends(get_current_user)) -> User:

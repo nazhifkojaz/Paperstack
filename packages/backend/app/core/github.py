@@ -39,12 +39,13 @@ async def get_github_user(access_token: str) -> Optional[Dict[str, Any]]:
         return response.json()
 
 
-async def get_github_emails(access_token: str) -> Optional[str]:
-    """Fetch the user's primary email from GitHub.
+async def get_github_emails(
+    access_token: str, public_email: Optional[str] = None
+) -> Optional[str]:
+    """Fetch a verified email address of the user from GitHub.
 
-    GitHub's /user endpoint returns email as null for users with private
-    email settings. The /user/emails endpoint returns all verified emails.
-    Returns the primary email address, or None if not found.
+    That is the one on their public profile if GitHub has verified it, else their
+    primary one. None if neither is verified.
     """
     async with httpx.AsyncClient() as client:
         response = await client.get(
@@ -56,8 +57,8 @@ async def get_github_emails(access_token: str) -> Optional[str]:
         )
         if response.status_code != 200:
             return None
-        emails = response.json()
-        for email in emails:
-            if email.get("primary") and email.get("verified"):
+        verified = [email for email in response.json() if email.get("verified")]
+        for email in verified:
+            if public_email and email["email"].lower() == public_email.lower():
                 return email["email"]
-        return None
+        return next((e["email"] for e in verified if e.get("primary")), None)

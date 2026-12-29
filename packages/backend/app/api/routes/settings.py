@@ -54,6 +54,7 @@ async def update_storage_provider(
         select(UserOAuthAccount).where(
             UserOAuthAccount.user_id == current_user.id,
             UserOAuthAccount.provider == data.storage_provider,
+            UserOAuthAccount.encrypted_access_token.is_not(None),
         )
     )
     if result.scalar_one_or_none() is None:
@@ -78,6 +79,8 @@ async def get_connected_accounts(
     result = await db.execute(
         select(UserOAuthAccount.provider).where(
             UserOAuthAccount.user_id == current_user.id,
+            # The new app's sign-in gives no access to a repo or Drive.
+            UserOAuthAccount.encrypted_access_token.is_not(None),
         )
     )
     providers = [row[0] for row in result.all()]

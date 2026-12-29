@@ -221,6 +221,12 @@ Slow work runs in the worker (`python -m app.worker`, started by `pnpm dev`), ne
 
 The queue's tables belong to PgQueuer. When upgrading it, add a migration with the output of `pgq upgrade --plan`, or `tests/modules/test_jobs.py` fails.
 
+### Sign-in
+
+Two ways in, until the switch to the new app. The current site logs in under `/v1/auth` and sends a token with each request. The new app signs in under `/v2/auth` (`app/modules/auth`) and has a session cookie; the `sessions` table holds only a hash of it. `get_current_user` accepts both, so a route needs nothing special. Never make a `GET` route change data: with a cookie, other requests must come from our own pages (`require_same_origin`), but `GET` is not checked.
+
+The new sign-in asks GitHub and Google only for name and verified email, and never touches `user_oauth_accounts.encrypted_*`: older papers are read with those tokens. They are empty for people who only used the new sign-in.
+
 ### Paper files
 
 `app/services/pdf_files.py` is the only place that knows where a paper's PDF is: in our own bucket (`storage_key`), in its owner's GitHub repo or Google Drive (older papers), or nowhere (a linked paper). Read, store and delete through it, never through a storage backend or `app/modules/files` directly. The bucket is off until the four `FILES_*` settings are filled in, so both cases have to work. Tests turn it on with the `paper_storage` fixture.

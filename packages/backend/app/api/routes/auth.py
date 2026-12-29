@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.db.models import User, UserOAuthAccount
 from app.schemas.auth import Token, RefreshTokenRequest, UserResponse
 from app.middleware.rate_limit import limiter
+from app.modules.auth import UseOtherProviderError, user_with_email
 
 logger = logging.getLogger(__name__)
 
@@ -34,21 +35,21 @@ def _is_truthy_verified_claim(value: Any) -> bool:
     return False
 
 
-def _maybe_promote_admin(user: User, *, email_verified: bool) -> None:
+def _maybe_promote_admin(user: User, verified_email: Optional[str]) -> None:
     """Promote a user to admin when their verified email is in ADMIN_EMAILS.
 
     Two deliberate properties:
 
-    * **Verified only.** The match runs against a provider-verified address.
-      An unverified email would let anyone who can sign up with an arbitrary
-      address claim admin just by naming yours.
+    * **Verified only.** The match runs against the address the provider verified
+      in this login, never against ``user.email``, which may be an older one that
+      nobody checked.
     * **One-way.** Never demote here. Clearing ADMIN_EMAILS during an incident
       must not strip every admin on their next login; demotion is an explicit
       action in the admin console.
     """
-    if not email_verified or not user.email:
+    if not verified_email:
         return
-    if user.email.strip().lower() not in settings.admin_email_set:
+    if verified_email.strip().lower() not in settings.admin_email_set:
         return
     if user.role != "admin":
         logger.info("Promoting user %s to admin via ADMIN_EMAILS", user.id)
@@ -67,9 +68,11 @@ async def _upsert_oauth_user(
     encrypted_refresh_token: Optional[str],
     token_expires_at: Optional[datetime],
     extra_data: dict[str, Any],
-    email_verified: bool = False,
 ) -> User:
-    """Upsert user and linked OAuth account. Returns existing or new User."""
+    """Upsert user and linked OAuth account. Returns existing or new User.
+
+    ``provider_email`` must be one that the provider has verified, or None.
+    """
     stmt = select(UserOAuthAccount).where(
         UserOAuthAccount.provider == provider,
         UserOAuthAccount.provider_user_id == provider_user_id,
@@ -83,7 +86,9 @@ async def _upsert_oauth_user(
         if encrypted_refresh_token:
             oauth_account.encrypted_refresh_token = encrypted_refresh_token
         oauth_account.token_expires_at = token_expires_at
-        oauth_account.email = provider_email
+        if provider_email:
+            oauth_account.email = provider_email
+            oauth_account.email_verified = True
         oauth_account.extra_data = {**(oauth_account.extra_data or {}), **extra_data}
         db.add(oauth_account)
 
@@ -103,16 +108,21 @@ async def _upsert_oauth_user(
         user.avatar_url = user.avatar_url or avatar_url
         if provider_email and not user.email:
             user.email = provider_email
-        _maybe_promote_admin(user, email_verified=email_verified)
+        _maybe_promote_admin(user, provider_email)
         db.add(user)
         await db.commit()
         await db.refresh(user)
         return user
 
-    user: Optional[User] = None
-    if provider_email:
-        email_stmt = select(User).where(User.email == provider_email)
-        user = (await db.execute(email_stmt)).scalar_one_or_none()
+    try:
+        user = await user_with_email(db, provider_email)
+    except UseOtherProviderError as exc:
+        before = {"github": "GitHub", "google": "Google"}.get(exc.provider)
+        raise HTTPException(
+            status_code=409,
+            detail="You already have an account with this email address."
+            f" Go back and log in with {before}, as you did before.",
+        ) from exc
 
     if not user:
         # No username: the column is NOT NULL, and the ORM default mints a
@@ -145,7 +155,7 @@ async def _upsert_oauth_user(
             user.access_token = encrypted_access_token
         db.add(user)
 
-    _maybe_promote_admin(user, email_verified=email_verified)
+    _maybe_promote_admin(user, provider_email)
 
     # Create the OAuth account row
     new_account = UserOAuthAccount(
@@ -153,6 +163,7 @@ async def _upsert_oauth_user(
         provider=provider,
         provider_user_id=provider_user_id,
         email=provider_email,
+        email_verified=provider_email is not None,
         encrypted_access_token=encrypted_access_token,
         encrypted_refresh_token=encrypted_refresh_token,
         token_expires_at=token_expires_at,
@@ -203,29 +214,13 @@ async def github_callback(
     if not github_user_data:
         raise HTTPException(status_code=400, detail="Failed to fetch GitHub user")
 
-    # /user returns the *public profile* email, which carries no verification
-    # guarantee; /user/emails filters to primary + verified. Resolving the email
-    # itself is unchanged (that would alter account linking, out of scope here),
-    # but the admin-promotion decision only trusts the verified source. The
-    # extra round-trip is paid only when the address could actually grant admin.
-    email = github_user_data.get("email")
-    email_verified = False
-    if not email:
-        email = await github.get_github_emails(github_token)
-        email_verified = email is not None
-    elif email.strip().lower() in settings.admin_email_set:
-        verified_primary = await github.get_github_emails(github_token)
-        email_verified = (
-            verified_primary is not None
-            and verified_primary.strip().lower() == email.strip().lower()
-        )
+    email = await github.get_github_emails(github_token, github_user_data.get("email"))
 
     user = await _upsert_oauth_user(
         db,
         provider="github",
         provider_user_id=str(github_user_data["id"]),
         provider_email=email,
-        email_verified=email_verified,
         display_name=github_user_data.get("name"),
         avatar_url=github_user_data.get("avatar_url"),
         encrypted_access_token=security.encrypt_token(github_token),
@@ -271,15 +266,13 @@ async def google_callback(
     token_expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
 
     refresh_token = tokens.get("refresh_token")
+    email_verified = _is_truthy_verified_claim(google_user_data.get("email_verified"))
 
     user = await _upsert_oauth_user(
         db,
         provider="google",
         provider_user_id=google_user_data["sub"],
-        provider_email=google_user_data.get("email"),
-        email_verified=_is_truthy_verified_claim(
-            google_user_data.get("email_verified")
-        ),
+        provider_email=google_user_data.get("email") if email_verified else None,
         display_name=google_user_data.get("name"),
         avatar_url=google_user_data.get("picture"),
         encrypted_access_token=security.encrypt_token(tokens["access_token"]),

@@ -73,9 +73,10 @@ type = "layers"
 layers = [
     "app.main",
     "app.worker | app.api",
-    "app.middleware",
     "app.services : app.agent",
+    "app.modules.auth",
     "app.modules.jobs | app.modules.files",
+    "app.middleware",
     "app.utils",
     "app.db",
     "app.schemas",
@@ -96,6 +97,19 @@ name = "Internals of app.modules.files"
 type = "protected"
 protected_modules = ["app.modules.files.bucket"]
 allowed_importers = ["app.modules.files"]
+
+[[tool.importlinter.contracts]]
+name = "Internals of app.modules.auth"
+type = "protected"
+protected_modules = [
+    "app.modules.auth.accounts",
+    "app.modules.auth.current_user",
+    "app.modules.auth.login_attempt",
+    "app.modules.auth.providers",
+    "app.modules.auth.routes",
+    "app.modules.auth.sessions",
+]
+allowed_importers = ["app.modules.auth"]
 
 [tool.uv]
 # pymupdf4llm asks for this layout model, but its licence only allows

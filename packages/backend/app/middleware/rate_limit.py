@@ -1,6 +1,8 @@
 """Rate limiting middleware for Paperstack backend."""
 
+import hashlib
 import logging
+from collections.abc import Callable
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -30,7 +32,7 @@ def user_or_ip(request: Request) -> str:
     CGNAT mobile carrier puts dozens of unrelated users behind one address, so
     a per-IP budget on signup throttles exactly the burst a launch produces.
 
-    Reads the bearer token directly rather than depending on
+    Reads the token or cookie directly rather than depending on
     ``get_current_user``, because slowapi resolves the key before dependencies
     run. Falls back to the address when there is no usable token, so an
     unauthenticated caller is still limited.
@@ -41,11 +43,18 @@ def user_or_ip(request: Request) -> str:
         user_id = security.verify_access_token(token.strip())
         if user_id:
             return f"user:{user_id}"
+    if session := request.cookies.get(security.SESSION_COOKIE):
+        return f"session:{hashlib.sha256(session.encode()).hexdigest()}"
     return get_remote_address(request)
 
 
 # Create limiter instance
 limiter = Limiter(key_func=get_identifier)
+
+
+def rate_limit[**P, R](rate: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """``limiter.limit`` with types, for code that is checked in strict mode."""
+    return limiter.limit(rate)
 
 
 async def rate_limit_exceeded_handler(

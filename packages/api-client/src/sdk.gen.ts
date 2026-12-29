@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddPdfToCollectionData, AddPdfToCollectionErrors, AddPdfToCollectionResponses, AddTagToPdfData, AddTagToPdfErrors, AddTagToPdfResponses, AnalyzePaperData, AnalyzePaperErrors, AnalyzePaperResponses, AutoExtractCitationData, AutoExtractCitationErrors, AutoExtractCitationResponses, BuildCollectionGraphData, BuildCollectionGraphErrors, BuildCollectionGraphResponses, BulkSummarizeCollectionData, BulkSummarizeCollectionErrors, BulkSummarizeCollectionResponses, CancelCacheEntryData, CancelCacheEntryErrors, CancelCacheEntryResponses, CheckPdfUrlData, CheckPdfUrlErrors, CheckPdfUrlResponses, CreateAnnotationData, CreateAnnotationErrors, CreateAnnotationResponses, CreateAnnotationSetData, CreateAnnotationSetErrors, CreateAnnotationSetResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateCollectionData, CreateCollectionErrors, CreateCollectionResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateModelData, CreateModelErrors, CreateModelResponses, CreateOrUpdateCitationData, CreateOrUpdateCitationErrors, CreateOrUpdateCitationResponses, CreateTagData, CreateTagErrors, CreateTagResponses, DashboardFeatureDetailData, DashboardFeatureDetailErrors, DashboardFeatureDetailResponses, DashboardModelDetailData, DashboardModelDetailErrors, DashboardModelDetailResponses, DashboardModelsData, DashboardModelsErrors, DashboardModelsResponses, DashboardOverviewData, DashboardOverviewResponses, DashboardTopUsersData, DashboardTopUsersErrors, DashboardTopUsersResponses, DashboardUsageData, DashboardUsageErrors, DashboardUsageResponses, DashboardUserDetailData, DashboardUserDetailErrors, DashboardUserDetailResponses, DeleteAnnotationData, DeleteAnnotationErrors, DeleteAnnotationResponses, DeleteAnnotationSetData, DeleteAnnotationSetErrors, DeleteAnnotationSetResponses, DeleteApiKeyData, DeleteApiKeyErrors, DeleteApiKeyResponses, DeleteCacheData, DeleteCacheErrors, DeleteCacheResponses, DeleteCollectionData, DeleteCollectionErrors, DeleteCollectionResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeletePdfData, DeletePdfErrors, DeletePdfResponses, DeleteTagData, DeleteTagErrors, DeleteTagResponses, ExplainAnnotationData, ExplainAnnotationErrors, ExplainAnnotationResponses, ExportAnnotatedPdfData, ExportAnnotatedPdfErrors, ExportAnnotatedPdfResponses, ExportCitationsData, ExportCitationsErrors, ExportCitationsResponses, ExportCollectionData, ExportCollectionErrors, ExportCollectionResponses, ForgetModelFormatData, ForgetModelFormatErrors, ForgetModelFormatResponses, GenerateCollectionGapsData, GenerateCollectionGapsErrors, GenerateCollectionGapsResponses, GenerateSummaryData, GenerateSummaryErrors, GenerateSummaryResponses, GetCacheEntryData, GetCacheEntryErrors, GetCacheEntryResponses, GetCitationData, GetCitationErrors, GetCitationResponses, GetCollectionComparisonData, GetCollectionComparisonErrors, GetCollectionComparisonResponses, GetCollectionDuplicatesData, GetCollectionDuplicatesErrors, GetCollectionDuplicatesResponses, GetCollectionGraphData, GetCollectionGraphErrors, GetCollectionGraphResponses, GetCollectionInsightData, GetCollectionInsightErrors, GetCollectionInsightResponses, GetCollectionOverviewData, GetCollectionOverviewErrors, GetCollectionOverviewResponses, GetCollectionRecommendationsData, GetCollectionRecommendationsErrors, GetCollectionRecommendationsResponses, GetCollectionSummariesData, GetCollectionSummariesErrors, GetCollectionSummariesResponses, GetColorLabelsData, GetColorLabelsResponses, GetConnectedAccountsData, GetConnectedAccountsResponses, GetFileCopyStatusData, GetFileCopyStatusResponses, GetIndexStatusData, GetIndexStatusErrors, GetIndexStatusResponses, GetLlmPreferencesData, GetLlmPreferencesResponses, GetMeData, GetMeResponses, GetMessagesData, GetMessagesErrors, GetMessagesResponses, GetModelSourcesData, GetModelSourcesResponses, GetPdfCollectionsData, GetPdfCollectionsErrors, GetPdfCollectionsResponses, GetPdfContentData, GetPdfContentErrors, GetPdfContentResponses, GetPdfData, GetPdfErrors, GetPdfResponses, GetQuotaData, GetQuotaResponses, GetSummaryData, GetSummaryErrors, GetSummaryResponses, GithubCallbackData, GithubCallbackErrors, GithubCallbackResponses, GithubLoginData, GithubLoginResponses, GoogleCallbackData, GoogleCallbackErrors, GoogleCallbackResponses, GoogleLoginData, GoogleLoginResponses, HealthCheckData, HealthCheckResponses, LinkPdfData, LinkPdfErrors, LinkPdfResponses, ListAnnotationsData, ListAnnotationsErrors, ListAnnotationSetsData, ListAnnotationSetsErrors, ListAnnotationSetsResponses, ListAnnotationsResponses, ListApiKeysData, ListApiKeysResponses, ListAuditEntriesData, ListAuditEntriesErrors, ListAuditEntriesResponses, ListCacheData, ListCacheErrors, ListCacheResponses, ListCollectionsData, ListCollectionsResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListModelsData, ListModelsResponses, ListPdfsData, ListPdfsErrors, ListPdfsResponses, ListSettingsData, ListSettingsResponses, ListTagsData, ListTagsResponses, ListTierQuotasData, ListTierQuotasResponses, ListUpstreamData, ListUpstreamErrors, ListUpstreamResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LogoutData, LogoutResponses, LookupCitationData, LookupCitationErrors, LookupCitationResponses, ParaphraseAnnotationData, ParaphraseAnnotationErrors, ParaphraseAnnotationResponses, RecheckApiKeyData, RecheckApiKeyErrors, RecheckApiKeyResponses, RefreshTokenData, RefreshTokenErrors, RefreshTokenResponses, ReindexPdfData, ReindexPdfErrors, ReindexPdfResponses, RemovePdfFromCollectionData, RemovePdfFromCollectionErrors, RemovePdfFromCollectionResponses, RemoveTagFromPdfData, RemoveTagFromPdfErrors, RemoveTagFromPdfResponses, ReorderModelsData, ReorderModelsErrors, ReorderModelsResponses, ResetUserQuotaData, ResetUserQuotaErrors, ResetUserQuotaResponses, SemanticSearchData, SemanticSearchErrors, SemanticSearchResponses, SetupProfileData, SetupProfileErrors, SetupProfileResponses, StartFileCopyData, StartFileCopyErrors, StartFileCopyResponses, StopFileCopyData, StopFileCopyResponses, StreamMessageData, StreamMessageErrors, StreamMessageResponses, SwapCollectionPositionsData, SwapCollectionPositionsErrors, SwapCollectionPositionsResponses, SynthesizeCollectionData, SynthesizeCollectionErrors, SynthesizeCollectionResponses, UpdateAnnotationData, UpdateAnnotationErrors, UpdateAnnotationResponses, UpdateAnnotationSetData, UpdateAnnotationSetErrors, UpdateAnnotationSetResponses, UpdateCollectionData, UpdateCollectionErrors, UpdateCollectionResponses, UpdateColorLabelsData, UpdateColorLabelsErrors, UpdateColorLabelsResponses, UpdateLlmPreferencesData, UpdateLlmPreferencesErrors, UpdateLlmPreferencesResponses, UpdateModelData, UpdateModelErrors, UpdateModelResponses, UpdatePdfData, UpdatePdfErrors, UpdatePdfResponses, UpdateProfileData, UpdateProfileErrors, UpdateProfileResponses, UpdateSettingsData, UpdateSettingsErrors, UpdateSettingsResponses, UpdateStorageProviderData, UpdateStorageProviderErrors, UpdateStorageProviderResponses, UpdateSummaryData, UpdateSummaryErrors, UpdateSummaryResponses, UpdateTagData, UpdateTagErrors, UpdateTagResponses, UpdateTierQuotasData, UpdateTierQuotasErrors, UpdateTierQuotasResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadPdfData, UploadPdfErrors, UploadPdfResponses, UsernameAvailableData, UsernameAvailableErrors, UsernameAvailableResponses, ValidateCitationsData, ValidateCitationsErrors, ValidateCitationsResponses } from './types.gen';
+import type { AddPdfToCollectionData, AddPdfToCollectionErrors, AddPdfToCollectionResponses, AddTagToPdfData, AddTagToPdfErrors, AddTagToPdfResponses, AnalyzePaperData, AnalyzePaperErrors, AnalyzePaperResponses, AutoExtractCitationData, AutoExtractCitationErrors, AutoExtractCitationResponses, BuildCollectionGraphData, BuildCollectionGraphErrors, BuildCollectionGraphResponses, BulkSummarizeCollectionData, BulkSummarizeCollectionErrors, BulkSummarizeCollectionResponses, CancelCacheEntryData, CancelCacheEntryErrors, CancelCacheEntryResponses, CheckPdfUrlData, CheckPdfUrlErrors, CheckPdfUrlResponses, CreateAnnotationData, CreateAnnotationErrors, CreateAnnotationResponses, CreateAnnotationSetData, CreateAnnotationSetErrors, CreateAnnotationSetResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateCollectionData, CreateCollectionErrors, CreateCollectionResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateModelData, CreateModelErrors, CreateModelResponses, CreateOrUpdateCitationData, CreateOrUpdateCitationErrors, CreateOrUpdateCitationResponses, CreateTagData, CreateTagErrors, CreateTagResponses, DashboardFeatureDetailData, DashboardFeatureDetailErrors, DashboardFeatureDetailResponses, DashboardModelDetailData, DashboardModelDetailErrors, DashboardModelDetailResponses, DashboardModelsData, DashboardModelsErrors, DashboardModelsResponses, DashboardOverviewData, DashboardOverviewResponses, DashboardTopUsersData, DashboardTopUsersErrors, DashboardTopUsersResponses, DashboardUsageData, DashboardUsageErrors, DashboardUsageResponses, DashboardUserDetailData, DashboardUserDetailErrors, DashboardUserDetailResponses, DeleteAnnotationData, DeleteAnnotationErrors, DeleteAnnotationResponses, DeleteAnnotationSetData, DeleteAnnotationSetErrors, DeleteAnnotationSetResponses, DeleteApiKeyData, DeleteApiKeyErrors, DeleteApiKeyResponses, DeleteCacheData, DeleteCacheErrors, DeleteCacheResponses, DeleteCollectionData, DeleteCollectionErrors, DeleteCollectionResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeletePdfData, DeletePdfErrors, DeletePdfResponses, DeleteTagData, DeleteTagErrors, DeleteTagResponses, EndOtherSessionsData, EndOtherSessionsResponses, EndSessionData, EndSessionErrors, EndSessionResponses, ExplainAnnotationData, ExplainAnnotationErrors, ExplainAnnotationResponses, ExportAnnotatedPdfData, ExportAnnotatedPdfErrors, ExportAnnotatedPdfResponses, ExportCitationsData, ExportCitationsErrors, ExportCitationsResponses, ExportCollectionData, ExportCollectionErrors, ExportCollectionResponses, ForgetModelFormatData, ForgetModelFormatErrors, ForgetModelFormatResponses, GenerateCollectionGapsData, GenerateCollectionGapsErrors, GenerateCollectionGapsResponses, GenerateSummaryData, GenerateSummaryErrors, GenerateSummaryResponses, GetCacheEntryData, GetCacheEntryErrors, GetCacheEntryResponses, GetCitationData, GetCitationErrors, GetCitationResponses, GetCollectionComparisonData, GetCollectionComparisonErrors, GetCollectionComparisonResponses, GetCollectionDuplicatesData, GetCollectionDuplicatesErrors, GetCollectionDuplicatesResponses, GetCollectionGraphData, GetCollectionGraphErrors, GetCollectionGraphResponses, GetCollectionInsightData, GetCollectionInsightErrors, GetCollectionInsightResponses, GetCollectionOverviewData, GetCollectionOverviewErrors, GetCollectionOverviewResponses, GetCollectionRecommendationsData, GetCollectionRecommendationsErrors, GetCollectionRecommendationsResponses, GetCollectionSummariesData, GetCollectionSummariesErrors, GetCollectionSummariesResponses, GetColorLabelsData, GetColorLabelsResponses, GetConnectedAccountsData, GetConnectedAccountsResponses, GetFileCopyStatusData, GetFileCopyStatusResponses, GetIndexStatusData, GetIndexStatusErrors, GetIndexStatusResponses, GetLlmPreferencesData, GetLlmPreferencesResponses, GetMeData, GetMeResponses, GetMessagesData, GetMessagesErrors, GetMessagesResponses, GetModelSourcesData, GetModelSourcesResponses, GetPdfCollectionsData, GetPdfCollectionsErrors, GetPdfCollectionsResponses, GetPdfContentData, GetPdfContentErrors, GetPdfContentResponses, GetPdfData, GetPdfErrors, GetPdfResponses, GetQuotaData, GetQuotaResponses, GetSummaryData, GetSummaryErrors, GetSummaryResponses, GithubCallbackData, GithubCallbackErrors, GithubCallbackResponses, GithubLoginData, GithubLoginResponses, GoogleCallbackData, GoogleCallbackErrors, GoogleCallbackResponses, GoogleLoginData, GoogleLoginResponses, HealthCheckData, HealthCheckResponses, LinkPdfData, LinkPdfErrors, LinkPdfResponses, ListAnnotationsData, ListAnnotationsErrors, ListAnnotationSetsData, ListAnnotationSetsErrors, ListAnnotationSetsResponses, ListAnnotationsResponses, ListApiKeysData, ListApiKeysResponses, ListAuditEntriesData, ListAuditEntriesErrors, ListAuditEntriesResponses, ListCacheData, ListCacheErrors, ListCacheResponses, ListCollectionsData, ListCollectionsResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListModelsData, ListModelsResponses, ListPdfsData, ListPdfsErrors, ListPdfsResponses, ListSessionsData, ListSessionsResponses, ListSettingsData, ListSettingsResponses, ListTagsData, ListTagsResponses, ListTierQuotasData, ListTierQuotasResponses, ListUpstreamData, ListUpstreamErrors, ListUpstreamResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LogoutData, LogoutResponses, LookupCitationData, LookupCitationErrors, LookupCitationResponses, ParaphraseAnnotationData, ParaphraseAnnotationErrors, ParaphraseAnnotationResponses, RecheckApiKeyData, RecheckApiKeyErrors, RecheckApiKeyResponses, RefreshTokenData, RefreshTokenErrors, RefreshTokenResponses, ReindexPdfData, ReindexPdfErrors, ReindexPdfResponses, RemovePdfFromCollectionData, RemovePdfFromCollectionErrors, RemovePdfFromCollectionResponses, RemoveTagFromPdfData, RemoveTagFromPdfErrors, RemoveTagFromPdfResponses, ReorderModelsData, ReorderModelsErrors, ReorderModelsResponses, ResetUserQuotaData, ResetUserQuotaErrors, ResetUserQuotaResponses, SemanticSearchData, SemanticSearchErrors, SemanticSearchResponses, SetupProfileData, SetupProfileErrors, SetupProfileResponses, SignOutData, SignOutResponses, StartFileCopyData, StartFileCopyErrors, StartFileCopyResponses, StopFileCopyData, StopFileCopyResponses, StreamMessageData, StreamMessageErrors, StreamMessageResponses, SwapCollectionPositionsData, SwapCollectionPositionsErrors, SwapCollectionPositionsResponses, SynthesizeCollectionData, SynthesizeCollectionErrors, SynthesizeCollectionResponses, UpdateAnnotationData, UpdateAnnotationErrors, UpdateAnnotationResponses, UpdateAnnotationSetData, UpdateAnnotationSetErrors, UpdateAnnotationSetResponses, UpdateCollectionData, UpdateCollectionErrors, UpdateCollectionResponses, UpdateColorLabelsData, UpdateColorLabelsErrors, UpdateColorLabelsResponses, UpdateLlmPreferencesData, UpdateLlmPreferencesErrors, UpdateLlmPreferencesResponses, UpdateModelData, UpdateModelErrors, UpdateModelResponses, UpdatePdfData, UpdatePdfErrors, UpdatePdfResponses, UpdateProfileData, UpdateProfileErrors, UpdateProfileResponses, UpdateSettingsData, UpdateSettingsErrors, UpdateSettingsResponses, UpdateStorageProviderData, UpdateStorageProviderErrors, UpdateStorageProviderResponses, UpdateSummaryData, UpdateSummaryErrors, UpdateSummaryResponses, UpdateTagData, UpdateTagErrors, UpdateTagResponses, UpdateTierQuotasData, UpdateTierQuotasErrors, UpdateTierQuotasResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadPdfData, UploadPdfErrors, UploadPdfResponses, UsernameAvailableData, UsernameAvailableErrors, UsernameAvailableResponses, ValidateCitationsData, ValidateCitationsErrors, ValidateCitationsResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -71,7 +71,11 @@ export const refreshToken = <ThrowOnError extends boolean = false>(options: Opti
  * Return current user profile.
  */
 export const getMe = <ThrowOnError extends boolean = false>(options?: Options<GetMeData, ThrowOnError>): RequestResult<GetMeResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetMeResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/auth/me',
     ...options
 });
@@ -84,13 +88,77 @@ export const getMe = <ThrowOnError extends boolean = false>(options?: Options<Ge
 export const logout = <ThrowOnError extends boolean = false>(options?: Options<LogoutData, ThrowOnError>): RequestResult<LogoutResponses, unknown, ThrowOnError> => (options?.client ?? client).post<LogoutResponses, unknown, ThrowOnError>({ url: '/v1/auth/logout', ...options });
 
 /**
+ * Sign Out
+ *
+ * End this browser's session.
+ */
+export const signOut = <ThrowOnError extends boolean = false>(options?: Options<SignOutData, ThrowOnError>): RequestResult<SignOutResponses, unknown, ThrowOnError> => (options?.client ?? client).post<SignOutResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/auth/logout',
+    ...options
+});
+
+/**
+ * End Other Sessions
+ *
+ * Sign out everywhere except in this browser.
+ */
+export const endOtherSessions = <ThrowOnError extends boolean = false>(options?: Options<EndOtherSessionsData, ThrowOnError>): RequestResult<EndOtherSessionsResponses, unknown, ThrowOnError> => (options?.client ?? client).delete<EndOtherSessionsResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/auth/sessions',
+    ...options
+});
+
+/**
+ * List Sessions
+ *
+ * The browsers this user is signed in on, the last used first.
+ */
+export const listSessions = <ThrowOnError extends boolean = false>(options?: Options<ListSessionsData, ThrowOnError>): RequestResult<ListSessionsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListSessionsResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/auth/sessions',
+    ...options
+});
+
+/**
+ * End Session
+ *
+ * Sign out one browser.
+ */
+export const endSession = <ThrowOnError extends boolean = false>(options: Options<EndSessionData, ThrowOnError>): RequestResult<EndSessionResponses, EndSessionErrors, ThrowOnError> => (options.client ?? client).delete<EndSessionResponses, EndSessionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/auth/sessions/{session_id}',
+    ...options
+});
+
+/**
  * Upload Pdf
  *
  * Upload a new PDF.
  */
 export const uploadPdf = <ThrowOnError extends boolean = false>(options: Options<UploadPdfData, ThrowOnError>): RequestResult<UploadPdfResponses, UploadPdfErrors, ThrowOnError> => (options.client ?? client).post<UploadPdfResponses, UploadPdfErrors, ThrowOnError>({
     ...formDataBodySerializer,
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/upload',
     ...options,
     headers: {
@@ -105,7 +173,11 @@ export const uploadPdf = <ThrowOnError extends boolean = false>(options: Options
  * Validate a URL points to a viewable PDF before adding it.
  */
 export const checkPdfUrl = <ThrowOnError extends boolean = false>(options: Options<CheckPdfUrlData, ThrowOnError>): RequestResult<CheckPdfUrlResponses, CheckPdfUrlErrors, ThrowOnError> => (options.client ?? client).post<CheckPdfUrlResponses, CheckPdfUrlErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/check-url',
     ...options,
     headers: {
@@ -120,7 +192,11 @@ export const checkPdfUrl = <ThrowOnError extends boolean = false>(options: Optio
  * Create a PDF entry from an external URL (no file upload/storage).
  */
 export const linkPdf = <ThrowOnError extends boolean = false>(options: Options<LinkPdfData, ThrowOnError>): RequestResult<LinkPdfResponses, LinkPdfErrors, ThrowOnError> => (options.client ?? client).post<LinkPdfResponses, LinkPdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/link',
     ...options,
     headers: {
@@ -135,7 +211,11 @@ export const linkPdf = <ThrowOnError extends boolean = false>(options: Options<L
  * List PDFs with filtering, sorting, and pagination.
  */
 export const listPdfs = <ThrowOnError extends boolean = false>(options?: Options<ListPdfsData, ThrowOnError>): RequestResult<ListPdfsResponses, ListPdfsErrors, ThrowOnError> => (options?.client ?? client).get<ListPdfsResponses, ListPdfsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs',
     ...options
 });
@@ -146,7 +226,11 @@ export const listPdfs = <ThrowOnError extends boolean = false>(options?: Options
  * Delete a PDF and its file.
  */
 export const deletePdf = <ThrowOnError extends boolean = false>(options: Options<DeletePdfData, ThrowOnError>): RequestResult<DeletePdfResponses, DeletePdfErrors, ThrowOnError> => (options.client ?? client).delete<DeletePdfResponses, DeletePdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}',
     ...options
 });
@@ -157,7 +241,11 @@ export const deletePdf = <ThrowOnError extends boolean = false>(options: Options
  * Get a specific PDF by ID.
  */
 export const getPdf = <ThrowOnError extends boolean = false>(options: Options<GetPdfData, ThrowOnError>): RequestResult<GetPdfResponses, GetPdfErrors, ThrowOnError> => (options.client ?? client).get<GetPdfResponses, GetPdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}',
     ...options
 });
@@ -168,7 +256,11 @@ export const getPdf = <ThrowOnError extends boolean = false>(options: Options<Ge
  * Update a PDF's metadata.
  */
 export const updatePdf = <ThrowOnError extends boolean = false>(options: Options<UpdatePdfData, ThrowOnError>): RequestResult<UpdatePdfResponses, UpdatePdfErrors, ThrowOnError> => (options.client ?? client).patch<UpdatePdfResponses, UpdatePdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}',
     ...options,
     headers: {
@@ -183,7 +275,11 @@ export const updatePdf = <ThrowOnError extends boolean = false>(options: Options
  * Return the indexing status of a PDF.
  */
 export const getIndexStatus = <ThrowOnError extends boolean = false>(options: Options<GetIndexStatusData, ThrowOnError>): RequestResult<GetIndexStatusResponses, GetIndexStatusErrors, ThrowOnError> => (options.client ?? client).get<GetIndexStatusResponses, GetIndexStatusErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/index-status',
     ...options
 });
@@ -194,7 +290,11 @@ export const getIndexStatus = <ThrowOnError extends boolean = false>(options: Op
  * Re-trigger indexing for a PDF (manual retry or forced re-index).
  */
 export const reindexPdf = <ThrowOnError extends boolean = false>(options: Options<ReindexPdfData, ThrowOnError>): RequestResult<ReindexPdfResponses, ReindexPdfErrors, ThrowOnError> => (options.client ?? client).post<ReindexPdfResponses, ReindexPdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/reindex',
     ...options
 });
@@ -205,7 +305,11 @@ export const reindexPdf = <ThrowOnError extends boolean = false>(options: Option
  * Return the PDF file itself. Browsers may keep it, checked by ETag.
  */
 export const getPdfContent = <ThrowOnError extends boolean = false>(options: Options<GetPdfContentData, ThrowOnError>): RequestResult<GetPdfContentResponses, GetPdfContentErrors, ThrowOnError> => (options.client ?? client).get<GetPdfContentResponses, GetPdfContentErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/content',
     ...options
 });
@@ -216,7 +320,11 @@ export const getPdfContent = <ThrowOnError extends boolean = false>(options: Opt
  * Get all collections a PDF belongs to.
  */
 export const getPdfCollections = <ThrowOnError extends boolean = false>(options: Options<GetPdfCollectionsData, ThrowOnError>): RequestResult<GetPdfCollectionsResponses, GetPdfCollectionsErrors, ThrowOnError> => (options.client ?? client).get<GetPdfCollectionsResponses, GetPdfCollectionsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/collections',
     ...options
 });
@@ -227,7 +335,11 @@ export const getPdfCollections = <ThrowOnError extends boolean = false>(options:
  * Fetch the PDF, overlay annotations, and return the baked PDF.
  */
 export const exportAnnotatedPdf = <ThrowOnError extends boolean = false>(options: Options<ExportAnnotatedPdfData, ThrowOnError>): RequestResult<ExportAnnotatedPdfResponses, ExportAnnotatedPdfErrors, ThrowOnError> => (options.client ?? client).get<ExportAnnotatedPdfResponses, ExportAnnotatedPdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/export-annotated',
     ...options
 });
@@ -238,7 +350,11 @@ export const exportAnnotatedPdf = <ThrowOnError extends boolean = false>(options
  * Fetch the summary row for a PDF (404 when none exists yet).
  */
 export const getSummary = <ThrowOnError extends boolean = false>(options: Options<GetSummaryData, ThrowOnError>): RequestResult<GetSummaryResponses, GetSummaryErrors, ThrowOnError> => (options.client ?? client).get<GetSummaryResponses, GetSummaryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/summary',
     ...options
 });
@@ -249,7 +365,11 @@ export const getSummary = <ThrowOnError extends boolean = false>(options: Option
  * Apply manual edits to summary fields (upserts a row when missing).
  */
 export const updateSummary = <ThrowOnError extends boolean = false>(options: Options<UpdateSummaryData, ThrowOnError>): RequestResult<UpdateSummaryResponses, UpdateSummaryErrors, ThrowOnError> => (options.client ?? client).patch<UpdateSummaryResponses, UpdateSummaryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/summary',
     ...options,
     headers: {
@@ -264,7 +384,11 @@ export const updateSummary = <ThrowOnError extends boolean = false>(options: Opt
  * Trigger (or re-trigger) summary generation for one PDF.
  */
 export const generateSummary = <ThrowOnError extends boolean = false>(options: Options<GenerateSummaryData, ThrowOnError>): RequestResult<GenerateSummaryResponses, GenerateSummaryErrors, ThrowOnError> => (options.client ?? client).post<GenerateSummaryResponses, GenerateSummaryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/summary',
     ...options
 });
@@ -275,7 +399,11 @@ export const generateSummary = <ThrowOnError extends boolean = false>(options: O
  * List all collections for the user.
  */
 export const listCollections = <ThrowOnError extends boolean = false>(options?: Options<ListCollectionsData, ThrowOnError>): RequestResult<ListCollectionsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListCollectionsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections',
     ...options
 });
@@ -286,7 +414,11 @@ export const listCollections = <ThrowOnError extends boolean = false>(options?: 
  * Create a new collection.
  */
 export const createCollection = <ThrowOnError extends boolean = false>(options: Options<CreateCollectionData, ThrowOnError>): RequestResult<CreateCollectionResponses, CreateCollectionErrors, ThrowOnError> => (options.client ?? client).post<CreateCollectionResponses, CreateCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections',
     ...options,
     headers: {
@@ -301,7 +433,11 @@ export const createCollection = <ThrowOnError extends boolean = false>(options: 
  * Delete a collection. Child collections are reparented to the parent.
  */
 export const deleteCollection = <ThrowOnError extends boolean = false>(options: Options<DeleteCollectionData, ThrowOnError>): RequestResult<DeleteCollectionResponses, DeleteCollectionErrors, ThrowOnError> => (options.client ?? client).delete<DeleteCollectionResponses, DeleteCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}',
     ...options
 });
@@ -312,7 +448,11 @@ export const deleteCollection = <ThrowOnError extends boolean = false>(options: 
  * Update a collection.
  */
 export const updateCollection = <ThrowOnError extends boolean = false>(options: Options<UpdateCollectionData, ThrowOnError>): RequestResult<UpdateCollectionResponses, UpdateCollectionErrors, ThrowOnError> => (options.client ?? client).patch<UpdateCollectionResponses, UpdateCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}',
     ...options,
     headers: {
@@ -327,7 +467,11 @@ export const updateCollection = <ThrowOnError extends boolean = false>(options: 
  * Atomically exchange positions between two sibling collections.
  */
 export const swapCollectionPositions = <ThrowOnError extends boolean = false>(options: Options<SwapCollectionPositionsData, ThrowOnError>): RequestResult<SwapCollectionPositionsResponses, SwapCollectionPositionsErrors, ThrowOnError> => (options.client ?? client).post<SwapCollectionPositionsResponses, SwapCollectionPositionsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/swap-positions',
     ...options,
     headers: {
@@ -342,7 +486,11 @@ export const swapCollectionPositions = <ThrowOnError extends boolean = false>(op
  * Add a PDF to a collection.
  */
 export const addPdfToCollection = <ThrowOnError extends boolean = false>(options: Options<AddPdfToCollectionData, ThrowOnError>): RequestResult<AddPdfToCollectionResponses, AddPdfToCollectionErrors, ThrowOnError> => (options.client ?? client).post<AddPdfToCollectionResponses, AddPdfToCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/pdfs',
     ...options
 });
@@ -353,7 +501,11 @@ export const addPdfToCollection = <ThrowOnError extends boolean = false>(options
  * Remove a PDF from a collection.
  */
 export const removePdfFromCollection = <ThrowOnError extends boolean = false>(options: Options<RemovePdfFromCollectionData, ThrowOnError>): RequestResult<RemovePdfFromCollectionResponses, RemovePdfFromCollectionErrors, ThrowOnError> => (options.client ?? client).delete<RemovePdfFromCollectionResponses, RemovePdfFromCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/pdfs/{pdf_id}',
     ...options
 });
@@ -364,7 +516,11 @@ export const removePdfFromCollection = <ThrowOnError extends boolean = false>(op
  * Export a collection's citations as BibTeX or Markdown.
  */
 export const exportCollection = <ThrowOnError extends boolean = false>(options: Options<ExportCollectionData, ThrowOnError>): RequestResult<ExportCollectionResponses, ExportCollectionErrors, ThrowOnError> => (options.client ?? client).get<ExportCollectionResponses, ExportCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/export',
     ...options
 });
@@ -375,7 +531,11 @@ export const exportCollection = <ThrowOnError extends boolean = false>(options: 
  * Return aggregate stats for a collection.
  */
 export const getCollectionOverview = <ThrowOnError extends boolean = false>(options: Options<GetCollectionOverviewData, ThrowOnError>): RequestResult<GetCollectionOverviewResponses, GetCollectionOverviewErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionOverviewResponses, GetCollectionOverviewErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/overview',
     ...options
 });
@@ -386,7 +546,11 @@ export const getCollectionOverview = <ThrowOnError extends boolean = false>(opti
  * Return all summary rows for members of a collection.
  */
 export const getCollectionSummaries = <ThrowOnError extends boolean = false>(options: Options<GetCollectionSummariesData, ThrowOnError>): RequestResult<GetCollectionSummariesResponses, GetCollectionSummariesErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionSummariesResponses, GetCollectionSummariesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/summaries',
     ...options
 });
@@ -397,7 +561,11 @@ export const getCollectionSummaries = <ThrowOnError extends boolean = false>(opt
  * Queue summary generation for every member paper missing one.
  */
 export const bulkSummarizeCollection = <ThrowOnError extends boolean = false>(options: Options<BulkSummarizeCollectionData, ThrowOnError>): RequestResult<BulkSummarizeCollectionResponses, BulkSummarizeCollectionErrors, ThrowOnError> => (options.client ?? client).post<BulkSummarizeCollectionResponses, BulkSummarizeCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/summaries',
     ...options
 });
@@ -408,7 +576,11 @@ export const bulkSummarizeCollection = <ThrowOnError extends boolean = false>(op
  * Comparison matrix rows: one per member paper, with optional summary.
  */
 export const getCollectionComparison = <ThrowOnError extends boolean = false>(options: Options<GetCollectionComparisonData, ThrowOnError>): RequestResult<GetCollectionComparisonResponses, GetCollectionComparisonErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionComparisonResponses, GetCollectionComparisonErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/comparison',
     ...options
 });
@@ -419,7 +591,11 @@ export const getCollectionComparison = <ThrowOnError extends boolean = false>(op
  * Trigger (or re-trigger) cross-paper synthesis generation.
  */
 export const synthesizeCollection = <ThrowOnError extends boolean = false>(options: Options<SynthesizeCollectionData, ThrowOnError>): RequestResult<SynthesizeCollectionResponses, SynthesizeCollectionErrors, ThrowOnError> => (options.client ?? client).post<SynthesizeCollectionResponses, SynthesizeCollectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/synthesize',
     ...options
 });
@@ -430,7 +606,11 @@ export const synthesizeCollection = <ThrowOnError extends boolean = false>(optio
  * Trigger (or re-trigger) gap/contradiction/lineage analysis.
  */
 export const generateCollectionGaps = <ThrowOnError extends boolean = false>(options: Options<GenerateCollectionGapsData, ThrowOnError>): RequestResult<GenerateCollectionGapsResponses, GenerateCollectionGapsErrors, ThrowOnError> => (options.client ?? client).post<GenerateCollectionGapsResponses, GenerateCollectionGapsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/insights/gaps',
     ...options
 });
@@ -441,7 +621,11 @@ export const generateCollectionGaps = <ThrowOnError extends boolean = false>(opt
  * Fetch the insight row for a collection (404 when none exists).
  */
 export const getCollectionInsight = <ThrowOnError extends boolean = false>(options: Options<GetCollectionInsightData, ThrowOnError>): RequestResult<GetCollectionInsightResponses, GetCollectionInsightErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionInsightResponses, GetCollectionInsightErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/insights/{kind}',
     ...options
 });
@@ -452,7 +636,11 @@ export const getCollectionInsight = <ThrowOnError extends boolean = false>(optio
  * Fetch the graph row for a collection (404 when none exists).
  */
 export const getCollectionGraph = <ThrowOnError extends boolean = false>(options: Options<GetCollectionGraphData, ThrowOnError>): RequestResult<GetCollectionGraphResponses, GetCollectionGraphErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionGraphResponses, GetCollectionGraphErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/graph',
     ...options
 });
@@ -467,7 +655,11 @@ export const getCollectionGraph = <ThrowOnError extends boolean = false>(options
  * Requires >=2 member papers.
  */
 export const buildCollectionGraph = <ThrowOnError extends boolean = false>(options: Options<BuildCollectionGraphData, ThrowOnError>): RequestResult<BuildCollectionGraphResponses, BuildCollectionGraphErrors, ThrowOnError> => (options.client ?? client).post<BuildCollectionGraphResponses, BuildCollectionGraphErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/graph',
     ...options
 });
@@ -478,7 +670,11 @@ export const buildCollectionGraph = <ThrowOnError extends boolean = false>(optio
  * Return near-duplicate paper pairs within a collection.
  */
 export const getCollectionDuplicates = <ThrowOnError extends boolean = false>(options: Options<GetCollectionDuplicatesData, ThrowOnError>): RequestResult<GetCollectionDuplicatesResponses, GetCollectionDuplicatesErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionDuplicatesResponses, GetCollectionDuplicatesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/duplicates',
     ...options
 });
@@ -498,7 +694,11 @@ export const getCollectionDuplicates = <ThrowOnError extends boolean = false>(op
  * and ``generated_at`` surfaced alongside it (the frontend change is additive).
  */
 export const getCollectionRecommendations = <ThrowOnError extends boolean = false>(options: Options<GetCollectionRecommendationsData, ThrowOnError>): RequestResult<GetCollectionRecommendationsResponses, GetCollectionRecommendationsErrors, ThrowOnError> => (options.client ?? client).get<GetCollectionRecommendationsResponses, GetCollectionRecommendationsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/collections/{collection_id}/recommendations',
     ...options
 });
@@ -509,7 +709,11 @@ export const getCollectionRecommendations = <ThrowOnError extends boolean = fals
  * List all tags for the user.
  */
 export const listTags = <ThrowOnError extends boolean = false>(options?: Options<ListTagsData, ThrowOnError>): RequestResult<ListTagsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListTagsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/tags',
     ...options
 });
@@ -520,7 +724,11 @@ export const listTags = <ThrowOnError extends boolean = false>(options?: Options
  * Create a new tag.
  */
 export const createTag = <ThrowOnError extends boolean = false>(options: Options<CreateTagData, ThrowOnError>): RequestResult<CreateTagResponses, CreateTagErrors, ThrowOnError> => (options.client ?? client).post<CreateTagResponses, CreateTagErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/tags',
     ...options,
     headers: {
@@ -535,7 +743,11 @@ export const createTag = <ThrowOnError extends boolean = false>(options: Options
  * Delete a tag.
  */
 export const deleteTag = <ThrowOnError extends boolean = false>(options: Options<DeleteTagData, ThrowOnError>): RequestResult<DeleteTagResponses, DeleteTagErrors, ThrowOnError> => (options.client ?? client).delete<DeleteTagResponses, DeleteTagErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/tags/{tag_id}',
     ...options
 });
@@ -546,7 +758,11 @@ export const deleteTag = <ThrowOnError extends boolean = false>(options: Options
  * Update a tag.
  */
 export const updateTag = <ThrowOnError extends boolean = false>(options: Options<UpdateTagData, ThrowOnError>): RequestResult<UpdateTagResponses, UpdateTagErrors, ThrowOnError> => (options.client ?? client).patch<UpdateTagResponses, UpdateTagErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/tags/{tag_id}',
     ...options,
     headers: {
@@ -561,7 +777,11 @@ export const updateTag = <ThrowOnError extends boolean = false>(options: Options
  * Remove a tag from a PDF.
  */
 export const removeTagFromPdf = <ThrowOnError extends boolean = false>(options: Options<RemoveTagFromPdfData, ThrowOnError>): RequestResult<RemoveTagFromPdfResponses, RemoveTagFromPdfErrors, ThrowOnError> => (options.client ?? client).delete<RemoveTagFromPdfResponses, RemoveTagFromPdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/tags/pdfs/{pdf_id}/tags/{tag_id}',
     ...options
 });
@@ -572,7 +792,11 @@ export const removeTagFromPdf = <ThrowOnError extends boolean = false>(options: 
  * Add a tag to a PDF.
  */
 export const addTagToPdf = <ThrowOnError extends boolean = false>(options: Options<AddTagToPdfData, ThrowOnError>): RequestResult<AddTagToPdfResponses, AddTagToPdfErrors, ThrowOnError> => (options.client ?? client).post<AddTagToPdfResponses, AddTagToPdfErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/tags/pdfs/{pdf_id}/tags/{tag_id}',
     ...options
 });
@@ -588,7 +812,11 @@ export const addTagToPdf = <ThrowOnError extends boolean = false>(options: Optio
  * prevents a collision; see ``setup_profile``.
  */
 export const usernameAvailable = <ThrowOnError extends boolean = false>(options: Options<UsernameAvailableData, ThrowOnError>): RequestResult<UsernameAvailableResponses, UsernameAvailableErrors, ThrowOnError> => (options.client ?? client).get<UsernameAvailableResponses, UsernameAvailableErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/profile/username-available',
     ...options
 });
@@ -599,7 +827,11 @@ export const usernameAvailable = <ThrowOnError extends boolean = false>(options:
  * Complete signup. Runs once per account.
  */
 export const setupProfile = <ThrowOnError extends boolean = false>(options: Options<SetupProfileData, ThrowOnError>): RequestResult<SetupProfileResponses, SetupProfileErrors, ThrowOnError> => (options.client ?? client).post<SetupProfileResponses, SetupProfileErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/profile/setup',
     ...options,
     headers: {
@@ -614,7 +846,11 @@ export const setupProfile = <ThrowOnError extends boolean = false>(options: Opti
  * Edit the optional profile fields. Never touches the handle or the gate.
  */
 export const updateProfile = <ThrowOnError extends boolean = false>(options: Options<UpdateProfileData, ThrowOnError>): RequestResult<UpdateProfileResponses, UpdateProfileErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProfileResponses, UpdateProfileErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/profile',
     ...options,
     headers: {
@@ -627,7 +863,11 @@ export const updateProfile = <ThrowOnError extends boolean = false>(options: Opt
  * List Annotation Sets
  */
 export const listAnnotationSets = <ThrowOnError extends boolean = false>(options: Options<ListAnnotationSetsData, ThrowOnError>): RequestResult<ListAnnotationSetsResponses, ListAnnotationSetsErrors, ThrowOnError> => (options.client ?? client).get<ListAnnotationSetsResponses, ListAnnotationSetsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/sets',
     ...options
 });
@@ -636,7 +876,11 @@ export const listAnnotationSets = <ThrowOnError extends boolean = false>(options
  * Create Annotation Set
  */
 export const createAnnotationSet = <ThrowOnError extends boolean = false>(options: Options<CreateAnnotationSetData, ThrowOnError>): RequestResult<CreateAnnotationSetResponses, CreateAnnotationSetErrors, ThrowOnError> => (options.client ?? client).post<CreateAnnotationSetResponses, CreateAnnotationSetErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/sets',
     ...options,
     headers: {
@@ -649,7 +893,11 @@ export const createAnnotationSet = <ThrowOnError extends boolean = false>(option
  * Delete Annotation Set
  */
 export const deleteAnnotationSet = <ThrowOnError extends boolean = false>(options: Options<DeleteAnnotationSetData, ThrowOnError>): RequestResult<DeleteAnnotationSetResponses, DeleteAnnotationSetErrors, ThrowOnError> => (options.client ?? client).delete<DeleteAnnotationSetResponses, DeleteAnnotationSetErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/sets/{set_id}',
     ...options
 });
@@ -658,7 +906,11 @@ export const deleteAnnotationSet = <ThrowOnError extends boolean = false>(option
  * Update Annotation Set
  */
 export const updateAnnotationSet = <ThrowOnError extends boolean = false>(options: Options<UpdateAnnotationSetData, ThrowOnError>): RequestResult<UpdateAnnotationSetResponses, UpdateAnnotationSetErrors, ThrowOnError> => (options.client ?? client).patch<UpdateAnnotationSetResponses, UpdateAnnotationSetErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/sets/{set_id}',
     ...options,
     headers: {
@@ -671,7 +923,11 @@ export const updateAnnotationSet = <ThrowOnError extends boolean = false>(option
  * List Annotations
  */
 export const listAnnotations = <ThrowOnError extends boolean = false>(options: Options<ListAnnotationsData, ThrowOnError>): RequestResult<ListAnnotationsResponses, ListAnnotationsErrors, ThrowOnError> => (options.client ?? client).get<ListAnnotationsResponses, ListAnnotationsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/sets/{set_id}/items',
     ...options
 });
@@ -680,7 +936,11 @@ export const listAnnotations = <ThrowOnError extends boolean = false>(options: O
  * Create Annotation
  */
 export const createAnnotation = <ThrowOnError extends boolean = false>(options: Options<CreateAnnotationData, ThrowOnError>): RequestResult<CreateAnnotationResponses, CreateAnnotationErrors, ThrowOnError> => (options.client ?? client).post<CreateAnnotationResponses, CreateAnnotationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/items',
     ...options,
     headers: {
@@ -693,7 +953,11 @@ export const createAnnotation = <ThrowOnError extends boolean = false>(options: 
  * Delete Annotation
  */
 export const deleteAnnotation = <ThrowOnError extends boolean = false>(options: Options<DeleteAnnotationData, ThrowOnError>): RequestResult<DeleteAnnotationResponses, DeleteAnnotationErrors, ThrowOnError> => (options.client ?? client).delete<DeleteAnnotationResponses, DeleteAnnotationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/items/{ann_id}',
     ...options
 });
@@ -702,7 +966,11 @@ export const deleteAnnotation = <ThrowOnError extends boolean = false>(options: 
  * Update Annotation
  */
 export const updateAnnotation = <ThrowOnError extends boolean = false>(options: Options<UpdateAnnotationData, ThrowOnError>): RequestResult<UpdateAnnotationResponses, UpdateAnnotationErrors, ThrowOnError> => (options.client ?? client).patch<UpdateAnnotationResponses, UpdateAnnotationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/annotations/items/{ann_id}',
     ...options,
     headers: {
@@ -715,7 +983,11 @@ export const updateAnnotation = <ThrowOnError extends boolean = false>(options: 
  * Get Citation
  */
 export const getCitation = <ThrowOnError extends boolean = false>(options: Options<GetCitationData, ThrowOnError>): RequestResult<GetCitationResponses, GetCitationErrors, ThrowOnError> => (options.client ?? client).get<GetCitationResponses, GetCitationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/citation',
     ...options
 });
@@ -724,7 +996,11 @@ export const getCitation = <ThrowOnError extends boolean = false>(options: Optio
  * Create Or Update Citation
  */
 export const createOrUpdateCitation = <ThrowOnError extends boolean = false>(options: Options<CreateOrUpdateCitationData, ThrowOnError>): RequestResult<CreateOrUpdateCitationResponses, CreateOrUpdateCitationErrors, ThrowOnError> => (options.client ?? client).put<CreateOrUpdateCitationResponses, CreateOrUpdateCitationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/citation',
     ...options,
     headers: {
@@ -737,7 +1013,11 @@ export const createOrUpdateCitation = <ThrowOnError extends boolean = false>(opt
  * Auto Extract Citation
  */
 export const autoExtractCitation = <ThrowOnError extends boolean = false>(options: Options<AutoExtractCitationData, ThrowOnError>): RequestResult<AutoExtractCitationResponses, AutoExtractCitationErrors, ThrowOnError> => (options.client ?? client).post<AutoExtractCitationResponses, AutoExtractCitationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/pdfs/{pdf_id}/citation/auto',
     ...options
 });
@@ -746,7 +1026,11 @@ export const autoExtractCitation = <ThrowOnError extends boolean = false>(option
  * Export Citations
  */
 export const exportCitations = <ThrowOnError extends boolean = false>(options: Options<ExportCitationsData, ThrowOnError>): RequestResult<ExportCitationsResponses, ExportCitationsErrors, ThrowOnError> => (options.client ?? client).post<ExportCitationsResponses, ExportCitationsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/citations/export',
     ...options,
     headers: {
@@ -759,7 +1043,11 @@ export const exportCitations = <ThrowOnError extends boolean = false>(options: O
  * Validate Citations
  */
 export const validateCitations = <ThrowOnError extends boolean = false>(options: Options<ValidateCitationsData, ThrowOnError>): RequestResult<ValidateCitationsResponses, ValidateCitationsErrors, ThrowOnError> => (options.client ?? client).post<ValidateCitationsResponses, ValidateCitationsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/citations/validate',
     ...options,
     headers: {
@@ -777,7 +1065,11 @@ export const validateCitations = <ThrowOnError extends boolean = false>(options:
  * Use PUT /pdfs/{pdf_id}/citation to save the result.
  */
 export const lookupCitation = <ThrowOnError extends boolean = false>(options: Options<LookupCitationData, ThrowOnError>): RequestResult<LookupCitationResponses, LookupCitationErrors, ThrowOnError> => (options.client ?? client).post<LookupCitationResponses, LookupCitationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/citations/lookup',
     ...options,
     headers: {
@@ -795,7 +1087,11 @@ export const lookupCitation = <ThrowOnError extends boolean = false>(options: Op
  * provider before updating the preference.
  */
 export const updateStorageProvider = <ThrowOnError extends boolean = false>(options: Options<UpdateStorageProviderData, ThrowOnError>): RequestResult<UpdateStorageProviderResponses, UpdateStorageProviderErrors, ThrowOnError> => (options.client ?? client).patch<UpdateStorageProviderResponses, UpdateStorageProviderErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/storage-provider',
     ...options,
     headers: {
@@ -810,7 +1106,11 @@ export const updateStorageProvider = <ThrowOnError extends boolean = false>(opti
  * Return the list of OAuth providers the user has linked.
  */
 export const getConnectedAccounts = <ThrowOnError extends boolean = false>(options?: Options<GetConnectedAccountsData, ThrowOnError>): RequestResult<GetConnectedAccountsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetConnectedAccountsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/connected-accounts',
     ...options
 });
@@ -826,7 +1126,11 @@ export const getConnectedAccounts = <ThrowOnError extends boolean = false>(optio
  * are each provider's own, cached for everybody (upstream_models_service).
  */
 export const getModelSources = <ThrowOnError extends boolean = false>(options?: Options<GetModelSourcesData, ThrowOnError>): RequestResult<GetModelSourcesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetModelSourcesResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/model-sources',
     ...options
 });
@@ -837,7 +1141,11 @@ export const getModelSources = <ThrowOnError extends boolean = false>(options?: 
  * Return the user's two picks: conversation (chat, explain) and analysis.
  */
 export const getLlmPreferences = <ThrowOnError extends boolean = false>(options?: Options<GetLlmPreferencesData, ThrowOnError>): RequestResult<GetLlmPreferencesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetLlmPreferencesResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/llm-preferences',
     ...options
 });
@@ -851,7 +1159,11 @@ export const getLlmPreferences = <ThrowOnError extends boolean = false>(options?
  * the Paperstack default.
  */
 export const updateLlmPreferences = <ThrowOnError extends boolean = false>(options: Options<UpdateLlmPreferencesData, ThrowOnError>): RequestResult<UpdateLlmPreferencesResponses, UpdateLlmPreferencesErrors, ThrowOnError> => (options.client ?? client).patch<UpdateLlmPreferencesResponses, UpdateLlmPreferencesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/llm-preferences',
     ...options,
     headers: {
@@ -864,7 +1176,11 @@ export const updateLlmPreferences = <ThrowOnError extends boolean = false>(optio
  * Get Color Labels
  */
 export const getColorLabels = <ThrowOnError extends boolean = false>(options?: Options<GetColorLabelsData, ThrowOnError>): RequestResult<GetColorLabelsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetColorLabelsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/color-labels',
     ...options
 });
@@ -873,7 +1189,11 @@ export const getColorLabels = <ThrowOnError extends boolean = false>(options?: O
  * Update Color Labels
  */
 export const updateColorLabels = <ThrowOnError extends boolean = false>(options: Options<UpdateColorLabelsData, ThrowOnError>): RequestResult<UpdateColorLabelsResponses, UpdateColorLabelsErrors, ThrowOnError> => (options.client ?? client).patch<UpdateColorLabelsResponses, UpdateColorLabelsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/color-labels',
     ...options,
     headers: {
@@ -886,7 +1206,11 @@ export const updateColorLabels = <ThrowOnError extends boolean = false>(options:
  * List Api Keys
  */
 export const listApiKeys = <ThrowOnError extends boolean = false>(options?: Options<ListApiKeysData, ThrowOnError>): RequestResult<ListApiKeysResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListApiKeysResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/api-keys',
     ...options
 });
@@ -897,7 +1221,11 @@ export const listApiKeys = <ThrowOnError extends boolean = false>(options?: Opti
  * Check the key with its provider, then store it encrypted (upsert).
  */
 export const createApiKey = <ThrowOnError extends boolean = false>(options: Options<CreateApiKeyData, ThrowOnError>): RequestResult<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError> => (options.client ?? client).post<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/api-keys',
     ...options,
     headers: {
@@ -915,7 +1243,11 @@ export const createApiKey = <ThrowOnError extends boolean = false>(options: Opti
  * and the message says why it failed.
  */
 export const recheckApiKey = <ThrowOnError extends boolean = false>(options: Options<RecheckApiKeyData, ThrowOnError>): RequestResult<RecheckApiKeyResponses, RecheckApiKeyErrors, ThrowOnError> => (options.client ?? client).post<RecheckApiKeyResponses, RecheckApiKeyErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/api-keys/{provider}/check',
     ...options
 });
@@ -926,7 +1258,11 @@ export const recheckApiKey = <ThrowOnError extends boolean = false>(options: Opt
  * Remove a stored key, and move any pick it paid for back to Paperstack.
  */
 export const deleteApiKey = <ThrowOnError extends boolean = false>(options: Options<DeleteApiKeyData, ThrowOnError>): RequestResult<DeleteApiKeyResponses, DeleteApiKeyErrors, ThrowOnError> => (options.client ?? client).delete<DeleteApiKeyResponses, DeleteApiKeyErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/settings/api-keys/{provider}',
     ...options
 });
@@ -937,7 +1273,11 @@ export const deleteApiKey = <ThrowOnError extends boolean = false>(options: Opti
  * Full catalog, including disabled rows (the console needs to show them).
  */
 export const listModels = <ThrowOnError extends boolean = false>(options?: Options<ListModelsData, ThrowOnError>): RequestResult<ListModelsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListModelsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/models',
     ...options
 });
@@ -946,7 +1286,11 @@ export const listModels = <ThrowOnError extends boolean = false>(options?: Optio
  * Create Model
  */
 export const createModel = <ThrowOnError extends boolean = false>(options: Options<CreateModelData, ThrowOnError>): RequestResult<CreateModelResponses, CreateModelErrors, ThrowOnError> => (options.client ?? client).post<CreateModelResponses, CreateModelErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/models',
     ...options,
     headers: {
@@ -964,7 +1308,11 @@ export const createModel = <ThrowOnError extends boolean = false>(options: Optio
  * never a failed request: the console still lets the operator type an id.
  */
 export const listUpstream = <ThrowOnError extends boolean = false>(options: Options<ListUpstreamData, ThrowOnError>): RequestResult<ListUpstreamResponses, ListUpstreamErrors, ThrowOnError> => (options.client ?? client).get<ListUpstreamResponses, ListUpstreamErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/upstream-models/{provider}',
     ...options
 });
@@ -979,7 +1327,11 @@ export const listUpstream = <ThrowOnError extends boolean = false>(options: Opti
  * started translating, this is the only way back into the pickers.
  */
 export const forgetModelFormat = <ThrowOnError extends boolean = false>(options: Options<ForgetModelFormatData, ThrowOnError>): RequestResult<ForgetModelFormatResponses, ForgetModelFormatErrors, ThrowOnError> => (options.client ?? client).delete<ForgetModelFormatResponses, ForgetModelFormatErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/model-formats/{source}/{model_id}',
     ...options
 });
@@ -993,7 +1345,11 @@ export const forgetModelFormat = <ThrowOnError extends boolean = false>(options:
  * match — otherwise "reorder" is parsed as a UUID and 422s.
  */
 export const reorderModels = <ThrowOnError extends boolean = false>(options: Options<ReorderModelsData, ThrowOnError>): RequestResult<ReorderModelsResponses, ReorderModelsErrors, ThrowOnError> => (options.client ?? client).patch<ReorderModelsResponses, ReorderModelsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/models/reorder',
     ...options,
     headers: {
@@ -1015,7 +1371,11 @@ export const reorderModels = <ThrowOnError extends boolean = false>(options: Opt
  * Prefer disabling over deleting; this exists for genuinely retired models.
  */
 export const deleteModel = <ThrowOnError extends boolean = false>(options: Options<DeleteModelData, ThrowOnError>): RequestResult<DeleteModelResponses, DeleteModelErrors, ThrowOnError> => (options.client ?? client).delete<DeleteModelResponses, DeleteModelErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/models/{model_uuid}',
     ...options
 });
@@ -1024,7 +1384,11 @@ export const deleteModel = <ThrowOnError extends boolean = false>(options: Optio
  * Update Model
  */
 export const updateModel = <ThrowOnError extends boolean = false>(options: Options<UpdateModelData, ThrowOnError>): RequestResult<UpdateModelResponses, UpdateModelErrors, ThrowOnError> => (options.client ?? client).patch<UpdateModelResponses, UpdateModelErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/models/{model_uuid}',
     ...options,
     headers: {
@@ -1042,7 +1406,11 @@ export const updateModel = <ThrowOnError extends boolean = false>(options: Optio
  * would show a blank for a tier that is working fine on its env default.
  */
 export const listTierQuotas = <ThrowOnError extends boolean = false>(options?: Options<ListTierQuotasData, ThrowOnError>): RequestResult<ListTierQuotasResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListTierQuotasResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/tiers',
     ...options
 });
@@ -1061,7 +1429,11 @@ export const listTierQuotas = <ThrowOnError extends boolean = false>(options?: O
  * the budget. Use the per-user reset action for an immediate change.
  */
 export const updateTierQuotas = <ThrowOnError extends boolean = false>(options: Options<UpdateTierQuotasData, ThrowOnError>): RequestResult<UpdateTierQuotasResponses, UpdateTierQuotasErrors, ThrowOnError> => (options.client ?? client).patch<UpdateTierQuotasResponses, UpdateTierQuotasErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/tiers',
     ...options,
     headers: {
@@ -1076,7 +1448,11 @@ export const updateTierQuotas = <ThrowOnError extends boolean = false>(options: 
  * Paginated user list, optionally filtered by email or display name.
  */
 export const listUsers = <ThrowOnError extends boolean = false>(options?: Options<ListUsersData, ThrowOnError>): RequestResult<ListUsersResponses, ListUsersErrors, ThrowOnError> => (options?.client ?? client).get<ListUsersResponses, ListUsersErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/users',
     ...options
 });
@@ -1087,7 +1463,11 @@ export const listUsers = <ThrowOnError extends boolean = false>(options?: Option
  * Change a user's role and/or tier.
  */
 export const updateUser = <ThrowOnError extends boolean = false>(options: Options<UpdateUserData, ThrowOnError>): RequestResult<UpdateUserResponses, UpdateUserErrors, ThrowOnError> => (options.client ?? client).patch<UpdateUserResponses, UpdateUserErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/users/{user_id}',
     ...options,
     headers: {
@@ -1105,7 +1485,11 @@ export const updateUser = <ThrowOnError extends boolean = false>(options: Option
  * the manual override for "give it to them today".
  */
 export const resetUserQuota = <ThrowOnError extends boolean = false>(options: Options<ResetUserQuotaData, ThrowOnError>): RequestResult<ResetUserQuotaResponses, ResetUserQuotaErrors, ThrowOnError> => (options.client ?? client).post<ResetUserQuotaResponses, ResetUserQuotaErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/users/{user_id}/reset-quota',
     ...options
 });
@@ -1116,7 +1500,11 @@ export const resetUserQuota = <ThrowOnError extends boolean = false>(options: Op
  * Allowlisted settings with their effective value, default, and bounds.
  */
 export const listSettings = <ThrowOnError extends boolean = false>(options?: Options<ListSettingsData, ThrowOnError>): RequestResult<ListSettingsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListSettingsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/settings',
     ...options
 });
@@ -1131,7 +1519,11 @@ export const listSettings = <ThrowOnError extends boolean = false>(options?: Opt
  * admin believed they had set is worse than an error.
  */
 export const updateSettings = <ThrowOnError extends boolean = false>(options: Options<UpdateSettingsData, ThrowOnError>): RequestResult<UpdateSettingsResponses, UpdateSettingsErrors, ThrowOnError> => (options.client ?? client).patch<UpdateSettingsResponses, UpdateSettingsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/settings',
     ...options,
     headers: {
@@ -1146,7 +1538,11 @@ export const updateSettings = <ThrowOnError extends boolean = false>(options: Op
  * Admin mutations, newest first.
  */
 export const listAuditEntries = <ThrowOnError extends boolean = false>(options?: Options<ListAuditEntriesData, ThrowOnError>): RequestResult<ListAuditEntriesResponses, ListAuditEntriesErrors, ThrowOnError> => (options?.client ?? client).get<ListAuditEntriesResponses, ListAuditEntriesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/audit',
     ...options
 });
@@ -1157,7 +1553,11 @@ export const listAuditEntries = <ThrowOnError extends boolean = false>(options?:
  * Headline stat cards: user totals, today's activity and tokens.
  */
 export const dashboardOverview = <ThrowOnError extends boolean = false>(options?: Options<DashboardOverviewData, ThrowOnError>): RequestResult<DashboardOverviewResponses, unknown, ThrowOnError> => (options?.client ?? client).get<DashboardOverviewResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/dashboard/overview',
     ...options
 });
@@ -1168,7 +1568,11 @@ export const dashboardOverview = <ThrowOnError extends boolean = false>(options?
  * Daily usage series, per-feature totals, and growth/activity series.
  */
 export const dashboardUsage = <ThrowOnError extends boolean = false>(options?: Options<DashboardUsageData, ThrowOnError>): RequestResult<DashboardUsageResponses, DashboardUsageErrors, ThrowOnError> => (options?.client ?? client).get<DashboardUsageResponses, DashboardUsageErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/dashboard/usage',
     ...options
 });
@@ -1179,7 +1583,11 @@ export const dashboardUsage = <ThrowOnError extends boolean = false>(options?: O
  * Per-model aggregates over the window, split by key_mode.
  */
 export const dashboardModels = <ThrowOnError extends boolean = false>(options?: Options<DashboardModelsData, ThrowOnError>): RequestResult<DashboardModelsResponses, DashboardModelsErrors, ThrowOnError> => (options?.client ?? client).get<DashboardModelsResponses, DashboardModelsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/dashboard/models',
     ...options
 });
@@ -1190,7 +1598,11 @@ export const dashboardModels = <ThrowOnError extends boolean = false>(options?: 
  * Top consumers by total tokens (input+output), events as tiebreak.
  */
 export const dashboardTopUsers = <ThrowOnError extends boolean = false>(options?: Options<DashboardTopUsersData, ThrowOnError>): RequestResult<DashboardTopUsersResponses, DashboardTopUsersErrors, ThrowOnError> => (options?.client ?? client).get<DashboardTopUsersResponses, DashboardTopUsersErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/dashboard/users/top',
     ...options
 });
@@ -1206,7 +1618,11 @@ export const dashboardTopUsers = <ThrowOnError extends boolean = false>(options?
  * model id under two providers stays two rows, as on the overview.
  */
 export const dashboardFeatureDetail = <ThrowOnError extends boolean = false>(options: Options<DashboardFeatureDetailData, ThrowOnError>): RequestResult<DashboardFeatureDetailResponses, DashboardFeatureDetailErrors, ThrowOnError> => (options.client ?? client).get<DashboardFeatureDetailResponses, DashboardFeatureDetailErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/dashboard/features/{feature}',
     ...options
 });
@@ -1226,7 +1642,11 @@ export const dashboardFeatureDetail = <ThrowOnError extends boolean = false>(opt
  * known from usage_events, so empty means unknown.
  */
 export const dashboardModelDetail = <ThrowOnError extends boolean = false>(options: Options<DashboardModelDetailData, ThrowOnError>): RequestResult<DashboardModelDetailResponses, DashboardModelDetailErrors, ThrowOnError> => (options.client ?? client).get<DashboardModelDetailResponses, DashboardModelDetailErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/dashboard/models/{provider}/{model}',
     ...options
 });
@@ -1245,7 +1665,11 @@ export const dashboardModelDetail = <ThrowOnError extends boolean = false>(optio
  * (malformed) UUID.
  */
 export const dashboardUserDetail = <ThrowOnError extends boolean = false>(options: Options<DashboardUserDetailData, ThrowOnError>): RequestResult<DashboardUserDetailResponses, DashboardUserDetailErrors, ThrowOnError> => (options.client ?? client).get<DashboardUserDetailResponses, DashboardUserDetailErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/dashboard/users/{user_id}',
     ...options
 });
@@ -1256,7 +1680,11 @@ export const dashboardUserDetail = <ThrowOnError extends boolean = false>(option
  * How many papers are in our storage, and how many still aren't. Counts only.
  */
 export const getFileCopyStatus = <ThrowOnError extends boolean = false>(options?: Options<GetFileCopyStatusData, ThrowOnError>): RequestResult<GetFileCopyStatusResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetFileCopyStatusResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/files',
     ...options
 });
@@ -1267,7 +1695,11 @@ export const getFileCopyStatus = <ThrowOnError extends boolean = false>(options?
  * Copy the papers that aren't in our storage yet. The originals stay.
  */
 export const startFileCopy = <ThrowOnError extends boolean = false>(options: Options<StartFileCopyData, ThrowOnError>): RequestResult<StartFileCopyResponses, StartFileCopyErrors, ThrowOnError> => (options.client ?? client).post<StartFileCopyResponses, StartFileCopyErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/files/copy',
     ...options,
     headers: {
@@ -1282,7 +1714,11 @@ export const startFileCopy = <ThrowOnError extends boolean = false>(options: Opt
  * Stop after the papers being copied right now. Starting again goes on.
  */
 export const stopFileCopy = <ThrowOnError extends boolean = false>(options?: Options<StopFileCopyData, ThrowOnError>): RequestResult<StopFileCopyResponses, unknown, ThrowOnError> => (options?.client ?? client).post<StopFileCopyResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/admin/files/stop',
     ...options
 });
@@ -1293,7 +1729,11 @@ export const stopFileCopy = <ThrowOnError extends boolean = false>(options?: Opt
  * Queue a paper analysis for the worker. Returns 202 immediately.
  */
 export const analyzePaper = <ThrowOnError extends boolean = false>(options: Options<AnalyzePaperData, ThrowOnError>): RequestResult<AnalyzePaperResponses, AnalyzePaperErrors, ThrowOnError> => (options.client ?? client).post<AnalyzePaperResponses, AnalyzePaperErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/auto-highlight/analyze',
     ...options,
     headers: {
@@ -1308,7 +1748,11 @@ export const analyzePaper = <ThrowOnError extends boolean = false>(options: Opti
  * Get status of a specific cache entry (for polling).
  */
 export const getCacheEntry = <ThrowOnError extends boolean = false>(options: Options<GetCacheEntryData, ThrowOnError>): RequestResult<GetCacheEntryResponses, GetCacheEntryErrors, ThrowOnError> => (options.client ?? client).get<GetCacheEntryResponses, GetCacheEntryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/auto-highlight/cache/entry/{cache_id}',
     ...options
 });
@@ -1319,7 +1763,11 @@ export const getCacheEntry = <ThrowOnError extends boolean = false>(options: Opt
  * Cancel a pending or running analysis.
  */
 export const cancelCacheEntry = <ThrowOnError extends boolean = false>(options: Options<CancelCacheEntryData, ThrowOnError>): RequestResult<CancelCacheEntryResponses, CancelCacheEntryErrors, ThrowOnError> => (options.client ?? client).post<CancelCacheEntryResponses, CancelCacheEntryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/auto-highlight/cache/entry/{cache_id}/cancel',
     ...options
 });
@@ -1330,7 +1778,11 @@ export const cancelCacheEntry = <ThrowOnError extends boolean = false>(options: 
  * List all cached analyses for a PDF (including pending and failed).
  */
 export const listCache = <ThrowOnError extends boolean = false>(options: Options<ListCacheData, ThrowOnError>): RequestResult<ListCacheResponses, ListCacheErrors, ThrowOnError> => (options.client ?? client).get<ListCacheResponses, ListCacheErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/auto-highlight/cache/{pdf_id}',
     ...options
 });
@@ -1341,7 +1793,11 @@ export const listCache = <ThrowOnError extends boolean = false>(options: Options
  * Delete a cached result and its annotation set.
  */
 export const deleteCache = <ThrowOnError extends boolean = false>(options: Options<DeleteCacheData, ThrowOnError>): RequestResult<DeleteCacheResponses, DeleteCacheErrors, ThrowOnError> => (options.client ?? client).delete<DeleteCacheResponses, DeleteCacheErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/auto-highlight/cache/{cache_id}',
     ...options
 });
@@ -1352,7 +1808,11 @@ export const deleteCache = <ThrowOnError extends boolean = false>(options: Optio
  * Get current usage quota and API key status.
  */
 export const getQuota = <ThrowOnError extends boolean = false>(options?: Options<GetQuotaData, ThrowOnError>): RequestResult<GetQuotaResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetQuotaResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/auto-highlight/quota',
     ...options
 });
@@ -1363,7 +1823,11 @@ export const getQuota = <ThrowOnError extends boolean = false>(options?: Options
  * List conversations for the current user, filtered by pdf_id or collection_id.
  */
 export const listConversations = <ThrowOnError extends boolean = false>(options?: Options<ListConversationsData, ThrowOnError>): RequestResult<ListConversationsResponses, ListConversationsErrors, ThrowOnError> => (options?.client ?? client).get<ListConversationsResponses, ListConversationsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/conversations',
     ...options
 });
@@ -1374,7 +1838,11 @@ export const listConversations = <ThrowOnError extends boolean = false>(options?
  * Create a new chat conversation scoped to a PDF or collection.
  */
 export const createConversation = <ThrowOnError extends boolean = false>(options: Options<CreateConversationData, ThrowOnError>): RequestResult<CreateConversationResponses, CreateConversationErrors, ThrowOnError> => (options.client ?? client).post<CreateConversationResponses, CreateConversationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/conversations',
     ...options,
     headers: {
@@ -1389,7 +1857,11 @@ export const createConversation = <ThrowOnError extends boolean = false>(options
  * Return full message history for a conversation.
  */
 export const getMessages = <ThrowOnError extends boolean = false>(options: Options<GetMessagesData, ThrowOnError>): RequestResult<GetMessagesResponses, GetMessagesErrors, ThrowOnError> => (options.client ?? client).get<GetMessagesResponses, GetMessagesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/conversations/{conversation_id}/messages',
     ...options
 });
@@ -1400,7 +1872,11 @@ export const getMessages = <ThrowOnError extends boolean = false>(options: Optio
  * Delete a conversation and all its messages.
  */
 export const deleteConversation = <ThrowOnError extends boolean = false>(options: Options<DeleteConversationData, ThrowOnError>): RequestResult<DeleteConversationResponses, DeleteConversationErrors, ThrowOnError> => (options.client ?? client).delete<DeleteConversationResponses, DeleteConversationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/conversations/{conversation_id}',
     ...options
 });
@@ -1411,7 +1887,11 @@ export const deleteConversation = <ThrowOnError extends boolean = false>(options
  * Send a chat message and stream the assistant reply via SSE.
  */
 export const streamMessage = <ThrowOnError extends boolean = false>(options: Options<StreamMessageData, ThrowOnError>): RequestResult<StreamMessageResponses, StreamMessageErrors, ThrowOnError> => (options.client ?? client).post<StreamMessageResponses, StreamMessageErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/conversations/{conversation_id}/stream',
     ...options,
     headers: {
@@ -1426,7 +1906,11 @@ export const streamMessage = <ThrowOnError extends boolean = false>(options: Opt
  * Search across indexed PDFs using semantic similarity.
  */
 export const semanticSearch = <ThrowOnError extends boolean = false>(options: Options<SemanticSearchData, ThrowOnError>): RequestResult<SemanticSearchResponses, SemanticSearchErrors, ThrowOnError> => (options.client ?? client).post<SemanticSearchResponses, SemanticSearchErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/semantic-search',
     ...options,
     headers: {
@@ -1441,7 +1925,11 @@ export const semanticSearch = <ThrowOnError extends boolean = false>(options: Op
  * Explain a highlighted passage using RAG and save it separately from user notes.
  */
 export const explainAnnotation = <ThrowOnError extends boolean = false>(options: Options<ExplainAnnotationData, ThrowOnError>): RequestResult<ExplainAnnotationResponses, ExplainAnnotationErrors, ThrowOnError> => (options.client ?? client).post<ExplainAnnotationResponses, ExplainAnnotationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/explain',
     ...options,
     headers: {
@@ -1456,7 +1944,11 @@ export const explainAnnotation = <ThrowOnError extends boolean = false>(options:
  * Paraphrase a highlighted passage and save it separately from user notes.
  */
 export const paraphraseAnnotation = <ThrowOnError extends boolean = false>(options: Options<ParaphraseAnnotationData, ThrowOnError>): RequestResult<ParaphraseAnnotationResponses, ParaphraseAnnotationErrors, ThrowOnError> => (options.client ?? client).post<ParaphraseAnnotationResponses, ParaphraseAnnotationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
     url: '/v1/chat/paraphrase',
     ...options,
     headers: {

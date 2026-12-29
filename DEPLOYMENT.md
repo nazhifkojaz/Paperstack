@@ -329,6 +329,20 @@ Google may still show an unverified-app warning or request app verification. If 
 - Explanation that Paperstack uses Google Drive only for files the user chooses or creates through the app
 - Demo video, if Google requests one
 
+### Sign-in for the new app
+
+Off until `APP_URL` is set. The new app has its own address and asks for less, so it needs its own setup:
+
+1. **GitHub:** under **Settings > Developer settings > OAuth Apps**, create a second app with the callback `https://<new address>/v2/auth/github/callback`. Don't change the existing one: the current site and the papers in GitHub repos need it.
+2. **Google:** add `https://<new address>/v2/auth/google/callback` to the redirect URIs of the existing client.
+3. Add to `packages/backend/.env`, then recreate `api` and `worker` as in [Paper storage](#paper-storage):
+
+```env
+APP_URL=https://<new address>
+GITHUB_LOGIN_CLIENT_ID=...
+GITHUB_LOGIN_CLIENT_SECRET=...
+```
+
 ## 8. Production Compose Files
 
 This repo includes production Docker files:
