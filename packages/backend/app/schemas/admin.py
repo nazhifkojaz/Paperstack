@@ -468,5 +468,28 @@ class FileCopyStatus(BaseModel):
     problems: list[CopyProblem]
 
 
+class FailedJobRead(BaseModel):
+    id: int
+    kind: str
+    # None if the account is gone.
+    username: str | None
+    failed_at: datetime
+    # What went wrong in one line, and where. None if nothing was written down.
+    error: str | None
+    traceback: str | None
+    # False for something that a user asked for and that has to happen.
+    can_be_removed: bool
+
+
+class JobsStatus(BaseModel):
+    waiting: int
+    # Since when the first of them could have started.
+    waiting_since: datetime | None
+    running: int
+    failed: int
+    # The newest ones, if there are many.
+    failed_jobs: list[FailedJobRead]
+
+
 class FileCopyStart(BaseModel):
     scope: Literal["mine", "all"]

@@ -38,6 +38,7 @@ from app.api.routes import (
     admin_audit,
     admin_dashboard,
     admin_files,
+    admin_jobs,
     admin_models,
     admin_settings,
     admin_tiers,
@@ -212,6 +213,7 @@ for _admin_router in (
     admin_audit.router,
     admin_dashboard.router,
     admin_files.router,
+    admin_jobs.router,
 ):
     app.include_router(
         _admin_router, prefix=f"{settings.API_V1_STR}/admin", tags=["admin"]

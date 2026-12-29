@@ -92,7 +92,7 @@ ignored_imports = ["app.schemas.admin -> app.services.usage_service"]
 [[tool.importlinter.contracts]]
 name = "Internals of app.modules.jobs"
 type = "protected"
-protected_modules = ["app.modules.jobs.queue"]
+protected_modules = ["app.modules.jobs.failed", "app.modules.jobs.queue"]
 allowed_importers = ["app.modules.jobs"]
 
 [[tool.importlinter.contracts]]

@@ -10,6 +10,7 @@ import {
   dashboardUserDetail,
   type DaysWindow,
   getFileCopyStatus,
+  getJobsStatus,
   listAuditEntries,
   listModels,
   listSettings,
@@ -122,6 +123,13 @@ export const filesQuery = queryOptions({
   queryKey: ['admin', 'files'],
   queryFn: ({ signal }) => ask(getFileCopyStatus({ signal })),
   refetchInterval: ({ state }) => (state.data?.active ? 3000 : false),
+})
+
+export const jobsQuery = queryOptions({
+  queryKey: ['admin', 'jobs'],
+  queryFn: ({ signal }) => ask(getJobsStatus({ signal })),
+  refetchInterval: ({ state }) =>
+    state.data && state.data.waiting + state.data.running > 0 ? 5000 : false,
 })
 
 /** For a change by an admin. It can concern everyone and every page, so everything is

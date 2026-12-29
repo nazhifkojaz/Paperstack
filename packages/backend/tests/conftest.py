@@ -184,6 +184,7 @@ def job_sessions(concurrent_session_factory, monkeypatch):
         monkeypatch.setattr(
             f"app.modules.{module}.SessionLocal", concurrent_session_factory
         )
+    monkeypatch.setattr("app.worker.__main__.SessionLocal", concurrent_session_factory)
     return concurrent_session_factory
 
 

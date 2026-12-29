@@ -48,6 +48,11 @@ export function PrivacyPage() {
             after 14 days.
           </li>
           <li>
+            <strong>Faults:</strong> if something goes wrong while we work for you, our server
+            notes what and where. We keep these notes until we have looked into them, or until
+            newer ones take their place.
+          </li>
+          <li>
             <strong>Your own OpenCode key</strong>, if you connect one. It is encrypted, and
             nobody gets to see it again.
           </li>

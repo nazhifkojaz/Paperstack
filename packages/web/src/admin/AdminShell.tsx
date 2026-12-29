@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
-import { catalogQuery, peopleQuery, valuesQuery } from '@/admin/queries'
+import { catalogQuery, jobsQuery, peopleQuery, valuesQuery } from '@/admin/queries'
 import { doubtAbout, useLists } from '@/admin/upstream'
 
 /** Around every page of the console: where to go, and what isn't as usual. */
@@ -36,6 +36,9 @@ export function AdminShell() {
         <Link to="/admin/audit" className="rail-link">
           Audit
         </Link>
+        <Link to="/admin/jobs" className="rail-link">
+          Jobs
+        </Link>
         <Link to="/admin/files" className="rail-link">
           Files
         </Link>
@@ -64,6 +67,7 @@ function Count({ children }: { children: number | undefined }) {
 function Unusual() {
   const models = useQuery(catalogQuery).data
   const values = useQuery(valuesQuery).data
+  const failed = useQuery(jobsQuery).data?.failed
   const lists = useLists()
   const fallback = lists.opencode?.global_fallback
 
@@ -71,6 +75,7 @@ function Unusual() {
   const off = models?.filter(({ enabled }) => !enabled) ?? []
   const doubt = fallback && doubtAbout({ provider: 'opencode', id: fallback }, lists)
   const facts = [
+    failed && `Jobs in the background that failed: ${failed}`,
     changed.length > 0 && `Changed settings: ${changed.map(({ key }) => key).join(', ')}`,
     off.length > 0 && `Models that are off: ${off.map(({ label }) => label).join(', ')}`,
     lists.opencode &&

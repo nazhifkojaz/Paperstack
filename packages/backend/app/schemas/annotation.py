@@ -1,7 +1,8 @@
+import json
 from datetime import datetime
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 # Annotation Sets
 
@@ -44,18 +45,36 @@ class AnnotationBase(BaseModel):
     color: Optional[str] = Field(None, max_length=7)
 
 
+# Limits for what comes in, far above what the site sends. They are not in
+# AnnotationBase, because what is stored already has to stay readable.
+Rects = Annotated[list[dict[str, float]], Field(max_length=5000)]
+LongText = Annotated[str, Field(max_length=50_000)]
+
+
+def _not_too_large(metadata: dict[str, Any]) -> dict[str, Any]:
+    if len(json.dumps(metadata)) > 200_000:
+        raise ValueError("The metadata is too large.")
+    return metadata
+
+
+Metadata = Annotated[dict[str, Any], AfterValidator(_not_too_large)]
+
+
 class AnnotationCreate(AnnotationBase):
     set_id: UUID
-    ann_metadata: Optional[dict[str, Any]] = Field(None, alias="metadata")
+    rects: Rects
+    selected_text: Optional[LongText] = None
+    note_content: Optional[LongText] = None
+    ann_metadata: Optional[Metadata] = Field(None, alias="metadata")
 
 
 class AnnotationUpdate(BaseModel):
     page_number: Optional[int] = None
-    rects: Optional[list[dict[str, float]]] = None
-    selected_text: Optional[str] = None
-    note_content: Optional[str] = None
+    rects: Optional[Rects] = None
+    selected_text: Optional[LongText] = None
+    note_content: Optional[LongText] = None
     color: Optional[str] = Field(None, max_length=7)
-    ann_metadata: Optional[dict[str, Any]] = Field(None, alias="metadata")
+    ann_metadata: Optional[Metadata] = Field(None, alias="metadata")
 
 
 class AnnotationResponse(AnnotationBase):
