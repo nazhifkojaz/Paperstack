@@ -116,16 +116,18 @@ async def save_details(db: AsyncSession, pdf: Pdf, details: PaperDetails) -> Non
 async def look_up_doi(db: AsyncSession, pdf: Pdf, doi: str) -> None:
     """Replace a paper's details by what is registered under a DOI."""
     try:
-        found = await citation_extractor.lookup_doi_crossref(doi)
+        citation_extractor.validate_doi(doi)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="That isn't a DOI.") from exc
+    try:
+        found = await citation_extractor.lookup_doi_crossref(doi)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404:
             raise HTTPException(
                 status_code=404, detail="Nothing is registered under this DOI."
             ) from exc
         raise _LOOKUP_DOWN from exc
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, ValueError) as exc:
         raise _LOOKUP_DOWN from exc
     pdf.title = plain_text(found["title"] or "")[:500] or pdf.title
     pdf.doi = found["doi"]

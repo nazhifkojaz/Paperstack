@@ -7,7 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user
-from app.core.url_safety import UrlSafetyError, ssrf_request_hook, validate_external_url
+from app.core.config import settings
+from app.core.external_fetch import fetch_external
+from app.core.url_safety import UrlSafetyError
 from app.db.models import User, Pdf, Citation
 from app.schemas.citation import (
     CitationResponse,
@@ -113,26 +115,12 @@ async def auto_extract_citation(
     if not pdf:
         raise HTTPException(status_code=404, detail="PDF not found")
 
-    is_linked_pdf = bool(pdf.source_url and not pdf_files.has_file(pdf))
-    if is_linked_pdf:
-        try:
-            validate_external_url(pdf.source_url)
-        except UrlSafetyError as exc:
-            raise HTTPException(
-                status_code=422, detail=f"Refused unsafe PDF URL: {exc}"
-            ) from exc
-
     # Download raw PDF bytes (storage backend for stored PDFs, direct URL for linked PDFs)
     try:
-        if is_linked_pdf:
-            async with httpx.AsyncClient(
-                follow_redirects=True,
-                timeout=60,
-                event_hooks={"request": [ssrf_request_hook]},
-            ) as client:
-                response = await client.get(pdf.source_url)
-                response.raise_for_status()
-                pdf_bytes = response.content
+        if pdf.source_url and not pdf_files.has_file(pdf):
+            pdf_bytes = await fetch_external(
+                pdf.source_url, max_bytes=settings.MAX_PDF_BYTES, timeout=60
+            )
         else:
             pdf_bytes = await pdf_files.read(pdf, current_user, db)
     except UrlSafetyError as exc:

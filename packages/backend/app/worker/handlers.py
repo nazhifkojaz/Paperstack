@@ -4,6 +4,7 @@ A job whose process died is started again by the next worker, so every function
 here has to cope with running twice.
 """
 
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
@@ -31,13 +32,19 @@ from app.services.insight_service import run_insight_job
 from app.services.pdf_files import run_delete_file
 from app.services.summary_service import run_summary_job
 
+logger = logging.getLogger(__name__)
+
 MAX_ATTEMPTS = 3
 RETRY_DELAY = timedelta(seconds=30)
 
 
 def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
     async def index_pdf(job: IndexPdf) -> None:
-        await find_details(job.pdf_id, job.user_id)
+        try:
+            await find_details(job.pdf_id, job.user_id)
+        except Exception:
+            # Search and chat work without them, and people can type them in.
+            logger.exception("Finding the details of pdf %s failed", job.pdf_id)
         await run_indexing(job.pdf_id, job.user_id)
 
     async def summarize_pdf(job: SummarizePdf) -> None:

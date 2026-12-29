@@ -12,7 +12,7 @@ _NOBODY = {"", "unknown author", "unknown"}
 
 def plain_text(value: str) -> str:
     """Without the HTML that Crossref puts in titles and abstracts."""
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", value)).split())
+    return " ".join(html.unescape(re.sub(r"<[^<>]+>", " ", value)).split())
 
 
 def placeholder_title(filename: str) -> str:

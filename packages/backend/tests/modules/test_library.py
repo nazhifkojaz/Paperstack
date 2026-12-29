@@ -1,6 +1,7 @@
 """The new app's library: finding, adding and changing papers."""
 
 import socket
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -38,6 +39,7 @@ from app.modules.library.names import (
 )
 from app.modules.library.passages import _MIN_SIMILARITY
 from app.services import pdf_files
+from app.services.citation_extractor import find_doi
 from tests.fixtures.pdf import MINIMAL_PDF
 from tests.helpers import init_http_clients, queued_jobs
 
@@ -158,6 +160,13 @@ def test_other_names():
     assert placeholder_title(stored) == "my paper v2"
     assert placeholder_title("linked/") == "linked"
     assert plain_text("<jats:p>A &amp; <i>B</i></jats:p>") == "A & B"
+
+
+def test_hostile_text_takes_no_time():
+    started = time.perf_counter()
+    assert plain_text("<" * 300_000)
+    find_doi("10.1000/x" + ")" * 300_000 + "é")
+    assert time.perf_counter() - started < 1
 
 
 def test_mentions_copes_with_broken_up_text():
@@ -618,7 +627,16 @@ async def test_correcting_details(browser, paper, db_session, respx_mock):
     assert (await db_session.scalars(select(Citation.bibtex))).one() == (
         "@article{their_key}"
     )
-    for doi, status in (("10.1145/404", 404), ("not a doi", 422)):
+    respx_mock.get("https://doi.org/10.1145/page").respond(html="<p>A page</p>")
+    respx_mock.get("https://doi.org/10.1145/inside").respond(
+        302, headers={"location": "http://127.0.0.1/secret"}
+    )
+    for doi, status in (
+        ("10.1145/404", 404),
+        ("10.1145/page", 502),
+        ("10.1145/inside", 502),
+        ("not a doi", 422),
+    ):
         response = await browser.post(f"{url}/look-up", json={"doi": doi})
         assert response.status_code == status
 

@@ -16,7 +16,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.url_safety import UrlSafetyError, ssrf_request_hook
+from app.core.external_fetch import open_external
+from app.core.url_safety import UrlSafetyError
 from app.db.models import AnnotationSet, Collection, Pdf, PdfCollection, User
 from app.modules.jobs import IndexPdf, enqueue
 from app.modules.library.names import placeholder_title
@@ -25,7 +26,7 @@ from app.services.citation_extractor import find_doi
 from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.openalex_client import find_open_pdfs
 
-_PAGE_BYTES = 3 * 1024**2
+_PAGE_BYTES = 1024**2
 _TIMEOUT_SECONDS = 90
 
 # With "arxiv" before it, or on its own: other sites have numbers like it too.
@@ -73,9 +74,7 @@ async def find_pdf(address: str) -> FoundPdf:
         async with (
             asyncio.timeout(_TIMEOUT_SECONDS),
             httpx.AsyncClient(
-                follow_redirects=True,
                 timeout=20,
-                event_hooks={"request": [ssrf_request_hook]},
                 headers={"User-Agent": "Paperstack", "Accept": "application/pdf, */*"},
             ) as client,
         ):
@@ -102,10 +101,10 @@ async def _download(
     """The PDF at this address, or the one that the page there points to."""
     body = bytearray()
     try:
-        async with client.stream("GET", url) as response:
+        async with open_external(client, url) as response:
             if response.status_code != 200:
                 return None
-            async for piece in response.aiter_bytes():
+            async for piece in response.aiter_raw():
                 body += piece
                 if len(body) > settings.MAX_PDF_BYTES:
                     raise too_large()
@@ -121,7 +120,7 @@ async def _download(
     if is_page:
         return None
     page = _PaperPage()
-    page.feed(body.decode(errors="replace"))
+    await asyncio.to_thread(page.feed, body.decode(errors="replace"))
     if not page.pdf_url:
         return None
     return await _download(

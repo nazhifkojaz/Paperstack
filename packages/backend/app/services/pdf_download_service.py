@@ -16,7 +16,8 @@ from pathlib import Path
 
 from app.core.config import settings
 from app.core.security import decrypt_token
-from app.core.url_safety import UrlSafetyError, ssrf_request_hook, validate_external_url
+from app.core.external_fetch import fetch_external, open_external
+from app.core.url_safety import UrlSafetyError, validate_external_url
 from app.services.exceptions import (
     ExternalUrlError,
     GithubApiError,
@@ -268,12 +269,8 @@ class PdfDownloadService:
 
         logger.info("Downloading PDF from external URL: %s", url)
 
-        async with httpx.AsyncClient(
-            follow_redirects=True,
-            timeout=60.0,
-            event_hooks={"request": [ssrf_request_hook]},
-        ) as client:
-            async with client.stream("GET", url) as response:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            async with open_external(client, url) as response:
                 if response.status_code != 200:
                     raise ExternalUrlError(
                         url=url,
@@ -284,7 +281,7 @@ class PdfDownloadService:
                 tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
                 file_size = 0
                 try:
-                    async for chunk in response.aiter_bytes(chunk_size=CHUNK_SIZE):
+                    async for chunk in response.aiter_raw(chunk_size=CHUNK_SIZE):
                         tmp.write(chunk)
                         file_size += len(chunk)
                         if file_size > settings.MAX_PDF_BYTES:
@@ -326,21 +323,16 @@ class PdfDownloadService:
 
         logger.info("Downloading PDF from external URL: %s", url)
 
-        async with httpx.AsyncClient(
-            follow_redirects=True,
-            timeout=60.0,
-            event_hooks={"request": [ssrf_request_hook]},
-        ) as client:
-            response = await client.get(url)
-
-            if response.status_code != 200:
-                raise ExternalUrlError(
-                    url=url,
-                    status_code=response.status_code,
-                    detail="Failed to download linked PDF",
-                )
-
-            return response.content
+        try:
+            return await fetch_external(
+                url, max_bytes=settings.MAX_PDF_BYTES, timeout=60.0
+            )
+        except httpx.HTTPStatusError as exc:
+            raise ExternalUrlError(
+                url=url,
+                status_code=exc.response.status_code,
+                detail="Failed to download linked PDF",
+            ) from exc
 
 
 # Singleton instance for use in routes

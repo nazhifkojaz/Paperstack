@@ -10,6 +10,7 @@ Pipeline:
 6. auto_extract_citation() — orchestrate the full pipeline and return a dict
 """
 
+import json
 import logging
 import re
 from io import BytesIO
@@ -19,6 +20,8 @@ import httpx
 import pymupdf
 from pydantic import BaseModel
 from pypdf import PdfReader
+
+from app.core.external_fetch import fetch_external
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +38,7 @@ class CitationNotFoundError(Exception):
 # Helpers
 
 DOI_REGEX = re.compile(
-    r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]+)\b",
+    r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]{1,240})\b",
     re.IGNORECASE,
 )
 
@@ -246,6 +249,11 @@ def extract_title_from_layout(pdf_bytes: bytes) -> Optional[str]:
     return title
 
 
+async def _ask_doi_service(url: str, headers: dict[str, str]) -> bytes:
+    # A DOI redirects to wherever the one who registered it wants.
+    return await fetch_external(url, max_bytes=5 * 1024**2, timeout=15, headers=headers)
+
+
 async def lookup_doi_crossref(doi: str) -> dict[str, Any]:
     """
     Fetch metadata from CrossRef using content negotiation.
@@ -268,17 +276,9 @@ async def lookup_doi_crossref(doi: str) -> dict[str, Any]:
     headers_json = {"Accept": "application/vnd.citationstyles.csl+json"}
     url = f"https://doi.org/{validated_doi}"
 
-    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-        # Fetch BibTeX
-        bibtex_resp = await client.get(url, headers=headers_bibtex)
-        bibtex_resp.raise_for_status()
-        bibtex = bibtex_resp.text
-
-        # Fetch CSL-JSON
-        json_resp = await client.get(url, headers=headers_json)
-        json_resp.raise_for_status()
-        csl_json = json_resp.json()
-
+    bibtex = (await _ask_doi_service(url, headers_bibtex)).decode(errors="replace")
+    csl_json = json.loads(await _ask_doi_service(url, headers_json))
+    try:
         title = csl_json.get("title")
         if isinstance(title, list):
             title = title[0] if title else None
@@ -295,6 +295,8 @@ async def lookup_doi_crossref(doi: str) -> dict[str, Any]:
         issued = csl_json.get("issued", {})
         date_parts = issued.get("date-parts", [[]])
         year = date_parts[0][0] if date_parts and date_parts[0] else None
+    except (AttributeError, LookupError, TypeError) as exc:
+        raise ValueError(f"Unexpected answer about DOI {validated_doi}") from exc
 
     return {
         "doi": validated_doi,
@@ -546,10 +548,18 @@ def read_hints(pdf_bytes: bytes, doi_hint: Optional[str] = None) -> PdfHints:
     # Normalize: strip URL prefixes like https://doi.org/ and trailing punctuation
     if doi:
         doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
-        doi = _clean_doi_match(doi)
+        doi = _clean_doi_match(doi[:2000])
     return PdfHints(
-        title=title, authors=meta.get("authors"), year=meta.get("year"), doi=doi
+        title=_tidy(title, 1000),
+        authors=_tidy(meta.get("authors"), 20_000),
+        year=meta.get("year"),
+        doi=doi if doi and len(doi) <= 255 else None,
     )
+
+
+def _tidy(value: Optional[str], length: int) -> Optional[str]:
+    """Without control characters, which the database refuses, and not too long."""
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", value or "")[:length].strip() or None
 
 
 def read_hints_and_length(pdf_bytes: bytes) -> PdfHints:

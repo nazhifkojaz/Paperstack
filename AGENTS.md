@@ -237,7 +237,7 @@ The vector index covers all users' passages, and Postgres filters by user only a
 
 `app/services/pdf_files.py` is the only place that knows where a paper's PDF is: in our own bucket (`storage_key`), in its owner's GitHub repo or Google Drive (older papers), or nowhere (a linked paper). Read, store and delete through it, never through a storage backend or `app/modules/files` directly. The bucket is off until the four `FILES_*` settings are filled in, so both cases have to work. Tests turn it on with the `paper_storage` fixture.
 
-A server-side request to an address a user typed in needs `ssrf_request_hook` (`app/core/url_safety.py`) on the client, and a limit on how much it reads (`MAX_PDF_BYTES`).
+A server-side request to an address that a user typed in, or that can lead anywhere (a DOI, a link on a page), goes through `fetch_external` or `open_external` (`app/core/external_fetch.py`). They check every redirect and refuse compressed answers. With `open_external`, also limit how much you read.
 
 ## API client
 

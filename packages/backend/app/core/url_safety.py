@@ -21,6 +21,7 @@ and redirect-to-internal cases.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from urllib.parse import urlparse
@@ -41,7 +42,8 @@ class UrlSafetyError(ValueError):
 def _is_blocked_address(addr: str) -> bool:
     ip = ipaddress.ip_address(addr)
     return (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_multicast
@@ -102,4 +104,5 @@ async def ssrf_request_hook(request: httpx.Request) -> None:
     Fires on the initial request and on every redirect hop, so redirect-based
     SSRF is also blocked.
     """
-    validate_external_url(request.url)
+    # Looking up the name takes a while when its server is slow.
+    await asyncio.to_thread(validate_external_url, request.url)
