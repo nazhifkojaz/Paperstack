@@ -1,5 +1,6 @@
 """GitHub repository storage backend."""
 
+import hashlib
 from pathlib import Path
 
 from app.services import github_repo
@@ -38,6 +39,12 @@ class GitHubStorageBackend(StorageBackend):
         return await github_repo.download_pdf_to_tempfile(
             self._token, self._login, filename
         )
+
+    async def is_same(self, file_id: str, data: bytes) -> bool:
+        # Git's id for a file is the SHA-1 of a short header and the content.
+        header = f"blob {len(data)}\0".encode()
+        sha1 = hashlib.sha1(header + data, usedforsecurity=False)
+        return sha1.hexdigest() == file_id
 
     async def delete(self, file_id: str, filename: str) -> None:
         await github_repo.delete_pdf_from_github(

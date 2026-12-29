@@ -1183,6 +1183,24 @@ export type ConversationResponse = {
 };
 
 /**
+ * CopyProblem
+ */
+export type CopyProblem = {
+    /**
+     * Reason
+     */
+    reason: 'login' | 'missing' | 'changed' | 'other';
+    /**
+     * Papers
+     */
+    papers: number;
+    /**
+     * Users
+     */
+    users: number;
+};
+
+/**
  * DashboardActivityDay
  *
  * Daily PDF uploads and chat messages for the window.
@@ -1796,6 +1814,44 @@ export type ExplainResponse = {
      * Credits Remaining
      */
     credits_remaining: number;
+};
+
+/**
+ * FileCopyStart
+ */
+export type FileCopyStart = {
+    /**
+     * Scope
+     */
+    scope: 'mine' | 'all';
+};
+
+/**
+ * FileCopyStatus
+ *
+ * Counts only: an admin has no business seeing whose papers they are.
+ */
+export type FileCopyStatus = {
+    /**
+     * Configured
+     */
+    configured: boolean;
+    /**
+     * Stored
+     */
+    stored: number;
+    /**
+     * Remaining
+     */
+    remaining: number;
+    /**
+     * Active
+     */
+    active: number;
+    /**
+     * Problems
+     */
+    problems: Array<CopyProblem>;
 };
 
 /**
@@ -5500,6 +5556,63 @@ export type DashboardUserDetailResponses = {
 };
 
 export type DashboardUserDetailResponse2 = DashboardUserDetailResponses[keyof DashboardUserDetailResponses];
+
+export type GetFileCopyStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/admin/files';
+};
+
+export type GetFileCopyStatusResponses = {
+    /**
+     * Successful Response
+     */
+    200: FileCopyStatus;
+};
+
+export type GetFileCopyStatusResponse = GetFileCopyStatusResponses[keyof GetFileCopyStatusResponses];
+
+export type StartFileCopyData = {
+    body: FileCopyStart;
+    path?: never;
+    query?: never;
+    url: '/v1/admin/files/copy';
+};
+
+export type StartFileCopyErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type StartFileCopyError = StartFileCopyErrors[keyof StartFileCopyErrors];
+
+export type StartFileCopyResponses = {
+    /**
+     * Successful Response
+     */
+    200: FileCopyStatus;
+};
+
+export type StartFileCopyResponse = StartFileCopyResponses[keyof StartFileCopyResponses];
+
+export type StopFileCopyData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/admin/files/stop';
+};
+
+export type StopFileCopyResponses = {
+    /**
+     * Successful Response
+     */
+    200: FileCopyStatus;
+};
+
+export type StopFileCopyResponse = StopFileCopyResponses[keyof StopFileCopyResponses];
 
 export type AnalyzePaperData = {
     body: AutoHighlightRequest;

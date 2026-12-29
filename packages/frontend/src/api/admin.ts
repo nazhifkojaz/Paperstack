@@ -146,6 +146,32 @@ export async function updateTierQuotas(quotas: TierQuota[]): Promise<TierQuota[]
     return res.quotas
 }
 
+// --- files ----------------------------------------------------------------
+
+/** Why a paper couldn't be copied. Mirrors CopyReason in schemas/admin.py. */
+export type CopyReason = 'login' | 'missing' | 'changed' | 'other'
+
+export interface FileCopyStatus {
+    /** Whether Paperstack's own storage is set up on the server. */
+    configured: boolean
+    stored: number
+    remaining: number
+    /** Papers waiting to be copied, or being copied right now. */
+    active: number
+    problems: { reason: CopyReason; papers: number; users: number }[]
+}
+
+export const fetchFileCopyStatus = () => apiFetch<FileCopyStatus>('/admin/files')
+
+export const startFileCopy = (scope: 'mine' | 'all') =>
+    apiFetch<FileCopyStatus>('/admin/files/copy', {
+        method: 'POST',
+        body: JSON.stringify({ scope }),
+    })
+
+export const stopFileCopy = () =>
+    apiFetch<FileCopyStatus>('/admin/files/stop', { method: 'POST' })
+
 // --- users ----------------------------------------------------------------
 
 export interface AdminUser {

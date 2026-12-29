@@ -11,7 +11,9 @@ import tempfile
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Pdf, User
@@ -21,6 +23,17 @@ from app.services.storage.base import StorageBackend
 from app.services.storage.factory import get_storage_backend
 
 logger = logging.getLogger(__name__)
+
+
+# A paper whose file is still only in its owner's GitHub repo or Google Drive.
+ONLY_ELSEWHERE = and_(
+    Pdf.storage_key.is_(None),
+    or_(Pdf.github_sha.is_not(None), Pdf.drive_file_id.is_not(None)),
+)
+
+
+class FileChangedError(Exception):
+    """An older paper's file isn't the one that was saved."""
 
 
 def has_file(pdf: Pdf) -> bool:
@@ -45,11 +58,31 @@ async def store(pdf: Pdf, data: bytes, user: User, db: AsyncSession) -> None:
             pdf.drive_file_id = result.file_id
         return
 
-    key = f"u/{user.id}/{pdf.id}.pdf"
-    await bucket.put(key, data)
-    pdf.storage_key = key
-    pdf.sha256 = hashlib.sha256(data).hexdigest()
-    pdf.stored_at = datetime.now(timezone.utc)
+    for name, value in (await _put(bucket, pdf, data)).items():
+        setattr(pdf, name, value)
+
+
+async def copy_here(pdf: Pdf, user: User, db: AsyncSession) -> None:
+    """Copy an older paper's file to our storage, and commit that.
+
+    Only reads the original, and leaves it where it is.
+    """
+    backend = await _old_backend(pdf, user, db)
+    data = await backend.download_bytes(_old_id(pdf), pdf.filename)
+    if not await backend.is_same(_old_id(pdf), data):
+        raise FileChangedError(f"{len(data)} bytes don't match the saved checksum")
+
+    bucket = _hosted()
+    stored = await _put(bucket, pdf, data)
+    await db.execute(
+        update(Pdf)
+        .where(Pdf.id == pdf.id)
+        .values(**stored, file_size=len(data), copy_error=None)
+    )
+    await db.commit()
+    # The paper may have been deleted in the meantime, and its file with it.
+    if await db.scalar(select(Pdf.id).where(Pdf.id == pdf.id)) is None:
+        await bucket.delete(stored["storage_key"])
 
 
 async def discard(pdf: Pdf) -> None:
@@ -103,8 +136,10 @@ async def delete(pdf: Pdf, user: User, db: AsyncSession) -> None:
                 raise
             # An expired login there must not keep a paper from being deleted here.
             logger.warning("Could not delete the old copy of pdf %s", pdf.id)
-    # Last, because the code above may commit: the worker must not delete the
-    # file unless the paper goes too.
+    # After the code above, because that may commit: the worker must not delete
+    # the file unless the paper goes too. The lock is for ``copy_here``, which
+    # may be storing a copy right now.
+    await db.refresh(pdf, ["storage_key"], with_for_update=True)
     if pdf.storage_key:
         await enqueue(db, DeleteFile(user_id=user.id, storage_key=pdf.storage_key))
 
@@ -112,6 +147,17 @@ async def delete(pdf: Pdf, user: User, db: AsyncSession) -> None:
 async def run_delete_file(storage_key: str) -> None:
     """The job queued by ``delete``."""
     await _hosted().delete(storage_key)
+
+
+async def _put(bucket: Bucket, pdf: Pdf, data: bytes) -> dict[str, Any]:
+    """Store a file, and return what to note on its paper."""
+    key = f"u/{pdf.user_id}/{pdf.id}.pdf"
+    await bucket.put(key, data)
+    return {
+        "storage_key": key,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "stored_at": datetime.now(timezone.utc),
+    }
 
 
 def _hosted() -> Bucket:

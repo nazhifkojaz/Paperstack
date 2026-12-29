@@ -213,6 +213,18 @@ async def download_from_drive_to_tempfile(access_token: str, file_id: str) -> Pa
                 raise
 
 
+async def get_drive_md5(access_token: str, file_id: str) -> str | None:
+    """The checksum Google Drive has for a file."""
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        resp = await client.get(
+            f"{DRIVE_API}/files/{file_id}",
+            params={"fields": "md5Checksum"},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        resp.raise_for_status()
+        return resp.json().get("md5Checksum")
+
+
 async def delete_from_drive(access_token: str, file_id: str) -> None:
     """Permanently delete a file from Google Drive."""
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:

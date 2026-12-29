@@ -4676,6 +4676,107 @@
         }
       }
     },
+    "/v1/admin/files": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get File Copy Status",
+        "description": "How many papers are in our storage, and how many still aren't. Counts only.",
+        "operationId": "get_file_copy_status",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileCopyStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/files/copy": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Start File Copy",
+        "description": "Copy the papers that aren't in our storage yet. The originals stay.",
+        "operationId": "start_file_copy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileCopyStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileCopyStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/files/stop": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Stop File Copy",
+        "description": "Stop after the papers being copied right now. Starting again goes on.",
+        "operationId": "stop_file_copy",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileCopyStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/v1/auto-highlight/analyze": {
       "post": {
         "tags": [
@@ -7541,6 +7642,35 @@
         ],
         "title": "ConversationResponse"
       },
+      "CopyProblem": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "login",
+              "missing",
+              "changed",
+              "other"
+            ],
+            "title": "Reason"
+          },
+          "papers": {
+            "type": "integer",
+            "title": "Papers"
+          },
+          "users": {
+            "type": "integer",
+            "title": "Users"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "papers",
+          "users"
+        ],
+        "title": "CopyProblem"
+      },
       "DashboardActivityDay": {
         "properties": {
           "date": {
@@ -8600,6 +8730,60 @@
           "credits_remaining"
         ],
         "title": "ExplainResponse"
+      },
+      "FileCopyStart": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "mine",
+              "all"
+            ],
+            "title": "Scope"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "title": "FileCopyStart"
+      },
+      "FileCopyStatus": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "stored": {
+            "type": "integer",
+            "title": "Stored"
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining"
+          },
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/CopyProblem"
+            },
+            "type": "array",
+            "title": "Problems"
+          }
+        },
+        "type": "object",
+        "required": [
+          "configured",
+          "stored",
+          "remaining",
+          "active",
+          "problems"
+        ],
+        "title": "FileCopyStatus",
+        "description": "Counts only: an admin has no business seeing whose papers they are."
       },
       "HTTPValidationError": {
         "properties": {

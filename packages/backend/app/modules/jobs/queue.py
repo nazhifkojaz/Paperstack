@@ -1,5 +1,6 @@
 """The jobs that exist, and how to queue them. PgQueuer stores and hands them out."""
 
+from collections.abc import Sequence
 from enum import IntEnum
 from typing import ClassVar, Literal
 from uuid import UUID
@@ -86,6 +87,15 @@ class DeleteFile(JobPayload):
         return f"{self.kind}:{self.storage_key}"
 
 
+class CopyFile(JobPayload):
+    kind: ClassVar[str] = "copy_file"
+    pdf_id: UUID
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}:{self.pdf_id}"
+
+
 async def enqueue(
     db: AsyncSession, job: JobPayload, priority: Priority = Priority.NORMAL
 ) -> bool:
@@ -96,12 +106,7 @@ async def enqueue(
     right now: then nothing was queued, and the running one may have started too
     early to see the caller's changes.
     """
-    # SQLAlchemy opens the transaction with its first statement. Without one, the
-    # insert below would run, and commit, on its own.
-    await db.execute(text("SELECT 1"))
-    raw = await (await db.connection()).get_raw_connection()
-    assert raw.driver_connection is not None
-    await Queries(AsyncpgDriver(raw.driver_connection)).enqueue(
+    await (await _queries(db)).enqueue(
         job.kind,
         job.model_dump_json().encode(),
         priority=priority,
@@ -112,9 +117,55 @@ async def enqueue(
     return await _status(db, job) == "queued"
 
 
+async def enqueue_bulk(db: AsyncSession, jobs: Sequence[JobPayload]) -> None:
+    """Queue many different jobs of low priority, in the caller's transaction.
+
+    Jobs that are already waiting or running are left as they are.
+    """
+    if jobs:
+        await (await _queries(db)).enqueue(
+            [job.kind for job in jobs],
+            [job.model_dump_json().encode() for job in jobs],
+            priority=[int(Priority.BULK)] * len(jobs),
+            dedupe_key=[job.key for job in jobs],
+            on_conflict="skip",
+        )
+
+
+async def count_active(db: AsyncSession, job_type: type[JobPayload]) -> int:
+    """How many jobs of a kind are waiting or running."""
+    return (
+        await db.scalar(
+            text(
+                "SELECT count(*) FROM pgqueuer"
+                " WHERE entrypoint = :kind AND status IN ('queued', 'picked')"
+            ),
+            {"kind": job_type.kind},
+        )
+        or 0
+    )
+
+
+async def drop_waiting(db: AsyncSession, job_type: type[JobPayload]) -> None:
+    """Remove the jobs of a kind that haven't started. Running ones finish."""
+    await db.execute(
+        text("DELETE FROM pgqueuer WHERE entrypoint = :kind AND status = 'queued'"),
+        {"kind": job_type.kind},
+    )
+
+
 async def is_active(db: AsyncSession, job: JobPayload) -> bool:
     """Whether this job is waiting or running."""
     return await _status(db, job) is not None
+
+
+async def _queries(db: AsyncSession) -> Queries:
+    # SQLAlchemy opens the transaction with its first statement. Without one, an
+    # insert through this connection would run, and commit, on its own.
+    await db.execute(text("SELECT 1"))
+    raw = await (await db.connection()).get_raw_connection()
+    assert raw.driver_connection is not None
+    return Queries(AsyncpgDriver(raw.driver_connection))
 
 
 async def _status(db: AsyncSession, job: JobPayload) -> str | None:
