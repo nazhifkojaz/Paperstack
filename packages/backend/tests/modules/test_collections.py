@@ -338,7 +338,9 @@ async def test_working_connections_out(browser, paper, collection, db_session):
     assert await queued_jobs(db_session) == [f"build_graph:{both}"]
 
 
-async def test_suggestions_stay_when_openalex_is_down(job_sessions, monkeypatch):
+@pytest.fixture
+async def citing(job_sessions):
+    """A collection of two papers. Both cite some works, and the first cites more."""
     async with job_sessions() as db:
         user = User(username=f"u{uuid.uuid4().hex[:8]}", email="s@example.com")
         db.add(user)
@@ -349,7 +351,7 @@ async def test_suggestions_stay_when_openalex_is_down(job_sessions, monkeypatch)
         for number in (1, 2):
             pdf = Pdf(
                 user_id=user.id,
-                title="P",
+                title=f"A paper with number {number}",
                 filename=f"{number}",
                 doi=f"10.1145/{number}",
             )
@@ -362,45 +364,65 @@ async def test_suggestions_stay_when_openalex_is_down(job_sessions, monkeypatch)
                     user_id=user.id,
                     status="not_generated",
                     openalex_id=f"W{number}",
-                    referenced_openalex_ids=["W7", "W1"],
+                    referenced_openalex_ids=["W7", "W8", "W1", "W9"],
                 )
             )
         await db.commit()
+    yield mine.id, user.id
+    async with job_sessions() as db:
+        await db.delete(await db.get(User, user.id))
+        await db.commit()
 
-    async def stored() -> CollectionInsight:
-        async with job_sessions() as db:
-            row = await db.scalar(
-                select(CollectionInsight).where(
-                    CollectionInsight.collection_id == mine.id
-                )
+
+async def _stored(sessions, collection_id: uuid.UUID) -> CollectionInsight:
+    async with sessions() as db:
+        row = await db.scalar(
+            select(CollectionInsight).where(
+                CollectionInsight.collection_id == collection_id
             )
-            assert row
-            return row
+        )
+        assert row
+        return row
 
+
+async def test_copies_are_not_suggested(job_sessions, citing, monkeypatch):
+    title = "Exploring the Limits of Transfer Learning"
+    works = [
+        OpenAlexWork("W7", title=title, year=2019),
+        OpenAlexWork("W8", title=f"{title}.", year=2020, doi="10.1145/w8"),
+        OpenAlexWork("W9", title="A Paper with Number 1", year=2015),
+    ]
+    monkeypatch.setattr(
+        openalex_client, "fetch_works_batch", AsyncMock(return_value=works)
+    )
+    await run_suggestions(*citing)
+    row = await _stored(job_sessions, citing[0])
+    (suggestion,) = row.payload["suggestions"]
+    assert (suggestion["openalex_id"], suggestion["cited_by_count"]) == ("W8", 2)
+
+
+async def test_suggestions_stay_when_openalex_is_down(
+    job_sessions, citing, monkeypatch
+):
     work = OpenAlexWork(openalex_id="W7", title="Seven", authors=["Ada Lovelace"])
     monkeypatch.setattr(
         openalex_client, "fetch_works_batch", AsyncMock(return_value=[work])
     )
-    try:
-        await run_suggestions(mine.id, user.id)
-        row = await stored()
-        assert row.status == "complete"
-        (suggestion,) = row.payload["suggestions"]
-        assert (suggestion["title"], suggestion["cited_by_count"]) == ("Seven", 2)
+    await run_suggestions(*citing)
+    row = await _stored(job_sessions, citing[0])
+    assert row.status == "complete"
+    (suggestion,) = row.payload["suggestions"]
+    assert (suggestion["title"], suggestion["cited_by_count"]) == ("Seven", 2)
 
-        monkeypatch.setattr(
-            openalex_client,
-            "fetch_works_batch",
-            AsyncMock(side_effect=ConnectError("down")),
-        )
-        await run_suggestions(mine.id, user.id)
-        failed = await stored()
-        assert (failed.status, failed.payload) == ("failed", row.payload)
-        await run_suggestions(uuid.uuid4(), user.id)  # deleted in the meantime
-    finally:
-        async with job_sessions() as db:
-            await db.delete(await db.get(User, user.id))
-            await db.commit()
+    monkeypatch.setattr(
+        openalex_client,
+        "fetch_works_batch",
+        AsyncMock(side_effect=ConnectError("down")),
+    )
+    await run_suggestions(*citing)
+    failed = await _stored(job_sessions, citing[0])
+    assert (failed.status, failed.payload) == ("failed", row.payload)
+    await run_suggestions(uuid.uuid4(), citing[1])  # deleted in the meantime
 
 
 # --- adding what is suggested -------------------------------------------------
@@ -486,6 +508,15 @@ async def test_adding_a_suggestion_that_is_in_the_library(
     assert added["paper"]["collections"] == [mine]
     count = await db_session.scalars(select(Citation.id))
     assert len(count.all()) == 1
+
+
+async def test_another_copy_in_the_library_is_used(browser, suggested, paper):
+    mine, add = suggested
+    owned = await paper("WORK 1", citation={"doi": "10.48550/arxiv.1"})
+    added = (await add(browser, _work(1))).json()
+    assert (added["is_new"], added["paper"]["id"]) == (False, str(owned.id))
+    (suggestion,) = (await _get(browser, mine, "/connections"))["suggestions"]
+    assert (suggestion["paper_id"], suggestion["is_here"]) == (str(owned.id), True)
 
 
 async def test_only_what_was_suggested_can_be_added(browser, suggested):

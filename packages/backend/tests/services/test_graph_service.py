@@ -55,6 +55,9 @@ class TestRunGraphBuild:
         monkeypatch.setattr(
             openalex_client, "fetch_works_by_dois", AsyncMock(return_value={})
         )
+        monkeypatch.setattr(
+            openalex_client, "fetch_works_batch", AsyncMock(return_value=[])
+        )
 
     async def _seed(self, db_session, test_user, specs, name="Graph"):
         """Seed a collection of member papers.
@@ -189,6 +192,42 @@ class TestRunGraphBuild:
         )
         assert all(n["has_refs"] for n in fresh.payload["nodes"])
         assert fresh.payload["no_refs_count"] == 0
+
+    async def test_citing_another_copy_of_a_paper_counts(
+        self, db_session, test_user, monkeypatch
+    ):
+        self._patch_session(monkeypatch, db_session)
+        title = "Attention Is All You Need"
+        collection, pdfs = await self._seed(
+            db_session,
+            test_user,
+            [
+                {"title": title, "openalex_id": "W1", "referenced_openalex_ids": []},
+                {
+                    "title": "BERT",
+                    "openalex_id": "W2",
+                    "referenced_openalex_ids": ["W9", "W8", "W1"],
+                },
+            ],
+        )
+        await self._seed_graph_row(db_session, collection, test_user)
+        copy = openalex_client.OpenAlexWork("W9", title="Attention is all you need.")
+        other = openalex_client.OpenAlexWork("W8", title="Attention")
+        monkeypatch.setattr(
+            openalex_client, "fetch_works_batch", AsyncMock(return_value=[copy, other])
+        )
+
+        fresh = await self._run_and_reload(db_session, collection, test_user)
+
+        attention, bert = pdfs
+        (edge,) = [e for e in fresh.payload["edges"] if e["type"] == "cites"]
+        assert (edge["source"], edge["target"]) == (str(bert.id), str(attention.id))
+        stored = await db_session.scalar(
+            select(PdfSummary.referenced_openalex_ids).where(
+                PdfSummary.pdf_id == bert.id
+            )
+        )
+        assert stored == ["W1", "W8"]
 
     async def test_backfill_populates_refs_and_cites(
         self, db_session, test_user, monkeypatch

@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import unicodedata
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -27,6 +29,7 @@ logger = logging.getLogger(__name__)
 _BASE_URL = "https://api.openalex.org"
 _SEMAPHORE = asyncio.Semaphore(1)
 _MAX_BATCH_SIZE = 50
+_MAX_COPIES_LOOKUP = 300
 
 # Sentinel stored in PdfSummary.openalex_id when a DOI was checked against
 # OpenAlex but produced no match (distinguishes "checked, absent" from "never
@@ -143,6 +146,57 @@ async def fetch_works_batch(openalex_ids: list[str]) -> list[OpenAlexWork]:
             resp = await client.get(f"{_BASE_URL}/works", params=params)
     resp.raise_for_status()
     return [_parse_work(w) for w in resp.json().get("results", [])]
+
+
+# --- Copies of the same work ---------------------------------------------
+#
+# OpenAlex often has a work more than once, for example as a preprint and as an
+# article, and what is cited can be any of them.
+
+
+def title_key(title: str | None) -> str:
+    """A title without what differs between copies: capitals and punctuation."""
+    plain = unicodedata.normalize("NFKC", title or "").casefold()
+    return " ".join(re.findall(r"\w+", plain))
+
+
+def is_same_work(work: OpenAlexWork, title: str | None, year: int | None) -> bool:
+    """Whether a work is a copy of the paper with this title.
+
+    Different papers can share a short title, such as "Random Forests", so then the
+    years have to be close too.
+    """
+    key = title_key(title)
+    if not key or title_key(work.title) != key:
+        return False
+    if key.count(" ") >= 3:
+        return True
+    return bool(work.year and year and abs(work.year - year) <= 3)
+
+
+async def find_copies(
+    papers: dict[str, tuple[str, int | None]], references: list[list[str]]
+) -> dict[str, str]:
+    """Which cited works are copies of these papers, as ``{copy: paper}``.
+
+    ``papers`` has the title and year of each one by its OpenAlex id. Looks only at
+    what is cited most, so that a large collection takes a few requests as well.
+    """
+    cited = Counter(work for works in references for work in works)
+    wanted = [work for work, _ in cited.most_common() if work not in papers]
+    wanted = wanted[:_MAX_COPIES_LOOKUP] if papers else []
+    copies: dict[str, str] = {}
+    try:
+        for start in range(0, len(wanted), _MAX_BATCH_SIZE):
+            for work in await fetch_works_batch(
+                wanted[start : start + _MAX_BATCH_SIZE]
+            ):
+                for paper, (title, year) in papers.items():
+                    if is_same_work(work, title, year):
+                        copies[work.openalex_id] = paper
+    except httpx.HTTPError:
+        logger.warning("OpenAlex lookup of copies failed; some citations are missed")
+    return copies
 
 
 # --- Shared reference backfill (used by the recommendations route and the

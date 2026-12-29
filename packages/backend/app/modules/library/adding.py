@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -232,7 +232,7 @@ async def add_known_paper(
     Returns its id, and False if it was in the library already.
     """
     title = known.title[:500]
-    if known.doi and (paper_id := await _find_by_doi(db, user_id, known.doi)):
+    if paper_id := await _find_known(db, user_id, known):
         await _add_to_collection(db, paper_id, collection_id, user_id)
         await db.commit()
         return paper_id, False
@@ -271,14 +271,18 @@ async def add_known_paper(
     return pdf.id, True
 
 
-async def _find_by_doi(db: AsyncSession, user_id: UUID, doi: str) -> UUID | None:
+async def _find_known(
+    db: AsyncSession, user_id: UUID, known: KnownPaper
+) -> UUID | None:
+    """The same title counts too: a preprint and its article have their own DOIs."""
+    is_it = func.lower(Pdf.title) == known.title.lower()
+    if known.doi:
+        doi = func.lower(func.coalesce(Citation.doi, Pdf.doi))
+        is_it = or_(is_it, doi == known.doi.lower())
     return await db.scalar(
         select(Pdf.id)
         .outerjoin(Citation, Citation.pdf_id == Pdf.id)
-        .where(
-            Pdf.user_id == user_id,
-            func.lower(func.coalesce(Citation.doi, Pdf.doi)) == doi.lower(),
-        )
+        .where(Pdf.user_id == user_id, is_it)
         .limit(1)
     )
 

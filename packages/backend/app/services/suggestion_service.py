@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from collections import Counter
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import httpx
@@ -21,6 +21,7 @@ from app.db.models import (
     PdfSummary,
 )
 from app.services import openalex_client
+from app.services.openalex_client import OpenAlexWork, is_same_work
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,13 @@ async def refresh_suggestions(
     """
     rows = (
         await db.execute(
-            select(Pdf.id, func.coalesce(Citation.doi, Pdf.doi), PdfSummary)
+            select(
+                Pdf.id,
+                func.coalesce(Citation.doi, Pdf.doi),
+                PdfSummary,
+                Pdf.title,
+                Citation.year,
+            )
             .join(PdfCollection, PdfCollection.pdf_id == Pdf.id)
             .outerjoin(
                 Citation, (Citation.pdf_id == Pdf.id) & (Citation.user_id == user_id)
@@ -50,7 +57,8 @@ async def refresh_suggestions(
             .where(PdfCollection.collection_id == collection_id, Pdf.user_id == user_id)
         )
     ).all()
-    members = [(pdf_id, doi, summary) for pdf_id, doi, summary in rows]
+    members = [(pdf_id, doi, summary) for pdf_id, doi, summary, _, _ in rows]
+    titles = [(title, year) for _, _, _, title, year in rows]
     summaries = {pdf_id: summary for pdf_id, _, summary in members}
     summaries.update(
         await openalex_client.backfill_openalex_refs(
@@ -72,24 +80,42 @@ async def refresh_suggestions(
     await db.commit()
 
     with_doi = {pdf_id: doi for pdf_id, doi, _ in members if doi}
-    cited = Counter(
+    citing: dict[str, set[uuid.UUID]] = defaultdict(set)
+    for pdf_id in with_doi:
+        for work in references[pdf_id]:
+            if work not in member_works:
+                citing[work].add(pdf_id)
+    often = [
         work
-        for pdf_id in with_doi
-        for work in references[pdf_id]
-        if work not in member_works
-    )
-    most_cited = [
-        (work, count)
-        for work, count in cited.most_common()
-        if count >= settings.RECOMMENDATIONS_MIN_CITING
-    ][: settings.RECOMMENDATIONS_MAX_RESULTS]
+        for work, papers in citing.items()
+        if len(papers) >= settings.RECOMMENDATIONS_MIN_CITING
+    ]
+    # Some turn out to be copies of each other or of a paper that is here.
+    often.sort(key=lambda work: -len(citing[work]))
+    candidates = often[: 3 * settings.RECOMMENDATIONS_MAX_RESULTS]
+    member_dois = {openalex_client.normalize_doi(doi) for doi in with_doi.values()}
     works = {
         work.openalex_id: work
-        for work in await openalex_client.fetch_works_batch(
-            [work for work, _ in most_cited]
-        )
+        for work in await openalex_client.fetch_works_batch(candidates)
     }
-    member_dois = {openalex_client.normalize_doi(doi) for doi in with_doi.values()}
+    found: list[tuple[OpenAlexWork, set[uuid.UUID]]] = []
+    for id_ in candidates:
+        work = works.get(id_)
+        if work is None:
+            continue
+        if work.doi and openalex_client.normalize_doi(work.doi) in member_dois:
+            continue
+        if any(is_same_work(work, title, year) for title, year in titles):
+            continue
+        papers = citing[id_]
+        for at, (other, by) in enumerate(found):
+            if is_same_work(work, other.title, other.year):
+                # The one with a DOI is easier to find a file for.
+                found[at] = (other if other.doi else work, by | papers)
+                break
+        else:
+            found.append((work, papers))
+    found.sort(key=lambda item: -len(item[1]))
 
     # The current site relies on exactly these names.
     payload = {
@@ -100,13 +126,9 @@ async def refresh_suggestions(
                 "authors": work.authors,
                 "year": work.year,
                 "doi": work.doi,
-                "cited_by_count": count,
+                "cited_by_count": len(papers),
             }
-            for id_, count in most_cited
-            if (work := works.get(id_))
-            and not (
-                work.doi and openalex_client.normalize_doi(work.doi) in member_dois
-            )
+            for work, papers in found[: settings.RECOMMENDATIONS_MAX_RESULTS]
         ],
         "papers_total": len(members),
         "papers_with_refs": sum(bool(references[pdf_id]) for pdf_id in with_doi),

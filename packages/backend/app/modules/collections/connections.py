@@ -197,8 +197,9 @@ async def _suggestions(
     if not works:
         return []
     doi = func.lower(func.coalesce(Citation.doi, Pdf.doi))
+    title = func.lower(Pdf.title)
     owned = await db.execute(
-        select(Pdf.id, doi, PdfSummary.openalex_id, Pdf.source_url)
+        select(Pdf.id, doi, PdfSummary.openalex_id, Pdf.source_url, title)
         .outerjoin(Citation, Citation.pdf_id == Pdf.id)
         .outerjoin(PdfSummary, PdfSummary.pdf_id == Pdf.id)
         .where(
@@ -207,6 +208,7 @@ async def _suggestions(
                 doi.in_([work.doi.lower() for work in works if work.doi]),
                 PdfSummary.openalex_id.in_([work.openalex_id for work in works]),
                 Pdf.source_url.in_([_page(work.openalex_id) for work in works]),
+                title.in_([work.title.lower() for work in works if work.title]),
             ),
         )
     )
@@ -219,7 +221,12 @@ async def _suggestions(
 
     suggestions: list[Suggestion] = []
     for work in works:
-        names = [(work.doi or "").lower(), work.openalex_id, _page(work.openalex_id)]
+        names = [
+            (work.doi or "").lower(),
+            work.openalex_id,
+            _page(work.openalex_id),
+            (work.title or "").lower(),
+        ]
         paper_id = next((known[name] for name in names if name in known), None)
         suggestions.append(
             Suggestion(

@@ -248,6 +248,7 @@ The vector index covers all users' passages, and Postgres filters by user only a
 
 - **The briefing** is two jobs, `synthesis` and `gaps`, and costs credits. The model calls papers `[1]`, `[2]`; `payload["papers"]` says which they are, and `/v2` puts the papers in those places. What was written before stays readable until the new text is there, also if writing fails.
 - **Connections** (the lines on the map, and what to read next) come from one job, `BuildGraph`, and cost nothing. The new app starts it by itself when someone opens a page that needs it and `is_outdated` is true.
+- **OpenAlex has some papers more than once**, and what is cited can be any copy. The job looks for copies by title (`find_copies`) and stores the references under the number of the paper that we have. OpenAlex also doesn't know every citation, so a missing line proves nothing.
 - **State** comes from the queue: `writing` or `working` means that a job is waiting or running. A row that says `generating` without one was given up.
 
 ### Paper files
