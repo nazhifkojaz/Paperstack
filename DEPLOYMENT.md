@@ -341,6 +341,9 @@ Off until `APP_URL` is set. The new app has its own address and asks for less, s
 APP_URL=https://<new address>
 GITHUB_LOGIN_CLIENT_ID=...
 GITHUB_LOGIN_CLIENT_SECRET=...
+# Who may sign in, with commas between the addresses, or * for everyone.
+# ADMIN_EMAILS always may.
+APP_ALLOWED_EMAILS=first@example.com,second@example.com
 ```
 
 ## 8. Production Compose Files

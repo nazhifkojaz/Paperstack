@@ -23,6 +23,13 @@ engine = create_async_engine(
             "tcp_keepalives_interval": "10",
             "tcp_keepalives_count": "3",
             "statement_timeout": "60000",  # 60s — kill runaway queries
+            # Vector search looks at the nearest passages of all users first, and
+            # drops those of others afterwards. This makes it look further until
+            # it has enough; without it, someone can get no results at all.
+            "hnsw.iterative_scan": "strict_order",
+            # How many it looks at in one go. The default of 40 misses too many of
+            # the best ones; this takes a few milliseconds more.
+            "hnsw.ef_search": "200",
         },
     },
 )

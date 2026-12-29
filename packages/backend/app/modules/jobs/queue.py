@@ -154,6 +154,18 @@ async def drop_waiting(db: AsyncSession, job_type: type[JobPayload]) -> None:
     )
 
 
+async def active_keys(db: AsyncSession, keys: Sequence[str]) -> set[str]:
+    """Which of these jobs, given by their ``key``, are waiting or running."""
+    rows = await db.scalars(
+        text(
+            "SELECT dedupe_key FROM pgqueuer"
+            " WHERE dedupe_key = ANY(:keys) AND status IN ('queued', 'picked')"
+        ),
+        {"keys": list(keys)},
+    )
+    return set(rows)
+
+
 async def is_active(db: AsyncSession, job: JobPayload) -> bool:
     """Whether this job is waiting or running."""
     return await _status(db, job) is not None

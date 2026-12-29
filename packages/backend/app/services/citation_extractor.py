@@ -10,14 +10,18 @@ Pipeline:
 6. auto_extract_citation() — orchestrate the full pipeline and return a dict
 """
 
+import json
 import logging
 import re
 from io import BytesIO
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 import pymupdf
+from pydantic import BaseModel
 from pypdf import PdfReader
+
+from app.core.external_fetch import fetch_external
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +38,7 @@ class CitationNotFoundError(Exception):
 # Helpers
 
 DOI_REGEX = re.compile(
-    r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]+)\b",
+    r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]{1,240})\b",
     re.IGNORECASE,
 )
 
@@ -245,7 +249,12 @@ def extract_title_from_layout(pdf_bytes: bytes) -> Optional[str]:
     return title
 
 
-async def lookup_doi_crossref(doi: str) -> dict:
+async def _ask_doi_service(url: str, headers: dict[str, str]) -> bytes:
+    # A DOI redirects to wherever the one who registered it wants.
+    return await fetch_external(url, max_bytes=5 * 1024**2, timeout=15, headers=headers)
+
+
+async def lookup_doi_crossref(doi: str) -> dict[str, Any]:
     """
     Fetch metadata from CrossRef using content negotiation.
 
@@ -267,17 +276,9 @@ async def lookup_doi_crossref(doi: str) -> dict:
     headers_json = {"Accept": "application/vnd.citationstyles.csl+json"}
     url = f"https://doi.org/{validated_doi}"
 
-    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-        # Fetch BibTeX
-        bibtex_resp = await client.get(url, headers=headers_bibtex)
-        bibtex_resp.raise_for_status()
-        bibtex = bibtex_resp.text
-
-        # Fetch CSL-JSON
-        json_resp = await client.get(url, headers=headers_json)
-        json_resp.raise_for_status()
-        csl_json = json_resp.json()
-
+    bibtex = (await _ask_doi_service(url, headers_bibtex)).decode(errors="replace")
+    csl_json = json.loads(await _ask_doi_service(url, headers_json))
+    try:
         title = csl_json.get("title")
         if isinstance(title, list):
             title = title[0] if title else None
@@ -294,6 +295,8 @@ async def lookup_doi_crossref(doi: str) -> dict:
         issued = csl_json.get("issued", {})
         date_parts = issued.get("date-parts", [[]])
         year = date_parts[0][0] if date_parts and date_parts[0] else None
+    except (AttributeError, LookupError, TypeError) as exc:
+        raise ValueError(f"Unexpected answer about DOI {validated_doi}") from exc
 
     return {
         "doi": validated_doi,
@@ -505,32 +508,33 @@ async def search_semantic_scholar(
         return None
 
 
-async def auto_extract_citation(
-    pdf_bytes: bytes, doi_hint: Optional[str] = None
-) -> dict:
-    """
-    Full pipeline: try to find a DOI, fall back to embedded metadata,
-    then look up CrossRef and return a complete citation dict.
-    """
-    # Embedded metadata (fast, synchronous)
+class PdfHints(BaseModel):
+    """What a PDF itself says about the paper in it."""
+
+    title: Optional[str] = None
+    authors: Optional[str] = None
+    year: Optional[int] = None
+    doi: Optional[str] = None
+    page_count: Optional[int] = None
+    first_page: str = ""
+
+
+def read_hints(pdf_bytes: bytes, doi_hint: Optional[str] = None) -> PdfHints:
+    """Read the title, authors, year and DOI out of a PDF, as far as it has them."""
+    # Embedded metadata (fast)
     meta = extract_pdf_metadata(pdf_bytes)
 
     # Clean embedded title — reject obvious junk (filenames, "untitled", etc.)
-    meta_title = meta.get("title")
-    if meta_title and _looks_like_junk_title(meta_title):
-        meta_title = None
-
-    # Layout title candidate — font-size heuristic on page 1
-    layout_title = extract_title_from_layout(pdf_bytes)
-    if layout_title and _looks_like_junk_title(layout_title):
-        layout_title = None
-
-    # Prefer a clean embedded title, fall back to the layout-extracted one
-    title_candidate = meta_title or layout_title
+    title = meta.get("title")
+    if title and _looks_like_junk_title(title):
+        title = None
+    # Else a layout title candidate — font-size heuristic on page 1, which
+    # rejects junk itself
+    title = title or extract_title_from_layout(pdf_bytes)
 
     # Determine DOI — prefer hint, then embedded, then arXiv scan, then text scan.
     # Uses walrus assignment so arXiv/text scans are only run when earlier
-    # candidates are falsy (matching the original short-circuit behavior).
+    # candidates are falsy.
     doi = (
         doi_hint
         or meta.get("doi")
@@ -541,11 +545,54 @@ async def auto_extract_citation(
         )
         or extract_doi_from_text(pdf_bytes)
     )
-
     # Normalize: strip URL prefixes like https://doi.org/ and trailing punctuation
     if doi:
         doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi)
-        doi = _clean_doi_match(doi)
+        doi = _clean_doi_match(doi[:2000])
+    return PdfHints(
+        title=_tidy(title, 1000),
+        authors=_tidy(meta.get("authors"), 20_000),
+        year=meta.get("year"),
+        doi=doi if doi and len(doi) <= 255 else None,
+    )
+
+
+def _tidy(value: Optional[str], length: int) -> Optional[str]:
+    """Without control characters, which the database refuses, and not too long."""
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", value or "")[:length].strip() or None
+
+
+def read_hints_and_length(pdf_bytes: bytes) -> PdfHints:
+    """The same, with the number of pages and the text of the first one."""
+    reader = PdfReader(BytesIO(pdf_bytes))
+    hints = read_hints(pdf_bytes)
+    hints.page_count = len(reader.pages)
+    if reader.pages:
+        hints.first_page = (reader.pages[0].extract_text() or "")[:20_000]
+    return hints
+
+
+def find_doi(text: str) -> Optional[str]:
+    """The DOI in a link or a piece of text."""
+    match = DOI_REGEX.search(text)
+    return _clean_doi_match(match.group(1)) if match else None
+
+
+async def auto_extract_citation(
+    pdf_bytes: bytes, doi_hint: Optional[str] = None
+) -> dict:
+    """
+    Full pipeline: try to find a DOI, fall back to embedded metadata,
+    then look up CrossRef and return a complete citation dict.
+    """
+    return await look_up(read_hints(pdf_bytes, doi_hint))
+
+
+async def look_up(hints: PdfHints) -> dict[str, Any]:
+    """Complete what a PDF says about itself with what publishers know."""
+    meta = {"authors": hints.authors, "year": hints.year}
+    title_candidate = hints.title
+    doi = hints.doi
 
     if doi:
         try:
@@ -562,8 +609,8 @@ async def auto_extract_citation(
         except ValueError as exc:
             logger.debug("DOI validation failed for DOI '%s': %s", doi, exc)
             # Fall through to next strategy
-        except httpx.TimeoutException as exc:
-            logger.warning("CrossRef timeout for DOI '%s': %s", doi, exc)
+        except httpx.RequestError as exc:
+            logger.warning("CrossRef not reached for DOI '%s': %s", doi, exc)
             # Fall through to next strategy
         except httpx.HTTPStatusError as exc:
             logger.debug(
@@ -604,8 +651,10 @@ async def auto_extract_citation(
                         s2_doi,
                         exc,
                     )
-                except httpx.TimeoutException as exc:
-                    logger.warning("CrossRef timeout for S2 DOI '%s': %s", s2_doi, exc)
+                except httpx.RequestError as exc:
+                    logger.warning(
+                        "CrossRef not reached for S2 DOI '%s': %s", s2_doi, exc
+                    )
                 except httpx.HTTPStatusError as exc:
                     logger.debug(
                         "CrossRef lookup failed for S2 DOI '%s': HTTP %s",
@@ -664,14 +713,32 @@ def _generate_minimal_bibtex_from_meta(
     title: str, authors: str, year: Optional[int] = None
 ) -> str:
     """Construct a skeleton BibTeX entry from embedded PDF metadata."""
-    first_author_last = authors.split(",")[0].split()[-1] if authors else "unknown"
-    key = re.sub(r"[^a-zA-Z0-9]", "", first_author_last)
+    return build_bibtex(title, authors, year, None)
+
+
+def build_bibtex(
+    title: Optional[str],
+    authors: Optional[str],
+    year: Optional[int],
+    doi: Optional[str],
+) -> str:
+    """Build a clean skeleton BibTeX entry from citation fields.
+
+    Used when nobody has a better one, and when the user edits the fields without
+    touching bibtex, so that what export emits stays in sync with them.
+    """
+    first_author = (authors or "").split(",")[0].split()
+    key = re.sub(r"[^a-zA-Z0-9]", "", first_author[-1] if first_author else "unknown")
     if year:
         key = f"{key}{year}"
     entry = f"@article{{{key},\n"
-    entry += f"  title  = {{{title}}},\n"
-    entry += f"  author = {{{authors}}},\n"
+    if title:
+        entry += f"  title  = {{{title}}},\n"
+    if authors:
+        entry += f"  author = {{{authors}}},\n"
     if year:
         entry += f"  year   = {{{year}}},\n"
+    if doi:
+        entry += f"  doi    = {{{doi}}},\n"
     entry += "}"
     return entry

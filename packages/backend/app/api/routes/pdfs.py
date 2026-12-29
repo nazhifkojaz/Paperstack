@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.config import settings
+from app.core.external_fetch import open_external
 from app.core.url_safety import UrlSafetyError, ssrf_request_hook
 from app.db.models import (
     Annotation,
@@ -230,9 +231,9 @@ async def check_pdf_url(
 
         # Phase 2: GET to check CORS and extract metadata
         try:
-            async with client.stream("GET", url_str) as get_resp:
+            async with open_external(client, url_str) as get_resp:
                 received = bytearray()
-                async for piece in get_resp.aiter_bytes():
+                async for piece in get_resp.aiter_raw():
                     received += piece
                     if len(received) > settings.MAX_PDF_BYTES:
                         return PdfUrlCheckResponse(valid=False, error=_TOO_LARGE)

@@ -307,13 +307,10 @@ class TestAutoExtractCitation:
         pdf.source_url = "https://example.com/paper.pdf"
         await db_session.commit()
 
-        with (
-            patch("app.api.routes.citations.validate_external_url"),
-            patch("app.api.routes.citations.httpx.AsyncClient") as mock_client,
-        ):
-            mock_client.return_value.__aenter__.return_value.get = AsyncMock(
-                side_effect=UrlSafetyError("redirected to loopback")
-            )
+        with patch(
+            "app.api.routes.citations.fetch_external", new_callable=AsyncMock
+        ) as fetch:
+            fetch.configure_mock(side_effect=UrlSafetyError("redirected to loopback"))
             response = await client.post(
                 f"/v1/pdfs/{pdf.id}/citation/auto",
                 headers=auth_headers,
@@ -334,11 +331,10 @@ class TestAutoExtractCitation:
         request = httpx.Request("GET", pdf.source_url)
         upstream_response = httpx.Response(503, request=request)
 
-        with (
-            patch("app.api.routes.citations.validate_external_url"),
-            patch("app.api.routes.citations.httpx.AsyncClient") as mock_client,
-        ):
-            mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+        with patch(
+            "app.api.routes.citations.fetch_external", new_callable=AsyncMock
+        ) as fetch:
+            fetch.configure_mock(
                 side_effect=httpx.HTTPStatusError(
                     "upstream unavailable",
                     request=request,

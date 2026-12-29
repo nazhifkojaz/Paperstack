@@ -31,6 +31,7 @@ def app_settings(monkeypatch):
     monkeypatch.setattr(settings, "GITHUB_LOGIN_CLIENT_ID", "login-app")
     monkeypatch.setattr(settings, "GITHUB_LOGIN_CLIENT_SECRET", "login-secret")
     monkeypatch.setattr(settings, "ADMIN_EMAILS", "boss@example.com")
+    monkeypatch.setattr(settings, "APP_ALLOWED_EMAILS", "*")
     monkeypatch.setattr(limiter, "enabled", False)
 
 
@@ -252,6 +253,29 @@ async def test_a_listed_address_becomes_admin(new_browser, google):
     browser = new_browser()
     await _sign_in(browser, "google")
     assert (await _me(browser)).json()["role"] == "admin"
+
+
+@pytest.mark.parametrize(
+    ("allowed", "may"),
+    [
+        ("", False),
+        ("eve@example.com", False),
+        ("eve@example.com, ADA@example.com", True),
+    ],
+)
+async def test_only_invited_people_get_in(
+    allowed, may, new_browser, github, db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "APP_ALLOWED_EMAILS", allowed)
+    back = await _sign_in(new_browser())
+    assert back.headers["location"] == ("/" if may else "/login?error=not_invited")
+    assert (await db_session.scalar(select(User.id)) is not None) is may
+
+
+async def test_admins_are_always_invited(new_browser, google, monkeypatch):
+    monkeypatch.setattr(settings, "APP_ALLOWED_EMAILS", "")
+    google.user = {**google.user, "email": "Boss@example.com"}
+    assert (await _sign_in(new_browser(), "google")).headers["location"] == "/"
 
 
 # --- when it goes wrong -----------------------------------------------------

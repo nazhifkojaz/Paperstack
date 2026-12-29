@@ -109,6 +109,8 @@ async def finish_login(
         logger.warning("Sign-in failed: %s", exc)
         return _back("/login?error=failed")
 
+    if not settings.may_use_app(identity.email):
+        return _back("/login?error=not_invited")
     try:
         user = await find_or_create_user(db, identity)
     except UseOtherProviderError as exc:

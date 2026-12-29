@@ -227,11 +227,17 @@ Two ways in, until the switch to the new app. The current site logs in under `/v
 
 The new sign-in asks GitHub and Google only for name and verified email, and never touches `user_oauth_accounts.encrypted_*`: older papers are read with those tokens. They are empty for people who only used the new sign-in.
 
+### Library
+
+`app/modules/library` serves the new app's library under `/v2`: one call returns everything a card shows. A paper added there starts with the name of its file as its title. The worker then reads its details (title, authors, year, DOI, page count) before indexing it, because the title is part of what gets indexed. `pages: null` means that hasn't happened yet.
+
+The vector index covers all users' passages, and Postgres filters by user only afterwards. `hnsw.iterative_scan` in `app/db/engine.py` makes it keep looking until it has enough. Never turn it off: people with few papers would get no results.
+
 ### Paper files
 
 `app/services/pdf_files.py` is the only place that knows where a paper's PDF is: in our own bucket (`storage_key`), in its owner's GitHub repo or Google Drive (older papers), or nowhere (a linked paper). Read, store and delete through it, never through a storage backend or `app/modules/files` directly. The bucket is off until the four `FILES_*` settings are filled in, so both cases have to work. Tests turn it on with the `paper_storage` fixture.
 
-A server-side request to an address a user typed in needs `ssrf_request_hook` (`app/core/url_safety.py`) on the client, and a limit on how much it reads (`MAX_PDF_BYTES`).
+A server-side request to an address that a user typed in, or that can lead anywhere (a DOI, a link on a page), goes through `fetch_external` or `open_external` (`app/core/external_fetch.py`). They check every redirect and refuse compressed answers. With `open_external`, also limit how much you read.
 
 ## API client
 
