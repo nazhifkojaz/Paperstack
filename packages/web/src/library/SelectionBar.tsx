@@ -8,6 +8,7 @@ import { PaperCollectionsDialog } from '@/library/PaperCollectionsDialog'
 import { countOf, refreshPapers } from '@/library/papers'
 import type { Selection } from '@/library/selection'
 import { Button } from '@/ui/Button'
+import { saveAs } from '@/ui/saveAs'
 
 type Props = {
   selection: Selection
@@ -18,12 +19,14 @@ type Props = {
 export function SelectionBar({ selection, shown }: Props) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState<'collections' | 'details' | 'delete' | null>(null)
-  const papers = selection.papers.map((paper) => shown.find(({ id }) => id === paper.id) ?? paper)
+  const papers = selection.papers.map(
+    (paper) => shown.find(({ id }) => id === paper.id) ?? paper,
+  )
   const ids = papers.map(({ id }) => id)
 
   const bibtex = useMutation({
     mutationFn: () => ask(exportPapers({ body: { paper_ids: ids } })),
-    onSuccess: ({ bibtex }) => saveAs('papers.bib', bibtex),
+    onSuccess: ({ bibtex }) => saveAs('papers.bib', bibtex, 'application/x-bibtex'),
   })
 
   const [first] = papers
@@ -77,13 +80,4 @@ function BarButton(props: BarButtonProps) {
       {...props}
     />
   )
-}
-
-function saveAs(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/x-bibtex' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.click()
-  URL.revokeObjectURL(url)
 }

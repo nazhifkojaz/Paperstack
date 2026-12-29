@@ -288,11 +288,19 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 - **Tests** replace `PaperView` and `openPdf`, because jsdom has no layout. Selecting text, marking with a finger and anything else that depends on where things are has to be tried in a browser.
 - **pdf.js updates:** it comes with fonts, character tables and WebAssembly that only some PDFs need. `dataFiles.ts` lists them, and the policy in `nginx.conf` allows WebAssembly for them. After an update, open a PDF with a JPEG 2000 picture and one with Chinese text in the built image.
 
-### The assistant in the reader
+### Collections
 
-- **The chat** (`src/chat`) keeps its state in a `Chat` object that belongs to the open paper, not to its panel, so an answer goes on while the panel is closed. Leaving the paper stops it. A question that was stopped or failed stays in the chat without an answer, and "Ask again" sends it again.
+`src/collection` is the page of one collection. Its Papers view is the library's list (`src/library/PaperBrowser.tsx`), which both pages use.
+
+- **Queries** about a collection are in `queries.ts`, all under the key `['collection', id]`, which `refreshPapers` invalidates. They look again by themselves while something is being written.
+- **The map** (`map.ts`) only calculates where cards and lines go, so it can be tested without a browser. What the map shows is in the list as well, which phones start with. Keep it that way: a drawing can't be read aloud.
+- **Connections** are asked for once for each visit (`useConnections`). Asking again after every change would reshuffle the suggestions while someone is adding them.
+
+### The assistant
+
+- **The chat** (`src/chat`) is about a paper or a collection. It keeps its state in a `Chat` object that belongs to the open page, not to its panel, so an answer goes on while the panel is closed. Leaving the page stops it. A question that was stopped or failed stays in the chat without an answer, and "Ask again" sends it again.
 - **Explain and Paraphrase** are messages in the paper's chat (`POST /v2/conversations/{id}/passages`). The words of the question are written twice, in `src/reader/passage.ts` and `app/modules/reader/passages.py`: change them together, or the question jumps when the answer is done.
-- **Citations:** models only name a page (`[p.6]`). `citations.ts` turns that into a button and keeps the sentence before it, and `src/reader/evidence.ts` looks on that page for the sentence that shares the most words with it. If none fits well, it only goes to the page. Don't make it guess.
+- **Citations:** models only name a page (`[p.6]`). `citations.ts` turns that into a button and keeps the sentence before it, and `src/reader/evidence.ts` looks on that page for the sentence that shares the most words with it. If none fits well, it only goes to the page. Don't make it guess. Answers about a collection name the paper as well (`[BERT, p.1]`): `names.ts` finds it, or leaves the text as it is. The link to the reader takes the sentence along in the history state (`claim`).
 - **Answers are untrusted.** They are shown with `src/chat/Markdown.tsx`: no HTML and no pictures, because loading a picture can tell its server what was asked.
 - **Credits:** show the model and what is left with `modelLine(useModel(…))` from `src/credits.ts` next to anything that costs credits.
 

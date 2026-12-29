@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ask } from '@/api'
 import { CollectionDialog } from '@/library/CollectionDialog'
 import { asTree } from '@/library/collections'
-import type { LibrarySearch } from '@/library/search'
+import { lookOf, type PaperSearch } from '@/library/search'
 import { creditsQuery, libraryQuery, meQuery } from '@/queries'
 import { setTheme, useTheme } from '@/theme'
 import { useModal } from '@/ui/Dialog'
@@ -113,7 +113,8 @@ function Rail() {
             <PlusIcon />
           </button>
         </div>
-        {library && asTree(library.collections).map((row) => <Shelf key={row.id} {...asShelf(row)} />)}
+        {library &&
+          asTree(library.collections).map((row) => <CollectionShelf key={row.id} {...row} />)}
         {library?.collections.length === 0 && (
           <p className="px-3 text-on-chrome-soft">
             Group papers by project, course or chapter.
@@ -131,43 +132,49 @@ function Rail() {
   )
 }
 
-function asShelf({ name, papers, id, depth }: CollectionInfo & { depth: number }) {
-  return { name, count: papers, collection: id, depth }
-}
+const shelf =
+  'flex min-h-11 items-center justify-between gap-3 rounded-card px-3 py-1.5 font-medium hover:bg-chrome-raised aria-[current=page]:bg-stock aria-[current=page]:text-ink'
 
-type ShelfProps = {
-  name: string
-  count: number | undefined
-  depth?: number
-} & Pick<LibrarySearch, 'show' | 'collection'>
+type ShelfProps = { name: string; count: number | undefined } & Pick<PaperSearch, 'show'>
 
-function Shelf({ name, count, depth = 0, show, collection }: ShelfProps) {
-  // "Unread" and so on narrow down all papers, or one collection.
+function Shelf({ name, count, show }: ShelfProps) {
+  // "Unread" and so on narrow down all papers.
   const isHere = useRouterState({
-    select: ({ location: { pathname, search } }) =>
-      pathname === '/' &&
-      search.collection === collection &&
-      (collection !== undefined ||
-        show === search.show ||
-        (!show && search.show !== 'reading' && search.show !== 'unfiled')),
+    select: ({ location: { search } }) =>
+      show === search.show || (!show && search.show !== 'reading' && search.show !== 'unfiled'),
   })
   return (
     <Link
       to="/"
-      search={({ view, sort, reverse }: LibrarySearch) => ({
-        ...(view && { view }),
-        ...(sort && { sort }),
-        ...(reverse && { reverse }),
-        ...(show && { show }),
-        ...(collection && { collection }),
-      })}
+      search={(search: PaperSearch) => ({ ...lookOf(search), ...(show && { show }) })}
       aria-current={isHere ? 'page' : undefined}
-      style={{ paddingLeft: `${0.75 + Math.min(depth, 4)}rem` }}
-      className="flex min-h-11 items-center justify-between gap-3 rounded-card py-1.5 pr-3 font-medium hover:bg-chrome-raised aria-[current=page]:bg-stock aria-[current=page]:text-ink"
+      className={shelf}
     >
+      <ShelfLabel name={name} count={count} />
+    </Link>
+  )
+}
+
+function CollectionShelf({ id, name, papers, depth }: CollectionInfo & { depth: number }) {
+  return (
+    <Link
+      to="/collections/$collectionId"
+      params={{ collectionId: id }}
+      search={lookOf}
+      style={{ paddingLeft: `${0.75 + Math.min(depth, 4)}rem` }}
+      className={shelf}
+    >
+      <ShelfLabel name={name} count={papers} />
+    </Link>
+  )
+}
+
+function ShelfLabel({ name, count }: { name: string; count: number | undefined }) {
+  return (
+    <>
       <span className="min-w-0 wrap-break-word">{name}</span>
       <span className="font-mono font-normal">{count}</span>
-    </Link>
+    </>
   )
 }
 

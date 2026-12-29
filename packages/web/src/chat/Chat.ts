@@ -15,11 +15,17 @@ import { type AnswerEvent, readEvents, type Step } from '@/chat/events'
 import type { Quote } from '@/chat/quote'
 import { creditsQuery } from '@/queries'
 
-export const conversationsQuery = (paperId: string) =>
+/** What a chat is about. */
+export type Subject = { kind: 'paper' | 'collection'; id: string }
+
+const asKeys = ({ kind, id }: Subject) =>
+  kind === 'paper' ? { pdf_id: id } : { collection_id: id }
+
+export const conversationsQuery = (subject: Subject) =>
   queryOptions({
-    queryKey: ['conversations', paperId],
+    queryKey: ['conversations', subject.id],
     // Not cancelled when the panel closes: a question may be waiting for it.
-    queryFn: () => ask(listConversations({ query: { pdf_id: paperId } })),
+    queryFn: () => ask(listConversations({ query: asKeys(subject) })),
   })
 
 export const messagesQuery = (conversationId: string) =>
@@ -54,17 +60,17 @@ type State = {
 
 const CUT_OFF = 'The answer stopped halfway. Try again.'
 
-/** The chat about one paper. It goes on while its panel is closed. */
+/** The chat about a paper or a collection. It goes on while its panel is closed. */
 export class Chat {
-  readonly paperId: string
+  readonly subject: Subject
   state: State = { open: undefined, draft: '', quote: null, running: null }
 
   readonly #queries: QueryClient
   readonly #listeners = new Set<() => void>()
   #stopping = new AbortController()
 
-  constructor(paperId: string, queries: QueryClient) {
-    this.paperId = paperId
+  constructor(subject: Subject, queries: QueryClient) {
+    this.subject = subject
     this.#queries = queries
   }
 
@@ -113,12 +119,12 @@ export class Chat {
 
   async #conversation(): Promise<string> {
     if (this.state.open) return this.state.open
-    const { queryKey } = conversationsQuery(this.paperId)
+    const { queryKey } = conversationsQuery(this.subject)
     if (this.state.open === undefined) {
-      const [latest] = await this.#queries.query(conversationsQuery(this.paperId))
+      const [latest] = await this.#queries.query(conversationsQuery(this.subject))
       if (latest) return latest.id
     }
-    const made = await ask(createConversation({ body: { pdf_id: this.paperId } }))
+    const made = await ask(createConversation({ body: asKeys(this.subject) }))
     this.#queries.setQueryData<ConversationResponse[]>(queryKey, (all = []) => [made, ...all])
     this.#queries.setQueryData<MessageResponse[]>(messagesQuery(made.id).queryKey, [])
     this.#set({ open: made.id })
@@ -138,7 +144,7 @@ export class Chat {
   }
 
   #finish(
-    { message_id, agent_steps }: Extract<AnswerEvent, { type: 'done' }>,
+    { message_id, agent_steps, context_chunks }: Extract<AnswerEvent, { type: 'done' }>,
     { question, words }: Running,
     conversation: string,
   ) {
@@ -147,18 +153,25 @@ export class Chat {
     this.#queries.setQueryData<MessageResponse[]>(queryKey, (before = []) => [
       ...before.filter((_, index) => !isRepeated(before, index, question.content)),
       { id: crypto.randomUUID(), role: 'user', content: question.content, created_at },
-      { id: message_id, role: 'assistant', content: words, agent_steps, created_at },
+      {
+        id: message_id,
+        role: 'assistant',
+        content: words,
+        agent_steps,
+        context_chunks,
+        created_at,
+      },
     ])
     this.#set({ running: null })
   }
 
   async #refresh(conversation: string | null, { passage }: Question) {
-    const { queryKey } = conversationsQuery(this.paperId)
+    const { queryKey } = conversationsQuery(this.subject)
     const changed = [
       queryKey,
       creditsQuery.queryKey,
       ...(conversation ? [messagesQuery(conversation).queryKey] : []),
-      ...(passage?.highlight_id ? [['highlights', this.paperId]] : []),
+      ...(passage?.highlight_id ? [['highlights', this.subject.id]] : []),
     ]
     await Promise.all(changed.map((queryKey) => this.#queries.invalidateQueries({ queryKey })))
   }

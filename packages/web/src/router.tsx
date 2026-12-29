@@ -11,7 +11,8 @@ import {
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { messageOf } from '@/api'
-import { readLibrarySearch } from '@/library/search'
+import { readCollectionSearch } from '@/collection/search'
+import { readPaperSearch } from '@/library/search'
 import { isSignedOut, meQuery } from '@/queries'
 import { readReaderSearch } from '@/reader/search'
 import { Button, buttonClass } from '@/ui/Button'
@@ -49,8 +50,15 @@ const shellRoute = createRoute({
 export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
-  validateSearch: readLibrarySearch,
+  validateSearch: readPaperSearch,
   component: lazyRouteComponent(() => import('@/library/LibraryPage'), 'LibraryPage'),
+})
+
+export const collectionRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: '/collections/$collectionId',
+  validateSearch: readCollectionSearch,
+  component: lazyRouteComponent(() => import('@/collection/CollectionPage'), 'CollectionPage'),
 })
 
 export const paperRoute = createRoute({
@@ -119,7 +127,11 @@ function Message({ title, children }: { title: string; children: ReactNode }) {
 export function createAppRouter(queryClient: QueryClient, history?: RouterHistory) {
   return createRouter({
     routeTree: rootRoute.addChildren([
-      signedInRoute.addChildren([shellRoute.addChildren([libraryRoute]), paperRoute]),
+      signedInRoute.addChildren([
+        shellRoute.addChildren([libraryRoute]),
+        collectionRoute,
+        paperRoute,
+      ]),
       loginRoute,
       welcomeRoute,
     ]),
@@ -132,5 +144,9 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
 declare module '@tanstack/react-router' {
   interface Register {
     router: ReturnType<typeof createAppRouter>
+  }
+  interface HistoryState {
+    /** What an answer said about the page that someone goes to. */
+    claim?: string
   }
 }

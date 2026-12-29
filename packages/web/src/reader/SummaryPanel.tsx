@@ -9,7 +9,7 @@ import {
 import { type SubmitEvent, useEffect, useState } from 'react'
 import { ApiError, ask, messageOf } from '@/api'
 import { modelLine, useModel } from '@/credits'
-import { PanelBody } from '@/reader/SidePanel'
+import { PanelBody } from '@/ui/SidePanel'
 import { creditsQuery } from '@/queries'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'

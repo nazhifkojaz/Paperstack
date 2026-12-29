@@ -4,7 +4,7 @@ import { type SubmitEvent, useId, useState } from 'react'
 import { ask, messageOf } from '@/api'
 import { DetailsDialog } from '@/library/DetailsDialog'
 import { refreshPapers } from '@/library/papers'
-import { PanelBody } from '@/reader/SidePanel'
+import { PanelBody } from '@/ui/SidePanel'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 

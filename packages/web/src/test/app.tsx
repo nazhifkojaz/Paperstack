@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import type { Library, Paper, UserResponse } from 'api-client'
 import { vi } from 'vitest'
 import { App } from '@/App'
@@ -105,5 +105,21 @@ export function openApp(address: string, handlers: Record<string, Handler> = {})
     history,
     address: () => history.location.href,
     callsTo: (name: string) => calls.filter(({ method, path }) => `${method} ${path}` === name),
+  }
+}
+
+/** An answer that comes in piece by piece, and what is still to come. */
+export function answering() {
+  const encoder = new TextEncoder()
+  let to: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start: (controller) => void (to = controller) })
+  return {
+    response: () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+    send: (event: object) =>
+      act(async () => {
+        to.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`))
+        await new Promise((done) => setTimeout(done))
+      }),
+    end: () => act(() => to.close()),
   }
 }

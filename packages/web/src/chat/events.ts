@@ -1,3 +1,5 @@
+import type { ContextChunkResponse } from 'api-client'
+
 /** Something the assistant did before it answered, such as searching the paper. */
 export type Step = {
   kind: string
@@ -10,7 +12,13 @@ export type Step = {
 export type AnswerEvent =
   | { type: 'step'; step: Step }
   | { type: 'token'; token: string }
-  | { type: 'done'; message_id: string; agent_steps?: Step[] | null }
+  | {
+      type: 'done'
+      message_id: string
+      agent_steps?: Step[] | null
+      /** The passages that the answer is based on. */
+      context_chunks?: ContextChunkResponse[] | null
+    }
   | { type: 'error'; error: string }
 
 const DATA = 'data: '

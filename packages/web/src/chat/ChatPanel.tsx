@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { deleteConversation, type MessageResponse } from 'api-client'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { deleteConversation, type MessageResponse, type Paper } from 'api-client'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ask, messageOf } from '@/api'
 import { Answer } from '@/chat/Answer'
 import {
@@ -13,6 +13,7 @@ import {
 } from '@/chat/Chat'
 import type { Citation } from '@/chat/citations'
 import type { Step } from '@/chat/events'
+import { paperFinder } from '@/chat/names'
 import { QuestionForm } from '@/chat/QuestionForm'
 import { splitQuote } from '@/chat/quote'
 import { currentStep, describeSteps } from '@/chat/steps'
@@ -20,10 +21,16 @@ import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 import { PlusIcon } from '@/ui/icons'
 
-type Props = { chat: Chat; onCite: (citation: Citation) => void }
+type Props = {
+  chat: Chat
+  /** Shows a cited place in the paper that is open. */
+  onCite?: ((citation: Citation) => void) | undefined
+  /** The papers that a chat about a collection can cite. */
+  papers?: Paper[] | undefined
+}
 
-export function ChatPanel({ chat, onCite }: Props) {
-  const conversations = useQuery(conversationsQuery(chat.paperId))
+export function ChatPanel({ chat, onCite, papers }: Props) {
+  const conversations = useQuery(conversationsQuery(chat.subject))
   const opened = useChat(chat, ({ open }) => open)
   const open = opened === undefined ? conversations.data?.[0]?.id : opened
   return (
@@ -36,7 +43,13 @@ export function ChatPanel({ chat, onCite }: Props) {
           <Problem>{messageOf(conversations.error)}</Problem>
         </div>
       ) : (
-        <Thread key={open ?? 'new'} chat={chat} conversation={open ?? null} onCite={onCite} />
+        <Thread
+          key={open ?? 'new'}
+          chat={chat}
+          conversation={open ?? null}
+          onCite={onCite}
+          papers={papers}
+        />
       )}
       <QuestionForm chat={chat} />
     </>
@@ -46,8 +59,8 @@ export function ChatPanel({ chat, onCite }: Props) {
 type ConversationsProps = { chat: Chat; open: string | null | undefined }
 
 function Conversations({ chat, open }: ConversationsProps) {
-  const { queryKey } = conversationsQuery(chat.paperId)
-  const { data: all = [] } = useQuery(conversationsQuery(chat.paperId))
+  const { queryKey } = conversationsQuery(chat.subject)
+  const { data: all = [] } = useQuery(conversationsQuery(chat.subject))
   const queryClient = useQueryClient()
   const [isDeleting, setIsDeleting] = useState(false)
   const remove = useMutation({
@@ -112,7 +125,7 @@ function Conversations({ chat, open }: ConversationsProps) {
 
 type ThreadProps = Props & { conversation: string | null }
 
-function Thread({ chat, conversation, onCite }: ThreadProps) {
+function Thread({ chat, conversation, onCite, papers }: ThreadProps) {
   const messages = useQuery({
     ...messagesQuery(conversation ?? 'new'),
     enabled: conversation !== null,
@@ -144,7 +157,7 @@ function Thread({ chat, conversation, onCite }: ThreadProps) {
         <Suggestions chat={chat} />
       )}
       {shown.map((message) => (
-        <Message key={message.id} message={message} onCite={onCite} />
+        <Message key={message.id} message={message} onCite={onCite} papers={papers} />
       ))}
       {last?.role === 'user' && !running && (
         <Unfinished
@@ -152,7 +165,7 @@ function Thread({ chat, conversation, onCite }: ThreadProps) {
           onAgain={() => void chat.ask({ content: last.content })}
         />
       )}
-      {running && <Answering chat={chat} running={running} onCite={onCite} />}
+      {running && <Answering chat={chat} running={running} onCite={onCite} papers={papers} />}
     </div>
   )
 }
@@ -174,19 +187,31 @@ function useFollowing(ref: React.RefObject<HTMLDivElement | null>, content: stri
   }, [ref, content])
 }
 
-const SUGGESTIONS = [
-  'What is new in this paper?',
-  'How did they test it?',
-  'What are the limitations?',
-]
+const SUGGESTIONS = {
+  paper: {
+    title: 'Ask this paper anything',
+    questions: [
+      'What is new in this paper?',
+      'How did they test it?',
+      'What are the limitations?',
+    ],
+  },
+  collection: {
+    title: 'Ask these papers anything',
+    questions: [
+      'What do these papers agree on?',
+      'Which methods do they compare?',
+      'Where do their results differ?',
+    ],
+  },
+}
 
 function Suggestions({ chat }: { chat: Chat }) {
+  const { title, questions } = SUGGESTIONS[chat.subject.kind]
   return (
     <div className="mt-auto flex flex-col gap-2">
-      <h2 className="mb-1 font-serif text-2xl leading-tight font-medium">
-        Ask this paper anything
-      </h2>
-      {SUGGESTIONS.map((question) => (
+      <h2 className="mb-1 font-serif text-2xl leading-tight font-medium">{title}</h2>
+      {questions.map((question) => (
         <button
           key={question}
           type="button"
@@ -200,20 +225,26 @@ function Suggestions({ chat }: { chat: Chat }) {
   )
 }
 
-function Message({
-  message: { role, content, agent_steps },
-  onCite,
-}: {
-  message: MessageResponse
-  onCite: Props['onCite']
-}) {
+type MessageProps = Omit<Props, 'chat'> & { message: MessageResponse }
+
+function Message({ message, onCite, papers }: MessageProps) {
+  const { role, content, agent_steps, context_chunks: sources } = message
+  const find = useFinder(papers, sources)
   if (role === 'user') return <Asked content={content} />
   return (
     <div className="-mt-3 flex flex-col gap-2">
       <Steps steps={(agent_steps ?? []) as Step[]} />
-      <Answer text={content} onCite={onCite} />
+      <Answer text={content} onCite={onCite} find={find} />
       <CopyButton text={content} />
     </div>
+  )
+}
+
+/** Finds the papers that an answer about a collection names. */
+function useFinder(papers: Props['papers'], sources: MessageResponse['context_chunks']) {
+  return useMemo(
+    () => papers && paperFinder(papers, new Set(sources?.map(({ pdf_id }) => pdf_id ?? ''))),
+    [papers, sources],
   )
 }
 
@@ -265,9 +296,10 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-type AnsweringProps = { chat: Chat; running: Running; onCite: Props['onCite'] }
+type AnsweringProps = Props & { running: Running }
 
-function Answering({ chat, running, onCite }: AnsweringProps) {
+function Answering({ chat, running, onCite, papers }: AnsweringProps) {
+  const find = useFinder(papers, null)
   const { question, steps, words, ended } = running
   return (
     <>
@@ -278,7 +310,7 @@ function Answering({ chat, running, onCite }: AnsweringProps) {
           {!ended && (words ? 'Writing the answer' : currentStep(steps))}
         </p>
         {!ended && !words && <span aria-hidden className="working-bar w-24" />}
-        {words && <Answer text={words} onCite={onCite} />}
+        {words && <Answer text={words} onCite={onCite} find={find} />}
       </div>
       {ended && (
         <Unfinished
