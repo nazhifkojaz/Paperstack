@@ -518,6 +518,27 @@ Verify renewal:
 sudo certbot renew --dry-run
 ```
 
+### Before everyone may sign in
+
+The api doesn't start with `APP_ALLOWED_EMAILS=*` until this is done, because the new app's privacy page (`/privacy`) would be wrong:
+
+1. **Read `/privacy` and `/terms` as the person responsible.** They are a draft, written from what the code does. They are not legal advice. Depending on where you live, you may need more, for example an imprint.
+2. **Say who you are**, in `packages/backend/.env`:
+
+```env
+OPERATOR_NAME=...
+# Better an address just for this than your own: everyone can see it.
+CONTACT_EMAIL=...
+# A sentence, shown as it is.
+HOSTING=The server is at <company> in <country>, and the papers are at Cloudflare.
+```
+
+3. **Leave `TRAINING_DATA_LOGGING_ENABLED` out**, or set it to `false`. The page says that nothing is collected for training.
+4. **Check what the page promises about the server:**
+   - Nginx's logs are deleted after 14 days: `grep -A8 'nginx/\*.log' /etc/logrotate.d/nginx` has to say `daily` and `rotate 14`, which is Ubuntu's default.
+   - Backups are deleted after 90 days at most, wherever they are.
+5. **Check what it promises about the models.** In OpenCode, under **Settings > Privacy**, models that train on requests have to stay blocked. Before you point a Paper model at another one in `/admin/models`, look up how long that one keeps requests.
+
 ### The new app
 
 Until the switch, the new app runs beside the current site at an address of its own, here `beta.paperstack.nazhif.dev`. Both use the same api and database, so an account has the same papers in both.

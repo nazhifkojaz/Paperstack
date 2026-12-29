@@ -65,6 +65,12 @@ export function openApp(address: string, handlers: Record<string, Handler> = {})
   const calls: Call[] = []
   const all: Record<string, Handler> = {
     'GET /v1/auth/me': ada,
+    'GET /v2/about': {
+      operator: 'Charles Babbage',
+      contact: 'help@example.org',
+      hosting: 'Everything is on a server in Finland.',
+      source_url: 'https://example.org/source',
+    },
     'GET /v2/library': library(),
     'GET /v2/papers': page(paper()),
     'GET /v2/passages': [],

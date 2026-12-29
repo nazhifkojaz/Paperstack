@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from 'react'
+import { LegalLinks } from '@/about/Legal'
 import { DeletionSection } from '@/settings/DeletionSection'
 import { ExportSection } from '@/settings/ExportSection'
 import { KeySection } from '@/settings/KeySection'
@@ -47,6 +48,9 @@ export function SettingsPage() {
       <Section title="Deleting your account" about="Everything goes, after a week to think.">
         <DeletionSection />
       </Section>
+      <footer className="border-t border-soft pt-2">
+        <LegalLinks />
+      </footer>
     </main>
   )
 }

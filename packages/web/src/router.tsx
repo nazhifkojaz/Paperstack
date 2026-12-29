@@ -176,6 +176,18 @@ export const loginRoute = createRoute({
   component: lazyRouteComponent(() => import('@/sign-in/LoginPage'), 'LoginPage'),
 })
 
+const privacyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/privacy',
+  component: lazyRouteComponent(() => import('@/about/PrivacyPage'), 'PrivacyPage'),
+})
+
+const termsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/terms',
+  component: lazyRouteComponent(() => import('@/about/TermsPage'), 'TermsPage'),
+})
+
 const welcomeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/welcome',
@@ -242,6 +254,8 @@ export function createAppRouter(queryClient: QueryClient, history?: RouterHistor
       ]),
       loginRoute,
       welcomeRoute,
+      privacyRoute,
+      termsRoute,
     ]),
     context: { queryClient },
     scrollRestoration: true,
