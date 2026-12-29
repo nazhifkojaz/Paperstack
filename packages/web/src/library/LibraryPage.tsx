@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import type { CollectionInfo } from 'api-client'
 import { useEffect, useState } from 'react'
 import { messageOf } from '@/api'
-import { AddedItems, AddPanel, ChooseFiles, DropAnywhere } from '@/library/AddPanel'
+import { AddedItems, AddPanel, DropAnywhere } from '@/library/AddPanel'
 import { type Adding, useAdding } from '@/library/adding'
 import { CollectionDialog, DeleteCollectionDialog } from '@/library/CollectionDialog'
 import { LoadingCards, PaperCards } from '@/library/PaperCards'
@@ -16,6 +16,7 @@ import { useSelection } from '@/library/selection'
 import { creditsQuery, libraryQuery } from '@/queries'
 import { libraryRoute } from '@/router'
 import { Button } from '@/ui/Button'
+import { ChooseFiles } from '@/ui/ChooseFiles'
 import { Problem } from '@/ui/Field'
 
 export function LibraryPage() {
@@ -283,7 +284,7 @@ function EmptyLibrary({ adding, onUseLink }: { adding: Adding; onUseLink: () => 
           searchable.
         </p>
         <div className="flex flex-wrap gap-3 border-t border-rule pt-3.5">
-          <ChooseFiles adding={adding} look="solid">
+          <ChooseFiles multiple onFiles={adding.addFiles} look="solid">
             Choose files
           </ChooseFiles>
           <Button onClick={onUseLink}>Use a link or DOI</Button>

@@ -269,6 +269,16 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 - **No inline scripts or styles**, no `style` attribute in HTML, and nothing loaded from another site, fonts included: the content security policy in `packages/web/nginx.conf` blocks them, and only there, not in `pnpm dev`. React's `style` prop is fine.
 - **Tests** open the whole app at an address with a fake API (`openApp` in `src/test/app.tsx`) and find things by role and name, as a user does.
 
+### The reader
+
+`src/reader` shows a paper. Only `src/reader/pdf` knows pdf.js, and it knows nothing of React. The rest uses its `Pdf` (the file: its text and outline) and `PaperView` (the pages on the screen).
+
+- pdf.js's own viewer draws the pages, scrolls, zooms and finds words. Components read what is on the screen with `useView(view, …)`, and draw highlights into a layer that `PaperView` adds to each page.
+- **Places on a page** are always stored for the page as it is in the file. `turnBox` and `boxOnPage` in `boxes.ts` translate when it is turned.
+- **Changes to highlights show at once** and are taken back if saving fails (`highlights.ts`). Use the hooks there, so that a new kind of change does the same.
+- **Tests** replace `PaperView` and `openPdf`, because jsdom has no layout. Selecting text, marking with a finger and anything else that depends on where things are has to be tried in a browser.
+- **pdf.js updates:** it comes with fonts, character tables and WebAssembly that only some PDFs need. `dataFiles.ts` lists them, and the policy in `nginx.conf` allows WebAssembly for them. After an update, open a PDF with a JPEG 2000 picture and one with Chinese text in the built image.
+
 ## Testing
 
 Run the relevant test suites before marking work complete:

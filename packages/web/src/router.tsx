@@ -13,6 +13,7 @@ import type { ReactNode } from 'react'
 import { messageOf } from '@/api'
 import { readLibrarySearch } from '@/library/search'
 import { isSignedOut, meQuery } from '@/queries'
+import { readReaderSearch } from '@/reader/search'
 import { Button, buttonClass } from '@/ui/Button'
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -36,11 +37,17 @@ const signedInRoute = createRoute({
     if (!me) throw redirect({ to: '/login' })
     if (!me.profile_completed) throw redirect({ to: '/welcome' })
   },
+  component: lazyRouteComponent(() => import('@/library/SignedIn'), 'SignedIn'),
+})
+
+const shellRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  id: 'shell',
   component: lazyRouteComponent(() => import('@/library/Shell'), 'Shell'),
 })
 
 export const libraryRoute = createRoute({
-  getParentRoute: () => signedInRoute,
+  getParentRoute: () => shellRoute,
   path: '/',
   validateSearch: readLibrarySearch,
   component: lazyRouteComponent(() => import('@/library/LibraryPage'), 'LibraryPage'),
@@ -49,9 +56,8 @@ export const libraryRoute = createRoute({
 export const paperRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: '/papers/$paperId',
-  validateSearch: ({ page }: Record<string, unknown>): { page?: number } =>
-    typeof page === 'number' && Number.isInteger(page) && page > 0 ? { page } : {},
-  component: lazyRouteComponent(() => import('@/library/PaperPage'), 'PaperPage'),
+  validateSearch: readReaderSearch,
+  component: lazyRouteComponent(() => import('@/reader/ReaderPage'), 'ReaderPage'),
 })
 
 export const loginRoute = createRoute({
@@ -113,7 +119,7 @@ function Message({ title, children }: { title: string; children: ReactNode }) {
 export function createAppRouter(queryClient: QueryClient, history?: RouterHistory) {
   return createRouter({
     routeTree: rootRoute.addChildren([
-      signedInRoute.addChildren([libraryRoute, paperRoute]),
+      signedInRoute.addChildren([shellRoute.addChildren([libraryRoute]), paperRoute]),
       loginRoute,
       welcomeRoute,
     ]),

@@ -214,16 +214,22 @@ async def fetch_file(db: AsyncSession, user_id: UUID, paper_id: UUID) -> None:
     address = pdf.source_url or pdf.doi or ""
     await db.commit()  # hold no connection while downloading
     found = await find_pdf(address)
+    await save_file(db, user_id, paper_id, found.data)
 
+
+async def save_file(
+    db: AsyncSession, user_id: UUID, paper_id: UUID, data: bytes
+) -> None:
+    """Store the file of a paper that so far is only a link."""
     pdf = await db.get(Pdf, paper_id, with_for_update=True, populate_existing=True)
     if pdf is None:
         raise HTTPException(status_code=404, detail="Paper not found")
     if pdf.has_file:  # another tab was faster
         return
     user = await db.get_one(User, user_id)
-    await pdf_files.store(pdf, found.data, user, db)
+    await pdf_files.store(pdf, data, user, db)
     try:
-        pdf.file_size = len(found.data)
+        pdf.file_size = len(data)
         await enqueue(db, IndexPdf(user_id=user_id, pdf_id=paper_id))
         await db.commit()
     except Exception:
