@@ -292,6 +292,9 @@ class UserOAuthAccount(Base):
         String(255), nullable=False
     )  # GitHub numeric ID or Google sub
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Whether the provider told us that this address is really theirs. Only then may
+    # it connect another login to the same user.
+    email_verified: Mapped[bool] = mapped_column(server_default=text("false"))
     # For the user's GitHub repo or Google Drive. None if they only ever signed in
     # with the new login, which doesn't ask for access to those.
     encrypted_access_token: Mapped[Optional[str]] = mapped_column(Text)

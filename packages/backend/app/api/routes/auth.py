@@ -83,6 +83,9 @@ async def _upsert_oauth_user(
         if encrypted_refresh_token:
             oauth_account.encrypted_refresh_token = encrypted_refresh_token
         oauth_account.token_expires_at = token_expires_at
+        oauth_account.email_verified = email_verified or (
+            oauth_account.email_verified and oauth_account.email == provider_email
+        )
         oauth_account.email = provider_email
         oauth_account.extra_data = {**(oauth_account.extra_data or {}), **extra_data}
         db.add(oauth_account)
@@ -153,6 +156,7 @@ async def _upsert_oauth_user(
         provider=provider,
         provider_user_id=provider_user_id,
         email=provider_email,
+        email_verified=email_verified,
         encrypted_access_token=encrypted_access_token,
         encrypted_refresh_token=encrypted_refresh_token,
         token_expires_at=token_expires_at,
@@ -271,15 +275,14 @@ async def google_callback(
     token_expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
 
     refresh_token = tokens.get("refresh_token")
+    email_verified = _is_truthy_verified_claim(google_user_data.get("email_verified"))
 
     user = await _upsert_oauth_user(
         db,
         provider="google",
         provider_user_id=google_user_data["sub"],
-        provider_email=google_user_data.get("email"),
-        email_verified=_is_truthy_verified_claim(
-            google_user_data.get("email_verified")
-        ),
+        provider_email=google_user_data.get("email") if email_verified else None,
+        email_verified=email_verified,
         display_name=google_user_data.get("name"),
         avatar_url=google_user_data.get("picture"),
         encrypted_access_token=security.encrypt_token(tokens["access_token"]),

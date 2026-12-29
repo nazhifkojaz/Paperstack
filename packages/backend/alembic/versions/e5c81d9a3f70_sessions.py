@@ -1,4 +1,4 @@
-"""add sessions, and accounts without a storage token
+"""add sessions, verified emails, and accounts without a storage token
 
 Revision ID: e5c81d9a3f70
 Revises: d27f4b8c61ea
@@ -45,9 +45,17 @@ def upgrade() -> None:
     )
     # The new sign-in doesn't ask for access to GitHub repos or Google Drive.
     op.alter_column("user_oauth_accounts", "encrypted_access_token", nullable=True)
+    # False for the accounts there are: whether theirs was verified isn't known.
+    op.add_column(
+        "user_oauth_accounts",
+        sa.Column(
+            "email_verified", sa.Boolean(), nullable=False, server_default="false"
+        ),
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("user_oauth_accounts", "email_verified")
     op.execute(
         "UPDATE user_oauth_accounts SET encrypted_access_token = ''"
         " WHERE encrypted_access_token IS NULL"

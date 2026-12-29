@@ -1,5 +1,9 @@
 """Tests for authentication routes."""
 
+from unittest.mock import AsyncMock, patch
+from sqlalchemy import select
+from app.db.models import UserOAuthAccount
+import pytest
 from urllib.parse import parse_qs
 from httpx import AsyncClient
 
@@ -267,3 +271,24 @@ class TestLogout:
         )
 
         assert response.status_code == 200
+
+
+@pytest.mark.parametrize("verified", [True, False])
+async def test_google_login_only_uses_a_verified_address(
+    verified, client, db_session, test_user
+):
+    test_user.email = "shared@example.com"
+    await db_session.commit()
+    tokens = {"access_token": "token", "expires_in": 3600}
+    person = {"sub": "g-9", "email": test_user.email, "email_verified": verified}
+    with (
+        patch("app.core.google.get_google_tokens", AsyncMock(return_value=tokens)),
+        patch("app.core.google.get_google_user", AsyncMock(return_value=person)),
+    ):
+        await client.get("/v1/auth/google/callback?code=x", follow_redirects=False)
+
+    account = await db_session.scalar(
+        select(UserOAuthAccount).where(UserOAuthAccount.provider_user_id == "g-9")
+    )
+    assert (account.user_id == test_user.id) is verified
+    assert account.email_verified is verified

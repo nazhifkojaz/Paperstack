@@ -220,6 +220,33 @@ async def test_an_unverified_address_opens_no_doors(
         assert (me["email"], me["role"]) == (None, "user")
 
 
+async def test_an_address_nobody_verified_before_is_not_enough(
+    new_browser, github, google, db_session, test_user
+):
+    """Someone may have signed up on the current site with an address of another."""
+    test_user.email = "Ada@example.com"
+    account = UserOAuthAccount(
+        user_id=test_user.id,
+        provider="github",
+        provider_user_id="42",
+        email="Ada@example.com",
+    )
+    db_session.add(account)
+    await db_session.commit()
+
+    browser = new_browser()
+    back = await _sign_in(browser, "google")
+    assert back.headers["location"] == "/login?error=use_github"
+    assert (await _me(browser)).status_code == 401
+    assert (await db_session.scalars(select(User.id))).all() == [test_user.id]
+
+    # It is theirs after all: from here on, both ways lead to the same account.
+    for provider in ("github", "google"):
+        browser = new_browser()
+        await _sign_in(browser, provider)
+        assert (await _me(browser)).json()["id"] == str(test_user.id)
+
+
 async def test_a_listed_address_becomes_admin(new_browser, google):
     google.user = {**google.user, "email": "Boss@example.com"}
     browser = new_browser()

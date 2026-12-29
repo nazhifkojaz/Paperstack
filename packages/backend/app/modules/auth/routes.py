@@ -17,7 +17,7 @@ from app.db.engine import get_db
 from app.db.models import User, UserSession
 from app.middleware.rate_limit import rate_limit
 from app.modules.auth import sessions
-from app.modules.auth.accounts import find_or_create_user
+from app.modules.auth.accounts import UseOtherProviderError, find_or_create_user
 from app.modules.auth.current_user import (
     get_current_user,
     require_same_origin,
@@ -109,7 +109,10 @@ async def finish_login(
         logger.warning("Sign-in failed: %s", exc)
         return _back("/login?error=failed")
 
-    user = await find_or_create_user(db, identity)
+    try:
+        user = await find_or_create_user(db, identity)
+    except UseOtherProviderError as exc:
+        return _back(f"/login?error=use_{exc.provider}")
     if previous := request.cookies.get(SESSION_COOKIE):
         await sessions.end(db, previous)
     token = await sessions.start(db, user.id, request.headers.get("user-agent", ""))
