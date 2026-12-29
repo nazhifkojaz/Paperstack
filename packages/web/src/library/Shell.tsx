@@ -87,6 +87,7 @@ function Wordmark() {
 
 function Rail() {
   const library = useQuery(libraryQuery).data
+  const isAdmin = useQuery(meQuery).data?.role === 'admin'
   const [isNaming, setIsNaming] = useState(false)
 
   return (
@@ -124,9 +125,14 @@ function Rail() {
 
       <div className="mt-auto flex flex-col border-t border-chrome-raised pt-4">
         <Credits />
-        <Link to="/settings" className={shelf}>
+        <Link to="/settings" className="rail-link">
           Settings
         </Link>
+        {isAdmin && (
+          <Link to="/admin/dashboard" className="rail-link">
+            Admin
+          </Link>
+        )}
         <ThemeButton />
         <Account />
       </div>
@@ -134,9 +140,6 @@ function Rail() {
     </nav>
   )
 }
-
-const shelf =
-  'flex min-h-11 items-center justify-between gap-3 rounded-card px-3 py-1.5 font-medium hover:bg-chrome-raised aria-[current=page]:bg-stock aria-[current=page]:text-ink'
 
 type ShelfProps = { name: string; count: number | undefined } & Pick<PaperSearch, 'show'>
 
@@ -153,7 +156,7 @@ function Shelf({ name, count, show }: ShelfProps) {
       to="/"
       search={(search: PaperSearch) => ({ ...lookOf(search), ...(show && { show }) })}
       aria-current={isHere ? 'page' : undefined}
-      className={shelf}
+      className="rail-link"
     >
       <ShelfLabel name={name} count={count} />
     </Link>
@@ -167,7 +170,7 @@ function CollectionShelf({ id, name, papers, depth }: CollectionInfo & { depth: 
       params={{ collectionId: id }}
       search={lookOf}
       style={{ paddingLeft: `${0.75 + Math.min(depth, 4)}rem` }}
-      className={shelf}
+      className="rail-link"
     >
       <ShelfLabel name={name} count={papers} />
     </Link>

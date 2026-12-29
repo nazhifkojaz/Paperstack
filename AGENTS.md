@@ -308,6 +308,15 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 
 `src/settings` is one page, `/settings`. It uses the current site's endpoints (`/v1/settings`, `/v1/profile`); only what an account signs in with and stores is new (`app/modules/account`). After a change to a key, call `refreshKeys`: keys decide which models there are and which pick is valid.
 
+### The admin console
+
+`src/admin` is under `/admin` and uses the same endpoints as the current site's console (`/v1/admin`). The route sends everyone else away, but the server is what protects it.
+
+- **Changes** go through `useAdminChange`, which asks for everything again: a change by an admin can concern any page.
+- **Usage:** `null` tokens mean that the provider didn't say, so show "—" and never 0. Cached tokens are part of the input, so take them out before adding the two up (`newInput`). Days are in UTC: write them with `utcDay`.
+- **Charts** are `DayChart.tsx`, without a library. The `--series-…` colours in `styles.css` were checked for colour blindness and contrast on our cards, in both themes. Check again if you change them.
+- **CSV files** are made with `asCsv`. People choose their own names, and it keeps a spreadsheet from running one as a formula.
+
 ## Testing
 
 Run the relevant test suites before marking work complete:

@@ -54,7 +54,8 @@ export function PaperBrowser({ search, onSearch, collection, heading, actions }:
       <div className="flex flex-wrap items-center gap-3">
         <SearchBox
           q={search.q ?? ''}
-          where={collection ? 'this collection' : 'every paper'}
+          label="Search titles, authors and full text"
+          placeholder={`Search titles, authors and the full text of ${collection ? 'this collection' : 'every paper'}`}
           onSearch={(q, options) => {
             const { q: old, ...others } = search
             onSearch(q ? { ...others, q } : others, options)
