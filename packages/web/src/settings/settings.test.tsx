@@ -62,6 +62,7 @@ const server = {
     logins: [{ provider: 'github', email: 'ada@example.org' }],
     files: 12,
     bytes: 84_200_000,
+    bytes_limit: 1_000_000_000,
   },
   'GET /v2/auth/sessions': [session, { ...session, id: 's2', device: IPHONE, current: false }],
 }
@@ -230,6 +231,12 @@ test('checks and removes a key', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+test('says that the storage is almost full', async () => {
+  const account = { ...server['GET /v2/account'], bytes: 950_000_000 }
+  openApp('/settings', { ...server, 'GET /v2/account': account })
+  expect(await screen.findByText(/^Your storage is almost full/)).toBeVisible()
+})
+
 test('shows what is used, and signs out other browsers', async () => {
   const user = userEvent.setup()
   let sessions = server['GET /v2/auth/sessions']
@@ -240,7 +247,8 @@ test('shows what is used, and signs out other browsers', async () => {
   })
   const usage = await section('What you use')
   expect(await usage.findByText('62 of 100 left')).toBeVisible()
-  expect(usage.getByText('12 papers, 84 MB')).toBeVisible()
+  expect(usage.getByText('12 papers, 84 MB of 1 GB')).toBeVisible()
+  expect(usage.queryByText(/almost full/)).toBeNull()
 
   const signIn = await section('Signing in')
   expect(signIn.getByText('You sign in with GitHub as ada@example.org.')).toBeVisible()

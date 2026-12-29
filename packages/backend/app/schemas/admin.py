@@ -145,16 +145,16 @@ class AdminModelReorder(BaseModel):
 
 
 class TierQuotaEntry(BaseModel):
-    """A tier's daily budget.
+    """One limit of a tier.
 
-    ``feature`` stays a free string (the column is), but there is exactly one
-    valid value now — ``daily_credits`` — and the route rejects anything else.
-    ``daily_limit`` is therefore whole credits per day, not a request count.
+    ``feature`` is ``daily_credits`` (whole credits per day) or ``storage_mb``
+    (room for papers, which has nothing to do with days). The route rejects
+    anything else.
     """
 
     tier: Literal["free", "paid"]
     feature: str
-    daily_limit: int = Field(ge=-1, description="Credits per day; -1 is unlimited")
+    daily_limit: int = Field(ge=-1, description="-1 is unlimited")
 
 
 class TierQuotaListResponse(BaseModel):

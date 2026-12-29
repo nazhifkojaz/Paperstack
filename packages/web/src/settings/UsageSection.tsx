@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import type { Account } from 'api-client'
 import type { ReactNode } from 'react'
 import { countOf } from '@/library/papers'
 import { creditsQuery, meQuery } from '@/queries'
@@ -18,10 +19,16 @@ export function UsageSection() {
               : `${Math.max(0, Math.floor(credits.credits_remaining))} of ${credits.credits_total} left`)}
         </Entry>
         <Entry name="Files">
-          {account && `${countOf(account.files, 'paper')}, ${asSize(account.bytes)}`}
+          {account && `${countOf(account.files, 'paper')}, ${sizeOf(account)}`}
         </Entry>
         <Entry name="Plan">{tier && (tier === 'paid' ? 'Paid' : 'Free')}</Entry>
       </dl>
+      {account && isAlmostFull(account) && (
+        <p>
+          Your storage is almost full. When it is, you can still read and mark everything, but
+          not add files. Deleting papers makes room.
+        </p>
+      )}
       <p className="text-soft">
         Credits refill at midnight UTC. Models on your own keys don’t use them.
       </p>
@@ -38,8 +45,16 @@ function Entry({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
+function sizeOf({ bytes, bytes_limit: limit }: Account): string {
+  return limit == null ? asSize(bytes) : `${asSize(bytes)} of ${asSize(limit)}`
+}
+
+function isAlmostFull({ bytes, bytes_limit: limit }: Account): boolean {
+  return limit != null && bytes > 0.9 * limit
+}
+
 /** Decimal, like file managers and storage bills count. */
 export function asSize(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1).replace(/\.0$/, '')} GB`
   return `${bytes === 0 ? 0 : Math.max(1, Math.round(bytes / 1e6))} MB`
 }

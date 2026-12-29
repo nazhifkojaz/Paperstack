@@ -35,6 +35,7 @@ async def test_logins_and_what_is_stored(browser, db_session, test_user, paper):
         ],
         "files": 2,
         "bytes": 3_000_000_005,
+        "bytes_limit": 1_000_000_000,
     }
 
 

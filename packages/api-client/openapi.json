@@ -6141,7 +6141,7 @@
           "admin"
         ],
         "summary": "List Tier Quotas",
-        "description": "Each tier's budget, filling gaps from the env default.\n\nThe console needs a complete grid to render. Returning only stored rows\nwould show a blank for a tier that is working fine on its env default.",
+        "description": "Each tier's limits, filling gaps from the env default.\n\nThe console needs a complete grid to render. Returning only stored rows\nwould show a blank for a tier that is working fine on its env default.",
         "operationId": "list_tier_quotas",
         "responses": {
           "200": {
@@ -6169,7 +6169,7 @@
           "admin"
         ],
         "summary": "Update Tier Quotas",
-        "description": "Upsert budget rows.\n\n``daily_limit = -1`` means unlimited; the gate short-circuits on it rather\nthan persisting a negative balance (see\n``QuotaService._storage_balance_for`` for why that distinction matters).\n\nChanges apply at each user's **next daily reset**, not retroactively — a\nuser who already spent 160 of 200 credits today is not topped up by raising\nthe budget. Use the per-user reset action for an immediate change.",
+        "description": "Upsert limits.\n\n``daily_limit = -1`` means unlimited; the gate short-circuits on it rather\nthan persisting a negative balance (see\n``QuotaService._storage_balance_for`` for why that distinction matters).\n\nA new budget applies at each user's **next daily reset**, not retroactively — a\nuser who already spent 160 of 200 credits today is not topped up by raising\nthe budget. Use the per-user reset action for an immediate change. A new\nstorage limit applies from the next upload.",
         "operationId": "update_tier_quotas",
         "requestBody": {
           "content": {
@@ -7839,13 +7839,25 @@
           "bytes": {
             "type": "integer",
             "title": "Bytes"
+          },
+          "bytes_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Limit"
           }
         },
         "type": "object",
         "required": [
           "logins",
           "files",
-          "bytes"
+          "bytes",
+          "bytes_limit"
         ],
         "title": "Account"
       },
@@ -14294,7 +14306,7 @@
             "type": "integer",
             "minimum": -1.0,
             "title": "Daily Limit",
-            "description": "Credits per day; -1 is unlimited"
+            "description": "-1 is unlimited"
           }
         },
         "type": "object",
@@ -14304,7 +14316,7 @@
           "daily_limit"
         ],
         "title": "TierQuotaEntry",
-        "description": "A tier's daily budget.\n\n``feature`` stays a free string (the column is), but there is exactly one\nvalid value now — ``daily_credits`` — and the route rejects anything else.\n``daily_limit`` is therefore whole credits per day, not a request count."
+        "description": "One limit of a tier.\n\n``feature`` is ``daily_credits`` (whole credits per day) or ``storage_mb``\n(room for papers, which has nothing to do with days). The route rejects\nanything else."
       },
       "TierQuotaListResponse": {
         "properties": {

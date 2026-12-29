@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Pdf, User
 from app.modules.files import Bucket, FileStorageError, paper_files
 from app.modules.jobs import DeleteFile, enqueue
+from app.services import storage_room
 from app.services.storage.base import StorageBackend
 from app.services.storage.factory import get_storage_backend
 
@@ -46,7 +47,11 @@ def version(pdf: Pdf) -> str:
 
 
 async def store(pdf: Pdf, data: bytes, user: User, db: AsyncSession) -> None:
-    """Save a new paper's file, and note on ``pdf`` where it is."""
+    """Save a new paper's file, and note on ``pdf`` where it is.
+
+    Raises ``StorageFullError`` if it doesn't fit. Commit soon afterwards: this
+    user's other uploads wait for it.
+    """
     bucket = paper_files()
     if bucket is None:
         backend = await get_storage_backend(user, db)
@@ -58,7 +63,14 @@ async def store(pdf: Pdf, data: bytes, user: User, db: AsyncSession) -> None:
             pdf.drive_file_id = result.file_id
         return
 
-    for name, value in (await _put(bucket, pdf, data)).items():
+    await storage_room.check(db, user, len(data))
+    stored = await _put(bucket, pdf, data)
+    try:
+        await storage_room.check_alone(db, user, len(data))
+    except BaseException:
+        await _drop(bucket, stored["storage_key"])
+        raise
+    for name, value in stored.items():
         setattr(pdf, name, value)
 
 
@@ -94,10 +106,7 @@ async def copy_here(pdf: Pdf, user: User, db: AsyncSession) -> None:
 async def discard(pdf: Pdf) -> None:
     """Remove a file that was just stored, when saving its paper failed."""
     if pdf.storage_key:
-        try:
-            await _hosted().delete(pdf.storage_key)
-        except FileStorageError:
-            logger.exception("Left an unused file behind: %s", pdf.storage_key)
+        await _drop(_hosted(), pdf.storage_key)
 
 
 async def read(pdf: Pdf, user: User, db: AsyncSession) -> bytes:
@@ -164,6 +173,14 @@ async def _put(bucket: Bucket, pdf: Pdf, data: bytes) -> dict[str, Any]:
         "sha256": hashlib.sha256(data).hexdigest(),
         "stored_at": datetime.now(timezone.utc),
     }
+
+
+async def _drop(bucket: Bucket, key: str) -> None:
+    """Delete a file that no paper uses, without hiding why it isn't used."""
+    try:
+        await bucket.delete(key)
+    except FileStorageError:
+        logger.exception("Left an unused file behind: %s", key)
 
 
 def _hosted() -> Bucket:
