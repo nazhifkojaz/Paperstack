@@ -69,8 +69,14 @@ async def copy_here(pdf: Pdf, user: User, db: AsyncSession) -> None:
     """
     backend = await _old_backend(pdf, user, db)
     data = await backend.download_bytes(_old_id(pdf), pdf.filename)
-    if not await backend.is_same(_old_id(pdf), data):
-        raise FileChangedError(f"{len(data)} bytes don't match the saved checksum")
+    # Google Drive only knows the checksum of what is there now, so for papers from
+    # there the size is what tells whether their owner replaced the file.
+    if (
+        (pdf.file_size is not None and len(data) != pdf.file_size)
+        or b"%PDF-" not in data[:1024]
+        or not await backend.is_same(_old_id(pdf), data)
+    ):
+        raise FileChangedError(f"{len(data)} bytes, not the file that was saved")
 
     bucket = _hosted()
     stored = await _put(bucket, pdf, data)

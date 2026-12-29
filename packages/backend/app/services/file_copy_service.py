@@ -92,4 +92,6 @@ def _reason(exc: Exception) -> CopyReason:
         return "login"
     if code in (404, 410):
         return "missing"
+    if code == 413:  # larger than any file that could have been added
+        return "changed"
     return "other"

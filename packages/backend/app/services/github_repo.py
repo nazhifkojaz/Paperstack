@@ -6,6 +6,7 @@ from typing import Dict, Any
 import base64
 from fastapi import HTTPException
 from app.core import security
+from app.core.limited_download import pdf_chunks
 
 GITHUB_API_URL = "https://api.github.com"
 REPO_NAME = "paperstack-library"
@@ -88,17 +89,15 @@ async def download_pdf_from_github(
     async with await get_github_client(access_token) as client:
         # We need to request the raw format
         client.headers.update({"Accept": "application/vnd.github.v3.raw"})
-        resp = await client.get(
-            f"/repos/{github_login}/{REPO_NAME}/contents/{filepath}"
-        )
-
-        if resp.status_code != 200:
-            raise HTTPException(
-                status_code=resp.status_code,
-                detail=f"Failed to download from GitHub: {resp.text}",
-            )
-
-        return resp.content
+        async with client.stream(
+            "GET", f"/repos/{github_login}/{REPO_NAME}/contents/{filepath}"
+        ) as resp:
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=resp.status_code,
+                    detail=f"Failed to download from GitHub: status {resp.status_code}",
+                )
+            return b"".join([chunk async for chunk in pdf_chunks(resp)])
 
 
 async def download_pdf_to_tempfile(
@@ -122,7 +121,7 @@ async def download_pdf_to_tempfile(
 
             tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
             try:
-                async for chunk in response.aiter_bytes(chunk_size=8192):
+                async for chunk in pdf_chunks(response):
                     tmp.write(chunk)
                 tmp.close()
                 return Path(tmp.name)

@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional, Tuple
 import httpx
 
 from app.core.config import settings
+from app.core.limited_download import pdf_chunks
 from app.core.security import decrypt_token
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,6 @@ GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 DRIVE_API = "https://www.googleapis.com/drive/v3"
 DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3"
 PAPERSTACK_FOLDER_NAME = "Paperstack"
-CHUNK_SIZE = 8192  # 8 KB streaming chunks
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
 
@@ -178,13 +178,14 @@ async def upload_to_drive(
 async def download_from_drive(access_token: str, file_id: str) -> bytes:
     """Download a file from Google Drive as bytes."""
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-        resp = await client.get(
+        async with client.stream(
+            "GET",
             f"{DRIVE_API}/files/{file_id}",
             params={"alt": "media"},
             headers={"Authorization": f"Bearer {access_token}"},
-        )
-        resp.raise_for_status()
-        return resp.content
+        ) as resp:
+            resp.raise_for_status()
+            return b"".join([chunk async for chunk in pdf_chunks(resp)])
 
 
 async def download_from_drive_to_tempfile(access_token: str, file_id: str) -> Path:
@@ -203,7 +204,7 @@ async def download_from_drive_to_tempfile(access_token: str, file_id: str) -> Pa
 
             tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
             try:
-                async for chunk in response.aiter_bytes(chunk_size=CHUNK_SIZE):
+                async for chunk in pdf_chunks(response):
                     tmp.write(chunk)
                 tmp.close()
                 return Path(tmp.name)

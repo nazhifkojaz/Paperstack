@@ -6,10 +6,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from httpx import Response
 from sqlalchemy import select
 
 from app.core import security
+from app.core.config import settings
 from app.db.models import AdminAuditLog, Pdf, User, UserOAuthAccount
 from app.services import pdf_files
 from app.services.file_copy_service import run_copy_job
@@ -119,6 +121,49 @@ async def test_a_paper_that_cannot_be_copied_says_why(
     pdf = await load(pdf_id)
     assert (pdf.storage_key, pdf.copy_error) == (None, reason)
     assert _stored(paper_storage) == {}
+
+
+@pytest.mark.parametrize(
+    "now_there", [b"%PDF-1.7 another one", b"x" * len(PDF), b"%PDF-" + b"x" * 5000]
+)
+async def test_a_file_its_owner_replaced_is_not_copied(
+    now_there, reader, add_paper, load, paper_storage, respx_mock, monkeypatch
+):
+    monkeypatch.setattr(settings, "MAX_PDF_BYTES", 1000)
+    pdf_id = await add_paper(drive_file_id="drive-1", file_size=len(PDF))
+    md5 = hashlib.md5(now_there).hexdigest()  # Drive only knows the new one
+    respx_mock.get(DRIVE_FILE, params={"fields": "md5Checksum"}).respond(
+        200, json={"md5Checksum": md5}
+    )
+    respx_mock.get(DRIVE_FILE, params={"alt": "media"}).respond(200, content=now_there)
+    await run_copy_job(pdf_id, reader.id)
+    assert (await load(pdf_id)).copy_error == "changed"
+    assert _stored(paper_storage) == {}
+
+
+@pytest.mark.parametrize(
+    "where", [{"github_sha": GIT_SHA}, {"drive_file_id": "drive-1"}]
+)
+@pytest.mark.parametrize("read", [pdf_files.read, pdf_files.download])
+async def test_a_huge_file_is_not_read_to_the_end(
+    where, read, job_sessions, reader, add_paper, respx_mock, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(settings, "MAX_PDF_BYTES", 200_000)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    pdf_id, sent = await add_paper(**where), []
+
+    async def body():
+        for _ in range(100):
+            sent.append(1)
+            yield b"x" * 65_536
+
+    respx_mock.get(GITHUB_FILE).mock(return_value=Response(200, content=body()))
+    respx_mock.get(DRIVE_FILE).mock(return_value=Response(200, content=body()))
+    async with job_sessions() as db:
+        with pytest.raises(HTTPException, match="too large"):
+            await read(await db.get(Pdf, pdf_id), await db.get(User, reader.id), db)
+    assert len(sent) == 4
+    assert list(tmp_path.iterdir()) == []
 
 
 async def test_a_disconnected_account_counts_as_login(
