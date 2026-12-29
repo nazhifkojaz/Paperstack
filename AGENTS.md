@@ -257,7 +257,7 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 - **What is on screen belongs in the address** (view, sort, filter, search), so that Back, reload and a shared link work. `src/library/search.ts` shows how.
 - **Colours and fonts** come from the theme in `src/styles.css`, which has a light and a dark value for each colour. Never write a colour in a component: it would be wrong in one of the two.
 - **Dialogs** use `src/ui/Dialog.tsx`, which is the browser's own `<dialog>`. Render one only while it is open.
-- **No inline scripts or styles**, no `style` attribute in HTML, and nothing loaded from another site, fonts included: the content security policy will block them. React's `style` prop is fine.
+- **No inline scripts or styles**, no `style` attribute in HTML, and nothing loaded from another site, fonts included: the content security policy in `packages/web/nginx.conf` blocks them, and only there, not in `pnpm dev`. React's `style` prop is fine.
 - **Tests** open the whole app at an address with a fake API (`openApp` in `src/test/app.tsx`) and find things by role and name, as a user does.
 
 ## Testing

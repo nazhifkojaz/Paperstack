@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Puts the images for one commit in place as paperstack-api and paperstack-web,
-# the names docker-compose.prod.yml runs. CI builds and tests them; this pulls
-# them from GitHub's registry, and builds them here only if that fails.
+# Puts the images for one commit in place as paperstack-api, paperstack-web and
+# paperstack-app, the names docker-compose.prod.yml runs. CI builds and tests
+# them; this pulls them from GitHub's registry, and builds them here only if that
+# fails.
 #
 # The images running now stay on the box as :previous, so rolling back needs
 # neither the registry nor a build (DEPLOYMENT.md, "Rollback").
@@ -12,7 +13,7 @@ set -euo pipefail
 commit="$1"
 registry_user="$2"
 registry="${PAPERSTACK_REGISTRY:-ghcr.io/nazhifkojaz}"
-services=(api web)
+services=(api web app)
 compose=(docker compose -f docker-compose.prod.yml)
 
 running_image() {
@@ -52,7 +53,7 @@ else
   "${compose[@]}" build </dev/null
 fi
 
-# Both move together, so :previous is always a pair that ran together. Deploying
+# They move together, so :previous is always a set that ran together. Deploying
 # the images that are already running leaves it alone.
 changed=false
 for service in "${services[@]}"; do

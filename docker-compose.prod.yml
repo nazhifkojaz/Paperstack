@@ -1,4 +1,4 @@
-# Sets the image names (paperstack-api, paperstack-web) and the volume name
+# Sets the image names (paperstack-api and so on) and the volume name
 # (paperstack_postgres-data), which the deploy scripts rely on.
 name: paperstack
 
@@ -89,6 +89,28 @@ services:
       api:
         condition: service_started
     restart: unless-stopped
+
+  # The new app, beside the current site (`web`) until the switch.
+  app:
+    build:
+      context: .
+      dockerfile: packages/web/Dockerfile
+      labels:
+        dev.nazhif.paperstack.managed: "true"
+        org.opencontainers.image.source: https://github.com/nazhifkojaz/Paperstack
+    ports:
+      - "127.0.0.1:3011:8080"
+    restart: unless-stopped
+    # It only hands out files, so it needs no rights at all.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
 
 volumes:
   postgres-data:
