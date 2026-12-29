@@ -13,11 +13,13 @@ from pgqueuer import PgQueuer
 from pgqueuer.errors import RetryRequested
 from pgqueuer.models import Job
 
+from app.modules.account import run_account_deletion
 from app.modules.jobs import (
     AutoHighlight,
     BuildGraph,
     BuildInsight,
     CopyFile,
+    DeleteAccount,
     DeleteFile,
     IndexPdf,
     JobPayload,
@@ -68,6 +70,9 @@ def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
     async def copy_file(job: CopyFile) -> None:
         await run_copy_job(job.pdf_id, job.user_id)
 
+    async def delete_account(job: DeleteAccount) -> None:
+        await run_account_deletion(job.user_id)
+
     # Summaries and highlights wait for their paper's index job, so indexing has
     # to keep a limit of its own: under a shared one they could fill every slot
     # and wait for each other forever.
@@ -78,6 +83,7 @@ def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
     _register(pgq, BuildGraph, build_graph, at_once=2)
     _register(pgq, DeleteFile, delete_file, at_once=4)
     _register(pgq, CopyFile, copy_file, at_once=2)
+    _register(pgq, DeleteAccount, delete_account, at_once=1)
 
 
 def _register[Payload: JobPayload](

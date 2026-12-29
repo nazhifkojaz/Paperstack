@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -164,15 +165,26 @@ async def run_delete_file(storage_key: str) -> None:
     await _hosted().delete(storage_key)
 
 
+async def delete_all_of(user_id: UUID) -> None:
+    """Delete every file of an account that is gone, and any that were left behind."""
+    bucket = paper_files()
+    if bucket is not None:
+        await bucket.delete_folder(_folder(user_id))
+
+
 async def _put(bucket: Bucket, pdf: Pdf, data: bytes) -> dict[str, Any]:
     """Store a file, and return what to note on its paper."""
-    key = f"u/{pdf.user_id}/{pdf.id}.pdf"
+    key = f"{_folder(pdf.user_id)}{pdf.id}.pdf"
     await bucket.put(key, data)
     return {
         "storage_key": key,
         "sha256": hashlib.sha256(data).hexdigest(),
         "stored_at": datetime.now(timezone.utc),
     }
+
+
+def _folder(user_id: UUID) -> str:
+    return f"u/{user_id}/"
 
 
 async def _drop(bucket: Bucket, key: str) -> None:

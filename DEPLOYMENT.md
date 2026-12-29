@@ -1034,6 +1034,8 @@ compose=(docker compose -f docker-compose.prod.yml)
 
 `dropdb` deletes the current data, so take a dump of it first if there is anything in it you might still want. Restore a dump only into the same Postgres major version (17) or a newer one.
 
+A dump also brings back accounts that were deleted after it was made. If their owner had already asked for it when the dump was made, the waiting job is in the dump too, and the worker deletes them again. The others have to be deleted by hand: `docker compose logs worker | grep 'Deleted account'` lists their ids.
+
 ### The env file
 
 Back up this file securely, separately from the dumps:

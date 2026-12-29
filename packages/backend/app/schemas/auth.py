@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -41,4 +42,6 @@ class UserResponse(BaseModel):
     # the quota/model resolution paths.
     role: str = "user"
     tier: str = "free"
+    # When the account goes, if its owner asked for that. They can still undo it.
+    delete_after: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)

@@ -2035,6 +2035,26 @@ export type DeletedPapers = {
 };
 
 /**
+ * Deletion
+ */
+export type Deletion = {
+    /**
+     * Delete After
+     */
+    delete_after: string;
+};
+
+/**
+ * DeletionRequest
+ */
+export type DeletionRequest = {
+    /**
+     * Username
+     */
+    username: string;
+};
+
+/**
  * ExplainRequest
  */
 export type ExplainRequest = {
@@ -3695,6 +3715,10 @@ export type UserResponse = {
      * Tier
      */
     tier?: string;
+    /**
+     * Delete After
+     */
+    delete_after?: string | null;
 };
 
 /**
@@ -4003,6 +4027,47 @@ export type GetAccountResponses = {
 };
 
 export type GetAccountResponse = GetAccountResponses[keyof GetAccountResponses];
+
+export type KeepAccountData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v2/account/deletion';
+};
+
+export type KeepAccountResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type KeepAccountResponse = KeepAccountResponses[keyof KeepAccountResponses];
+
+export type RequestAccountDeletionData = {
+    body: DeletionRequest;
+    path?: never;
+    query?: never;
+    url: '/v2/account/deletion';
+};
+
+export type RequestAccountDeletionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RequestAccountDeletionError = RequestAccountDeletionErrors[keyof RequestAccountDeletionErrors];
+
+export type RequestAccountDeletionResponses = {
+    /**
+     * Successful Response
+     */
+    200: Deletion;
+};
+
+export type RequestAccountDeletionResponse = RequestAccountDeletionResponses[keyof RequestAccountDeletionResponses];
 
 export type GetLibraryData = {
     body?: never;

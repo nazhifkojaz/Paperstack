@@ -93,6 +93,21 @@ class Bucket:
 
         await _run(delete)
 
+    async def delete_folder(self, prefix: str) -> None:
+        """Delete every file whose key starts with ``prefix``, which ends in "/"."""
+        if not prefix.strip("/") or not prefix.endswith("/"):
+            raise ValueError(f"Not a folder: {prefix!r}")
+
+        def delete_folder() -> None:
+            pages = self._client.get_paginator("list_objects_v2")
+            for page in pages.paginate(Bucket=self._name, Prefix=prefix):
+                # One by one: deleting many at once needs a checksum header that
+                # not every S3-compatible service takes.
+                for file in page.get("Contents", []):
+                    self._client.delete_object(Bucket=self._name, Key=file["Key"])  # pyright: ignore[reportTypedDictNotRequiredAccess]
+
+        await _run(delete_folder)
+
 
 async def _run[Result](call: Callable[[], Result]) -> Result:
     try:

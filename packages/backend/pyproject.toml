@@ -116,7 +116,7 @@ allowed_importers = ["app.modules.auth"]
 [[tool.importlinter.contracts]]
 name = "Internals of app.modules.account"
 type = "protected"
-protected_modules = ["app.modules.account.routes"]
+protected_modules = ["app.modules.account.deletion", "app.modules.account.routes"]
 allowed_importers = ["app.modules.account"]
 
 [[tool.importlinter.contracts]]

@@ -364,6 +364,77 @@
         ]
       }
     },
+    "/v2/account/deletion": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Request Account Deletion",
+        "description": "Delete this account, with everything in it, after a week.",
+        "operationId": "request_account_deletion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Keep Account",
+        "description": "Take a deletion back.",
+        "operationId": "keep_account",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/v2/library": {
       "get": {
         "tags": [
@@ -11468,6 +11539,33 @@
         ],
         "title": "DeletedPapers"
       },
+      "Deletion": {
+        "properties": {
+          "delete_after": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Delete After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "delete_after"
+        ],
+        "title": "Deletion"
+      },
+      "DeletionRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "title": "DeletionRequest"
+      },
       "ExplainRequest": {
         "properties": {
           "pdf_id": {
@@ -14582,6 +14680,18 @@
             "type": "string",
             "title": "Tier",
             "default": "free"
+          },
+          "delete_after": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete After"
           }
         },
         "type": "object",

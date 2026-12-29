@@ -37,3 +37,8 @@ export function lastUsed(iso: string, now = new Date()): string {
   const day = then.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })
   return `Last used on ${day}`
 }
+
+/** "6 January 2027" */
+export function fullDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-GB', { dateStyle: 'long' })
+}
