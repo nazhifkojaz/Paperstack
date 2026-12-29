@@ -804,6 +804,31 @@ export type BodyUploadPdf = {
 };
 
 /**
+ * Box
+ *
+ * Part of a page: fractions of its width and height, from the top left, before
+ * the page is turned.
+ */
+export type Box = {
+    /**
+     * X
+     */
+    x: number;
+    /**
+     * Y
+     */
+    y: number;
+    /**
+     * W
+     */
+    w: number;
+    /**
+     * H
+     */
+    h: number;
+};
+
+/**
  * BulkExportRequest
  */
 export type BulkExportRequest = {
@@ -1100,6 +1125,16 @@ export type CollectionUpdate = {
      * Position
      */
     position?: number | null;
+};
+
+/**
+ * ColorLabel
+ */
+export type ColorLabel = {
+    /**
+     * Label
+     */
+    label: string;
 };
 
 /**
@@ -1964,6 +1999,32 @@ export type FileCopyStatus = {
 };
 
 /**
+ * FoundPlace
+ */
+export type FoundPlace = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Boxes
+     */
+    boxes: Array<Box>;
+    /**
+     * Before
+     */
+    before?: string;
+    /**
+     * After
+     */
+    after?: string;
+};
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -1974,13 +2035,129 @@ export type HttpValidationError = {
 };
 
 /**
+ * Highlight
+ */
+export type Highlight = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Set Id
+     */
+    set_id: string;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Kind
+     */
+    kind: 'text' | 'area' | 'pin';
+    /**
+     * Boxes
+     */
+    boxes: Array<Box>;
+    /**
+     * Text
+     */
+    text: string | null;
+    /**
+     * Color
+     */
+    color: 'findings' | 'methods' | 'definitions' | 'limitations' | 'background' | 'highlights' | 'important' | 'follow_up';
+    /**
+     * Note
+     */
+    note: string | null;
+    /**
+     * Explanation
+     */
+    explanation: string | null;
+    /**
+     * Paraphrase
+     */
+    paraphrase: string | null;
+};
+
+/**
+ * HighlightChange
+ *
+ * What to change. Anything left out stays as it is.
+ */
+export type HighlightChange = {
+    /**
+     * Color
+     */
+    color?: 'findings' | 'methods' | 'definitions' | 'limitations' | 'background' | 'highlights' | 'important' | 'follow_up' | null;
+    /**
+     * Note
+     */
+    note?: string | null;
+    /**
+     * Set Id
+     */
+    set_id?: string | null;
+};
+
+/**
+ * HighlightColor
+ */
+export type HighlightColor = {
+    /**
+     * Color
+     */
+    color: 'findings' | 'methods' | 'definitions' | 'limitations' | 'background' | 'highlights' | 'important' | 'follow_up';
+    /**
+     * Label
+     */
+    label: string;
+};
+
+/**
+ * HighlightList
+ */
+export type HighlightList = {
+    /**
+     * Colors
+     */
+    colors: Array<HighlightColor>;
+    /**
+     * Sets
+     */
+    sets: Array<HighlightSet>;
+    /**
+     * Highlights
+     */
+    highlights: Array<Highlight>;
+};
+
+/**
+ * HighlightSet
+ */
+export type HighlightSet = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Is Auto
+     */
+    is_auto: boolean;
+};
+
+/**
  * Highlights
  */
 export type Highlights = {
     /**
      * Color
      */
-    color: string;
+    color: 'findings' | 'methods' | 'definitions' | 'limitations' | 'background' | 'highlights' | 'important' | 'follow_up';
     /**
      * Count
      */
@@ -2151,6 +2328,40 @@ export type ModelSourcesResponse = {
      * Sources
      */
     sources: Array<SourceGroup>;
+};
+
+/**
+ * NewHighlight
+ */
+export type NewHighlight = {
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Boxes
+     */
+    boxes: Array<Box>;
+    /**
+     * Text
+     */
+    text?: string | null;
+    /**
+     * Before
+     */
+    before?: string;
+    /**
+     * After
+     */
+    after?: string;
+    /**
+     * Color
+     */
+    color: 'findings' | 'methods' | 'definitions' | 'limitations' | 'background' | 'highlights' | 'important' | 'follow_up';
+    /**
+     * Set Id
+     */
+    set_id?: string | null;
 };
 
 /**
@@ -2753,6 +2964,24 @@ export type RefreshTokenRequest = {
 };
 
 /**
+ * Section
+ */
+export type Section = {
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Level
+     */
+    level: number;
+    /**
+     * Page
+     */
+    page: number;
+};
+
+/**
  * SemanticSearchRequest
  */
 export type SemanticSearchRequest = {
@@ -2820,6 +3049,16 @@ export type SessionInfo = {
      * Current
      */
     current: boolean;
+};
+
+/**
+ * SetName
+ */
+export type SetName = {
+    /**
+     * Name
+     */
+    name: string;
 };
 
 /**
@@ -3516,6 +3755,36 @@ export type AddPaperResponses = {
 
 export type AddPaperResponse = AddPaperResponses[keyof AddPaperResponses];
 
+export type GetPaperData = {
+    body?: never;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}';
+};
+
+export type GetPaperErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetPaperError = GetPaperErrors[keyof GetPaperErrors];
+
+export type GetPaperResponses = {
+    /**
+     * Successful Response
+     */
+    200: Paper;
+};
+
+export type GetPaperResponse = GetPaperResponses[keyof GetPaperResponses];
+
 export type FindPassagesData = {
     body?: never;
     path?: never;
@@ -3576,6 +3845,36 @@ export type AddPaperFromAddressResponses = {
 };
 
 export type AddPaperFromAddressResponse = AddPaperFromAddressResponses[keyof AddPaperFromAddressResponses];
+
+export type FetchPaperFileData = {
+    body?: never;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/file';
+};
+
+export type FetchPaperFileErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type FetchPaperFileError = FetchPaperFileErrors[keyof FetchPaperFileErrors];
+
+export type FetchPaperFileResponses = {
+    /**
+     * Successful Response
+     */
+    200: Paper;
+};
+
+export type FetchPaperFileResponse = FetchPaperFileResponses[keyof FetchPaperFileResponses];
 
 export type GetPaperDetailsData = {
     body?: never;
@@ -3771,6 +4070,313 @@ export type ExportPapersResponses = {
 };
 
 export type ExportPapersResponse = ExportPapersResponses[keyof ExportPapersResponses];
+
+export type ListSectionsData = {
+    body?: never;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/sections';
+};
+
+export type ListSectionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListSectionsError = ListSectionsErrors[keyof ListSectionsErrors];
+
+export type ListSectionsResponses = {
+    /**
+     * Response List Sections
+     *
+     * Successful Response
+     */
+    200: Array<Section>;
+};
+
+export type ListSectionsResponse = ListSectionsResponses[keyof ListSectionsResponses];
+
+export type ListHighlightsData = {
+    body?: never;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/highlights';
+};
+
+export type ListHighlightsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListHighlightsError = ListHighlightsErrors[keyof ListHighlightsErrors];
+
+export type ListHighlightsResponses = {
+    /**
+     * Successful Response
+     */
+    200: HighlightList;
+};
+
+export type ListHighlightsResponse = ListHighlightsResponses[keyof ListHighlightsResponses];
+
+export type AddHighlightData = {
+    body: NewHighlight;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/highlights';
+};
+
+export type AddHighlightErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddHighlightError = AddHighlightErrors[keyof AddHighlightErrors];
+
+export type AddHighlightResponses = {
+    /**
+     * Successful Response
+     */
+    201: Highlight;
+};
+
+export type AddHighlightResponse = AddHighlightResponses[keyof AddHighlightResponses];
+
+export type SaveHighlightPlacesData = {
+    /**
+     * Data
+     */
+    body: Array<FoundPlace>;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/highlights/places';
+};
+
+export type SaveHighlightPlacesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SaveHighlightPlacesError = SaveHighlightPlacesErrors[keyof SaveHighlightPlacesErrors];
+
+export type SaveHighlightPlacesResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type SaveHighlightPlacesResponse = SaveHighlightPlacesResponses[keyof SaveHighlightPlacesResponses];
+
+export type DeleteHighlightData = {
+    body?: never;
+    path: {
+        /**
+         * Highlight Id
+         */
+        highlight_id: string;
+    };
+    query?: never;
+    url: '/v2/highlights/{highlight_id}';
+};
+
+export type DeleteHighlightErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteHighlightError = DeleteHighlightErrors[keyof DeleteHighlightErrors];
+
+export type DeleteHighlightResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteHighlightResponse = DeleteHighlightResponses[keyof DeleteHighlightResponses];
+
+export type ChangeHighlightData = {
+    body: HighlightChange;
+    path: {
+        /**
+         * Highlight Id
+         */
+        highlight_id: string;
+    };
+    query?: never;
+    url: '/v2/highlights/{highlight_id}';
+};
+
+export type ChangeHighlightErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ChangeHighlightError = ChangeHighlightErrors[keyof ChangeHighlightErrors];
+
+export type ChangeHighlightResponses = {
+    /**
+     * Successful Response
+     */
+    200: Highlight;
+};
+
+export type ChangeHighlightResponse = ChangeHighlightResponses[keyof ChangeHighlightResponses];
+
+export type AddHighlightSetData = {
+    body: SetName;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/highlight-sets';
+};
+
+export type AddHighlightSetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddHighlightSetError = AddHighlightSetErrors[keyof AddHighlightSetErrors];
+
+export type AddHighlightSetResponses = {
+    /**
+     * Successful Response
+     */
+    201: HighlightSet;
+};
+
+export type AddHighlightSetResponse = AddHighlightSetResponses[keyof AddHighlightSetResponses];
+
+export type DeleteHighlightSetData = {
+    body?: never;
+    path: {
+        /**
+         * Set Id
+         */
+        set_id: string;
+    };
+    query?: never;
+    url: '/v2/highlight-sets/{set_id}';
+};
+
+export type DeleteHighlightSetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteHighlightSetError = DeleteHighlightSetErrors[keyof DeleteHighlightSetErrors];
+
+export type DeleteHighlightSetResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteHighlightSetResponse = DeleteHighlightSetResponses[keyof DeleteHighlightSetResponses];
+
+export type RenameHighlightSetData = {
+    body: SetName;
+    path: {
+        /**
+         * Set Id
+         */
+        set_id: string;
+    };
+    query?: never;
+    url: '/v2/highlight-sets/{set_id}';
+};
+
+export type RenameHighlightSetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RenameHighlightSetError = RenameHighlightSetErrors[keyof RenameHighlightSetErrors];
+
+export type RenameHighlightSetResponses = {
+    /**
+     * Successful Response
+     */
+    200: HighlightSet;
+};
+
+export type RenameHighlightSetResponse = RenameHighlightSetResponses[keyof RenameHighlightSetResponses];
+
+export type RenameHighlightColorData = {
+    body: ColorLabel;
+    path: {
+        /**
+         * Color
+         */
+        color: 'findings' | 'methods' | 'definitions' | 'limitations' | 'background' | 'highlights' | 'important' | 'follow_up';
+    };
+    query?: never;
+    url: '/v2/highlight-colors/{color}';
+};
+
+export type RenameHighlightColorErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RenameHighlightColorError = RenameHighlightColorErrors[keyof RenameHighlightColorErrors];
+
+export type RenameHighlightColorResponses = {
+    /**
+     * Response Rename Highlight Color
+     *
+     * Successful Response
+     */
+    200: Array<HighlightColor>;
+};
+
+export type RenameHighlightColorResponse = RenameHighlightColorResponses[keyof RenameHighlightColorResponses];
 
 export type UploadPdfData = {
     body: BodyUploadPdf;

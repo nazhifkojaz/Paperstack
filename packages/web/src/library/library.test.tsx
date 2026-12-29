@@ -56,7 +56,7 @@ test('collections are shown below the one they are in', () => {
 test('shows papers as cards, and what is wrong with them', async () => {
   openApp('/', {
     'GET /v2/papers': page(
-      paper({ highlights: [{ color: '#22C55E', count: 5 }] }),
+      paper({ highlights: [{ color: 'findings', count: 5 }] }),
       paper({ id: '2', title: 'Scan', state: 'failed', problem: 'no_text', last_page: null }),
       paper({ id: '3', title: 'New', state: 'working', pages: null, key: null }),
     ),

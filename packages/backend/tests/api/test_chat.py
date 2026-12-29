@@ -60,28 +60,6 @@ async def _create_pdf_conversation(
     return pdf, uuid.UUID(conv_resp.json()["id"])
 
 
-class TestExplainNoteHelpers:
-    """Tests for explain endpoint note/AI metadata helpers."""
-
-    def test_strip_legacy_ai_note_blocks_preserves_user_note(self) -> None:
-        from app.api.routes.chat import _strip_legacy_ai_note_blocks
-
-        note_content = (
-            "Keep this user note.\n\n"
-            "[AI Explanation - 2026-04-25 13:20 UTC]\n"
-            "Generated explanation."
-        )
-
-        assert _strip_legacy_ai_note_blocks(note_content) == "Keep this user note."
-
-    def test_strip_legacy_ai_note_blocks_returns_none_for_ai_only_note(self) -> None:
-        from app.api.routes.chat import _strip_legacy_ai_note_blocks
-
-        note_content = "[AI Explanation - 2026-04-25 13:20 UTC]\nGenerated explanation."
-
-        assert _strip_legacy_ai_note_blocks(note_content) is None
-
-
 class TestExplainAnnotation:
     """Tests for POST /v1/chat/explain."""
 

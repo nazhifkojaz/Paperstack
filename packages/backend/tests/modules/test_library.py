@@ -8,10 +8,9 @@ from datetime import datetime, timedelta, timezone
 import pymupdf
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport, AsyncClient, ConnectError, Response
+from httpx import AsyncClient, ConnectError, Response
 from sqlalchemy import select
 
-from app.api import deps
 from app.core.config import settings
 from app.db.models import (
     Annotation,
@@ -20,14 +19,10 @@ from app.db.models import (
     Collection,
     CollectionInsight,
     Pdf,
-    PdfChunk,
     PdfCollection,
-    PdfIndexStatus,
     PdfSummary,
     User,
 )
-from app.main import app
-from app.middleware.rate_limit import limiter
 from app.modules.jobs import IndexPdf, enqueue
 from app.modules.library import find_details
 from app.modules.library.names import (
@@ -41,78 +36,9 @@ from app.modules.library.passages import _MIN_SIMILARITY
 from app.services import pdf_files
 from app.services.citation_extractor import find_doi
 from tests.fixtures.pdf import MINIMAL_PDF
-from tests.helpers import init_http_clients, queued_jobs
+from tests.helpers import queued_jobs
 
 RAG = "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
-
-
-@pytest_asyncio.fixture
-async def browser(db_session, test_user, monkeypatch):
-    async def override_get_db():
-        yield db_session
-
-    init_http_clients()
-    monkeypatch.setattr(limiter, "enabled", False)
-    app.dependency_overrides[deps.get_db] = override_get_db
-    app.dependency_overrides[deps.get_current_user] = lambda: test_user
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="https://beta.test"
-    ) as client:
-        yield client
-    app.dependency_overrides.clear()
-
-
-@pytest.fixture
-def paper(db_session, test_user):
-    """Adds a paper to the library, with whatever a test needs it to have."""
-    count = 0
-
-    async def _paper(
-        title: str = "A paper",
-        *,
-        user: User = test_user,
-        citation: dict | None = None,
-        index: str | None = "indexed",
-        problem: str | None = None,
-        chunks: tuple[tuple[int, str, list[float] | None], ...] = (),
-        **values,
-    ) -> Pdf:
-        nonlocal count
-        count += 1
-        added = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(days=count)
-        pdf = Pdf(
-            **{
-                "user_id": user.id,
-                "title": title,
-                "filename": f"pdfs/{uuid.uuid4()}_paper.pdf",
-                "uploaded_at": added,
-                "page_count": 10,
-                "storage_key": "somewhere",
-                **values,
-            }
-        )
-        db_session.add(pdf)
-        await db_session.flush()
-        ids = {"pdf_id": pdf.id, "user_id": user.id}
-        if index:
-            db_session.add(PdfIndexStatus(**ids, status=index, error_message=problem))
-        if citation:
-            db_session.add(Citation(**ids, **{"bibtex": "@misc{x}", **citation}))
-        for place, (page, content, embedding) in enumerate(chunks):
-            db_session.add(
-                PdfChunk(
-                    **ids,
-                    chunk_index=place,
-                    page_number=page,
-                    end_page_number=page,
-                    content=content,
-                    embedding=embedding,
-                )
-            )
-        await db_session.commit()
-        return pdf
-
-    return _paper
 
 
 @pytest.fixture
@@ -229,8 +155,8 @@ async def test_a_card_has_everything_it_shows(browser, paper, collection, db_ses
         "pages": 10,
         "last_page": 6,
         "highlights": [
-            {"color": "#22C55E", "count": 2},
-            {"color": "#FFFF00", "count": 1},
+            {"color": "findings", "count": 2},
+            {"color": "highlights", "count": 1},
         ],
         "collections": [mine],
     }
@@ -513,6 +439,31 @@ async def test_addresses_without_a_paper(browser, paper_storage, internet, monke
     assert (await _add_address(browser, "https://huge.test/")).status_code == 413
 
 
+async def test_getting_the_file_of_a_linked_paper(
+    browser, paper, paper_storage, internet, db_session, test_user
+):
+    site = "https://papers.test"
+    linked = {"storage_key": None, "page_count": None, "index": None}
+    pdf = await paper(**linked, source_url=f"{site}/a.pdf")
+    download = internet.get(f"{site}/a.pdf").respond(content=MINIMAL_PDF)
+    url = f"/v2/papers/{pdf.id}/file"
+
+    card = (await browser.post(url)).json()
+
+    assert (card["has_file"], card["state"]) == (True, "working")
+    await db_session.refresh(pdf)
+    assert await pdf_files.read(pdf, test_user, db_session) == MINIMAL_PDF
+    assert pdf.file_size == len(MINIMAL_PDF)
+    assert (await browser.post(url)).json()["has_file"] is True
+    assert download.call_count == 1  # it's here now
+
+    gone = await paper(**linked, source_url=f"{site}/gone.pdf")
+    internet.get(f"{site}/gone.pdf").respond(404)
+    response = await browser.post(f"/v2/papers/{gone.id}/file")
+    assert response.status_code == 422
+    assert response.json()["detail"].startswith("No free PDF found there.")
+
+
 # --- finding out what a paper is --------------------------------------------
 
 
@@ -712,6 +663,8 @@ async def test_exporting_bibtex(browser, paper, test_user_2):
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
+        ("GET", "", None),
+        ("POST", "file", None),
         ("GET", "details", None),
         ("PUT", "details", {"title": "x"}),
         ("POST", "details/look-up", {"doi": "10.1145/1"}),
@@ -722,5 +675,5 @@ async def test_papers_of_others_do_not_exist(
     method, path, body, browser, paper, test_user_2
 ):
     theirs = await paper(user=test_user_2)
-    url = f"/v2/papers/{theirs.id}/{path}"
+    url = f"/v2/papers/{theirs.id}/{path}".rstrip("/")
     assert (await browser.request(method, url, json=body)).status_code == 404

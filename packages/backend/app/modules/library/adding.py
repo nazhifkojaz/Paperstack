@@ -192,7 +192,7 @@ async def save_paper(
             AnnotationSet(
                 pdf_id=pdf.id,
                 user_id=user.id,
-                name="Default",
+                name="My highlights",
                 color="#FFFF00",
                 source="manual",
             )
@@ -204,6 +204,31 @@ async def save_paper(
         await pdf_files.discard(pdf)
         raise
     return pdf.id, True
+
+
+async def fetch_file(db: AsyncSession, user_id: UUID, paper_id: UUID) -> None:
+    """Get a copy of a paper that so far is only a link."""
+    pdf = await db.get_one(Pdf, paper_id)
+    if pdf.has_file:
+        return
+    address = pdf.source_url or pdf.doi or ""
+    await db.commit()  # hold no connection while downloading
+    found = await find_pdf(address)
+
+    pdf = await db.get(Pdf, paper_id, with_for_update=True, populate_existing=True)
+    if pdf is None:
+        raise HTTPException(status_code=404, detail="Paper not found")
+    if pdf.has_file:  # another tab was faster
+        return
+    user = await db.get_one(User, user_id)
+    await pdf_files.store(pdf, found.data, user, db)
+    try:
+        pdf.file_size = len(found.data)
+        await enqueue(db, IndexPdf(user_id=user_id, pdf_id=paper_id))
+        await db.commit()
+    except Exception:
+        await pdf_files.discard(pdf)
+        raise
 
 
 async def _add_to_collection(

@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddPaperData, AddPaperErrors, AddPaperFromAddressData, AddPaperFromAddressErrors, AddPaperFromAddressResponses, AddPaperResponses, AddPdfToCollectionData, AddPdfToCollectionErrors, AddPdfToCollectionResponses, AddTagToPdfData, AddTagToPdfErrors, AddTagToPdfResponses, AnalyzePaperData, AnalyzePaperErrors, AnalyzePaperResponses, AutoExtractCitationData, AutoExtractCitationErrors, AutoExtractCitationResponses, BuildCollectionGraphData, BuildCollectionGraphErrors, BuildCollectionGraphResponses, BulkSummarizeCollectionData, BulkSummarizeCollectionErrors, BulkSummarizeCollectionResponses, CancelCacheEntryData, CancelCacheEntryErrors, CancelCacheEntryResponses, CheckPdfUrlData, CheckPdfUrlErrors, CheckPdfUrlResponses, CreateAnnotationData, CreateAnnotationErrors, CreateAnnotationResponses, CreateAnnotationSetData, CreateAnnotationSetErrors, CreateAnnotationSetResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateCollectionData, CreateCollectionErrors, CreateCollectionResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateModelData, CreateModelErrors, CreateModelResponses, CreateOrUpdateCitationData, CreateOrUpdateCitationErrors, CreateOrUpdateCitationResponses, CreateTagData, CreateTagErrors, CreateTagResponses, DashboardFeatureDetailData, DashboardFeatureDetailErrors, DashboardFeatureDetailResponses, DashboardModelDetailData, DashboardModelDetailErrors, DashboardModelDetailResponses, DashboardModelsData, DashboardModelsErrors, DashboardModelsResponses, DashboardOverviewData, DashboardOverviewResponses, DashboardTopUsersData, DashboardTopUsersErrors, DashboardTopUsersResponses, DashboardUsageData, DashboardUsageErrors, DashboardUsageResponses, DashboardUserDetailData, DashboardUserDetailErrors, DashboardUserDetailResponses, DeleteAnnotationData, DeleteAnnotationErrors, DeleteAnnotationResponses, DeleteAnnotationSetData, DeleteAnnotationSetErrors, DeleteAnnotationSetResponses, DeleteApiKeyData, DeleteApiKeyErrors, DeleteApiKeyResponses, DeleteCacheData, DeleteCacheErrors, DeleteCacheResponses, DeleteCollectionData, DeleteCollectionErrors, DeleteCollectionResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeletePapersData, DeletePapersErrors, DeletePapersResponses, DeletePdfData, DeletePdfErrors, DeletePdfResponses, DeleteTagData, DeleteTagErrors, DeleteTagResponses, EndOtherSessionsData, EndOtherSessionsResponses, EndSessionData, EndSessionErrors, EndSessionResponses, ExplainAnnotationData, ExplainAnnotationErrors, ExplainAnnotationResponses, ExportAnnotatedPdfData, ExportAnnotatedPdfErrors, ExportAnnotatedPdfResponses, ExportCitationsData, ExportCitationsErrors, ExportCitationsResponses, ExportCollectionData, ExportCollectionErrors, ExportCollectionResponses, ExportPapersData, ExportPapersErrors, ExportPapersResponses, FindPassagesData, FindPassagesErrors, FindPassagesResponses, ForgetModelFormatData, ForgetModelFormatErrors, ForgetModelFormatResponses, GenerateCollectionGapsData, GenerateCollectionGapsErrors, GenerateCollectionGapsResponses, GenerateSummaryData, GenerateSummaryErrors, GenerateSummaryResponses, GetCacheEntryData, GetCacheEntryErrors, GetCacheEntryResponses, GetCitationData, GetCitationErrors, GetCitationResponses, GetCollectionComparisonData, GetCollectionComparisonErrors, GetCollectionComparisonResponses, GetCollectionDuplicatesData, GetCollectionDuplicatesErrors, GetCollectionDuplicatesResponses, GetCollectionGraphData, GetCollectionGraphErrors, GetCollectionGraphResponses, GetCollectionInsightData, GetCollectionInsightErrors, GetCollectionInsightResponses, GetCollectionOverviewData, GetCollectionOverviewErrors, GetCollectionOverviewResponses, GetCollectionRecommendationsData, GetCollectionRecommendationsErrors, GetCollectionRecommendationsResponses, GetCollectionSummariesData, GetCollectionSummariesErrors, GetCollectionSummariesResponses, GetColorLabelsData, GetColorLabelsResponses, GetConnectedAccountsData, GetConnectedAccountsResponses, GetFileCopyStatusData, GetFileCopyStatusResponses, GetIndexStatusData, GetIndexStatusErrors, GetIndexStatusResponses, GetLibraryData, GetLibraryResponses, GetLlmPreferencesData, GetLlmPreferencesResponses, GetMeData, GetMeResponses, GetMessagesData, GetMessagesErrors, GetMessagesResponses, GetModelSourcesData, GetModelSourcesResponses, GetPaperDetailsData, GetPaperDetailsErrors, GetPaperDetailsResponses, GetPdfCollectionsData, GetPdfCollectionsErrors, GetPdfCollectionsResponses, GetPdfContentData, GetPdfContentErrors, GetPdfContentResponses, GetPdfData, GetPdfErrors, GetPdfResponses, GetQuotaData, GetQuotaResponses, GetSummaryData, GetSummaryErrors, GetSummaryResponses, GithubCallbackData, GithubCallbackErrors, GithubCallbackResponses, GithubLoginData, GithubLoginResponses, GoogleCallbackData, GoogleCallbackErrors, GoogleCallbackResponses, GoogleLoginData, GoogleLoginResponses, HealthCheckData, HealthCheckResponses, LinkPdfData, LinkPdfErrors, LinkPdfResponses, ListAnnotationsData, ListAnnotationsErrors, ListAnnotationSetsData, ListAnnotationSetsErrors, ListAnnotationSetsResponses, ListAnnotationsResponses, ListApiKeysData, ListApiKeysResponses, ListAuditEntriesData, ListAuditEntriesErrors, ListAuditEntriesResponses, ListCacheData, ListCacheErrors, ListCacheResponses, ListCollectionsData, ListCollectionsResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListModelsData, ListModelsResponses, ListPapersData, ListPapersErrors, ListPapersResponses, ListPdfsData, ListPdfsErrors, ListPdfsResponses, ListSessionsData, ListSessionsResponses, ListSettingsData, ListSettingsResponses, ListTagsData, ListTagsResponses, ListTierQuotasData, ListTierQuotasResponses, ListUpstreamData, ListUpstreamErrors, ListUpstreamResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LogoutData, LogoutResponses, LookupCitationData, LookupCitationErrors, LookupCitationResponses, LookUpPaperDetailsData, LookUpPaperDetailsErrors, LookUpPaperDetailsResponses, ParaphraseAnnotationData, ParaphraseAnnotationErrors, ParaphraseAnnotationResponses, RecheckApiKeyData, RecheckApiKeyErrors, RecheckApiKeyResponses, RefreshTokenData, RefreshTokenErrors, RefreshTokenResponses, ReindexPdfData, ReindexPdfErrors, ReindexPdfResponses, RemovePdfFromCollectionData, RemovePdfFromCollectionErrors, RemovePdfFromCollectionResponses, RemoveTagFromPdfData, RemoveTagFromPdfErrors, RemoveTagFromPdfResponses, ReorderModelsData, ReorderModelsErrors, ReorderModelsResponses, ResetUserQuotaData, ResetUserQuotaErrors, ResetUserQuotaResponses, SavePaperDetailsData, SavePaperDetailsErrors, SavePaperDetailsResponses, SavePlaceData, SavePlaceErrors, SavePlaceResponses, SemanticSearchData, SemanticSearchErrors, SemanticSearchResponses, SetPaperCollectionsData, SetPaperCollectionsErrors, SetPaperCollectionsResponses, SetupProfileData, SetupProfileErrors, SetupProfileResponses, SignOutData, SignOutResponses, StartFileCopyData, StartFileCopyErrors, StartFileCopyResponses, StopFileCopyData, StopFileCopyResponses, StreamMessageData, StreamMessageErrors, StreamMessageResponses, SwapCollectionPositionsData, SwapCollectionPositionsErrors, SwapCollectionPositionsResponses, SynthesizeCollectionData, SynthesizeCollectionErrors, SynthesizeCollectionResponses, UpdateAnnotationData, UpdateAnnotationErrors, UpdateAnnotationResponses, UpdateAnnotationSetData, UpdateAnnotationSetErrors, UpdateAnnotationSetResponses, UpdateCollectionData, UpdateCollectionErrors, UpdateCollectionResponses, UpdateColorLabelsData, UpdateColorLabelsErrors, UpdateColorLabelsResponses, UpdateLlmPreferencesData, UpdateLlmPreferencesErrors, UpdateLlmPreferencesResponses, UpdateModelData, UpdateModelErrors, UpdateModelResponses, UpdatePdfData, UpdatePdfErrors, UpdatePdfResponses, UpdateProfileData, UpdateProfileErrors, UpdateProfileResponses, UpdateSettingsData, UpdateSettingsErrors, UpdateSettingsResponses, UpdateStorageProviderData, UpdateStorageProviderErrors, UpdateStorageProviderResponses, UpdateSummaryData, UpdateSummaryErrors, UpdateSummaryResponses, UpdateTagData, UpdateTagErrors, UpdateTagResponses, UpdateTierQuotasData, UpdateTierQuotasErrors, UpdateTierQuotasResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadPdfData, UploadPdfErrors, UploadPdfResponses, UsernameAvailableData, UsernameAvailableErrors, UsernameAvailableResponses, ValidateCitationsData, ValidateCitationsErrors, ValidateCitationsResponses } from './types.gen';
+import type { AddHighlightData, AddHighlightErrors, AddHighlightResponses, AddHighlightSetData, AddHighlightSetErrors, AddHighlightSetResponses, AddPaperData, AddPaperErrors, AddPaperFromAddressData, AddPaperFromAddressErrors, AddPaperFromAddressResponses, AddPaperResponses, AddPdfToCollectionData, AddPdfToCollectionErrors, AddPdfToCollectionResponses, AddTagToPdfData, AddTagToPdfErrors, AddTagToPdfResponses, AnalyzePaperData, AnalyzePaperErrors, AnalyzePaperResponses, AutoExtractCitationData, AutoExtractCitationErrors, AutoExtractCitationResponses, BuildCollectionGraphData, BuildCollectionGraphErrors, BuildCollectionGraphResponses, BulkSummarizeCollectionData, BulkSummarizeCollectionErrors, BulkSummarizeCollectionResponses, CancelCacheEntryData, CancelCacheEntryErrors, CancelCacheEntryResponses, ChangeHighlightData, ChangeHighlightErrors, ChangeHighlightResponses, CheckPdfUrlData, CheckPdfUrlErrors, CheckPdfUrlResponses, CreateAnnotationData, CreateAnnotationErrors, CreateAnnotationResponses, CreateAnnotationSetData, CreateAnnotationSetErrors, CreateAnnotationSetResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateCollectionData, CreateCollectionErrors, CreateCollectionResponses, CreateConversationData, CreateConversationErrors, CreateConversationResponses, CreateModelData, CreateModelErrors, CreateModelResponses, CreateOrUpdateCitationData, CreateOrUpdateCitationErrors, CreateOrUpdateCitationResponses, CreateTagData, CreateTagErrors, CreateTagResponses, DashboardFeatureDetailData, DashboardFeatureDetailErrors, DashboardFeatureDetailResponses, DashboardModelDetailData, DashboardModelDetailErrors, DashboardModelDetailResponses, DashboardModelsData, DashboardModelsErrors, DashboardModelsResponses, DashboardOverviewData, DashboardOverviewResponses, DashboardTopUsersData, DashboardTopUsersErrors, DashboardTopUsersResponses, DashboardUsageData, DashboardUsageErrors, DashboardUsageResponses, DashboardUserDetailData, DashboardUserDetailErrors, DashboardUserDetailResponses, DeleteAnnotationData, DeleteAnnotationErrors, DeleteAnnotationResponses, DeleteAnnotationSetData, DeleteAnnotationSetErrors, DeleteAnnotationSetResponses, DeleteApiKeyData, DeleteApiKeyErrors, DeleteApiKeyResponses, DeleteCacheData, DeleteCacheErrors, DeleteCacheResponses, DeleteCollectionData, DeleteCollectionErrors, DeleteCollectionResponses, DeleteConversationData, DeleteConversationErrors, DeleteConversationResponses, DeleteHighlightData, DeleteHighlightErrors, DeleteHighlightResponses, DeleteHighlightSetData, DeleteHighlightSetErrors, DeleteHighlightSetResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeletePapersData, DeletePapersErrors, DeletePapersResponses, DeletePdfData, DeletePdfErrors, DeletePdfResponses, DeleteTagData, DeleteTagErrors, DeleteTagResponses, EndOtherSessionsData, EndOtherSessionsResponses, EndSessionData, EndSessionErrors, EndSessionResponses, ExplainAnnotationData, ExplainAnnotationErrors, ExplainAnnotationResponses, ExportAnnotatedPdfData, ExportAnnotatedPdfErrors, ExportAnnotatedPdfResponses, ExportCitationsData, ExportCitationsErrors, ExportCitationsResponses, ExportCollectionData, ExportCollectionErrors, ExportCollectionResponses, ExportPapersData, ExportPapersErrors, ExportPapersResponses, FetchPaperFileData, FetchPaperFileErrors, FetchPaperFileResponses, FindPassagesData, FindPassagesErrors, FindPassagesResponses, ForgetModelFormatData, ForgetModelFormatErrors, ForgetModelFormatResponses, GenerateCollectionGapsData, GenerateCollectionGapsErrors, GenerateCollectionGapsResponses, GenerateSummaryData, GenerateSummaryErrors, GenerateSummaryResponses, GetCacheEntryData, GetCacheEntryErrors, GetCacheEntryResponses, GetCitationData, GetCitationErrors, GetCitationResponses, GetCollectionComparisonData, GetCollectionComparisonErrors, GetCollectionComparisonResponses, GetCollectionDuplicatesData, GetCollectionDuplicatesErrors, GetCollectionDuplicatesResponses, GetCollectionGraphData, GetCollectionGraphErrors, GetCollectionGraphResponses, GetCollectionInsightData, GetCollectionInsightErrors, GetCollectionInsightResponses, GetCollectionOverviewData, GetCollectionOverviewErrors, GetCollectionOverviewResponses, GetCollectionRecommendationsData, GetCollectionRecommendationsErrors, GetCollectionRecommendationsResponses, GetCollectionSummariesData, GetCollectionSummariesErrors, GetCollectionSummariesResponses, GetColorLabelsData, GetColorLabelsResponses, GetConnectedAccountsData, GetConnectedAccountsResponses, GetFileCopyStatusData, GetFileCopyStatusResponses, GetIndexStatusData, GetIndexStatusErrors, GetIndexStatusResponses, GetLibraryData, GetLibraryResponses, GetLlmPreferencesData, GetLlmPreferencesResponses, GetMeData, GetMeResponses, GetMessagesData, GetMessagesErrors, GetMessagesResponses, GetModelSourcesData, GetModelSourcesResponses, GetPaperData, GetPaperDetailsData, GetPaperDetailsErrors, GetPaperDetailsResponses, GetPaperErrors, GetPaperResponses, GetPdfCollectionsData, GetPdfCollectionsErrors, GetPdfCollectionsResponses, GetPdfContentData, GetPdfContentErrors, GetPdfContentResponses, GetPdfData, GetPdfErrors, GetPdfResponses, GetQuotaData, GetQuotaResponses, GetSummaryData, GetSummaryErrors, GetSummaryResponses, GithubCallbackData, GithubCallbackErrors, GithubCallbackResponses, GithubLoginData, GithubLoginResponses, GoogleCallbackData, GoogleCallbackErrors, GoogleCallbackResponses, GoogleLoginData, GoogleLoginResponses, HealthCheckData, HealthCheckResponses, LinkPdfData, LinkPdfErrors, LinkPdfResponses, ListAnnotationsData, ListAnnotationsErrors, ListAnnotationSetsData, ListAnnotationSetsErrors, ListAnnotationSetsResponses, ListAnnotationsResponses, ListApiKeysData, ListApiKeysResponses, ListAuditEntriesData, ListAuditEntriesErrors, ListAuditEntriesResponses, ListCacheData, ListCacheErrors, ListCacheResponses, ListCollectionsData, ListCollectionsResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListHighlightsData, ListHighlightsErrors, ListHighlightsResponses, ListModelsData, ListModelsResponses, ListPapersData, ListPapersErrors, ListPapersResponses, ListPdfsData, ListPdfsErrors, ListPdfsResponses, ListSectionsData, ListSectionsErrors, ListSectionsResponses, ListSessionsData, ListSessionsResponses, ListSettingsData, ListSettingsResponses, ListTagsData, ListTagsResponses, ListTierQuotasData, ListTierQuotasResponses, ListUpstreamData, ListUpstreamErrors, ListUpstreamResponses, ListUsersData, ListUsersErrors, ListUsersResponses, LogoutData, LogoutResponses, LookupCitationData, LookupCitationErrors, LookupCitationResponses, LookUpPaperDetailsData, LookUpPaperDetailsErrors, LookUpPaperDetailsResponses, ParaphraseAnnotationData, ParaphraseAnnotationErrors, ParaphraseAnnotationResponses, RecheckApiKeyData, RecheckApiKeyErrors, RecheckApiKeyResponses, RefreshTokenData, RefreshTokenErrors, RefreshTokenResponses, ReindexPdfData, ReindexPdfErrors, ReindexPdfResponses, RemovePdfFromCollectionData, RemovePdfFromCollectionErrors, RemovePdfFromCollectionResponses, RemoveTagFromPdfData, RemoveTagFromPdfErrors, RemoveTagFromPdfResponses, RenameHighlightColorData, RenameHighlightColorErrors, RenameHighlightColorResponses, RenameHighlightSetData, RenameHighlightSetErrors, RenameHighlightSetResponses, ReorderModelsData, ReorderModelsErrors, ReorderModelsResponses, ResetUserQuotaData, ResetUserQuotaErrors, ResetUserQuotaResponses, SaveHighlightPlacesData, SaveHighlightPlacesErrors, SaveHighlightPlacesResponses, SavePaperDetailsData, SavePaperDetailsErrors, SavePaperDetailsResponses, SavePlaceData, SavePlaceErrors, SavePlaceResponses, SemanticSearchData, SemanticSearchErrors, SemanticSearchResponses, SetPaperCollectionsData, SetPaperCollectionsErrors, SetPaperCollectionsResponses, SetupProfileData, SetupProfileErrors, SetupProfileResponses, SignOutData, SignOutResponses, StartFileCopyData, StartFileCopyErrors, StartFileCopyResponses, StopFileCopyData, StopFileCopyResponses, StreamMessageData, StreamMessageErrors, StreamMessageResponses, SwapCollectionPositionsData, SwapCollectionPositionsErrors, SwapCollectionPositionsResponses, SynthesizeCollectionData, SynthesizeCollectionErrors, SynthesizeCollectionResponses, UpdateAnnotationData, UpdateAnnotationErrors, UpdateAnnotationResponses, UpdateAnnotationSetData, UpdateAnnotationSetErrors, UpdateAnnotationSetResponses, UpdateCollectionData, UpdateCollectionErrors, UpdateCollectionResponses, UpdateColorLabelsData, UpdateColorLabelsErrors, UpdateColorLabelsResponses, UpdateLlmPreferencesData, UpdateLlmPreferencesErrors, UpdateLlmPreferencesResponses, UpdateModelData, UpdateModelErrors, UpdateModelResponses, UpdatePdfData, UpdatePdfErrors, UpdatePdfResponses, UpdateProfileData, UpdateProfileErrors, UpdateProfileResponses, UpdateSettingsData, UpdateSettingsErrors, UpdateSettingsResponses, UpdateStorageProviderData, UpdateStorageProviderErrors, UpdateStorageProviderResponses, UpdateSummaryData, UpdateSummaryErrors, UpdateSummaryResponses, UpdateTagData, UpdateTagErrors, UpdateTagResponses, UpdateTierQuotasData, UpdateTierQuotasErrors, UpdateTierQuotasResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UploadPdfData, UploadPdfErrors, UploadPdfResponses, UsernameAvailableData, UsernameAvailableErrors, UsernameAvailableResponses, ValidateCitationsData, ValidateCitationsErrors, ValidateCitationsResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -199,6 +199,19 @@ export const addPaper = <ThrowOnError extends boolean = false>(options: Options<
 });
 
 /**
+ * Get Paper
+ */
+export const getPaper = <ThrowOnError extends boolean = false>(options: Options<GetPaperData, ThrowOnError>): RequestResult<GetPaperResponses, GetPaperErrors, ThrowOnError> => (options.client ?? client).get<GetPaperResponses, GetPaperErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/papers/{paper_id}',
+    ...options
+});
+
+/**
  * Find Passages
  *
  * Passages inside papers that say this, or something like it.
@@ -230,6 +243,21 @@ export const addPaperFromAddress = <ThrowOnError extends boolean = false>(option
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Fetch Paper File
+ *
+ * Get a copy of a paper that so far is only a link.
+ */
+export const fetchPaperFile = <ThrowOnError extends boolean = false>(options: Options<FetchPaperFileData, ThrowOnError>): RequestResult<FetchPaperFileResponses, FetchPaperFileErrors, ThrowOnError> => (options.client ?? client).post<FetchPaperFileResponses, FetchPaperFileErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/papers/{paper_id}/file',
+    ...options
 });
 
 /**
@@ -352,6 +380,168 @@ export const exportPapers = <ThrowOnError extends boolean = false>(options: Opti
             type: 'apiKey'
         }],
     url: '/v2/papers/bibtex',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List Sections
+ *
+ * The paper's headings, for PDFs that have no outline of their own.
+ */
+export const listSections = <ThrowOnError extends boolean = false>(options: Options<ListSectionsData, ThrowOnError>): RequestResult<ListSectionsResponses, ListSectionsErrors, ThrowOnError> => (options.client ?? client).get<ListSectionsResponses, ListSectionsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/papers/{paper_id}/sections',
+    ...options
+});
+
+/**
+ * List Highlights
+ */
+export const listHighlights = <ThrowOnError extends boolean = false>(options: Options<ListHighlightsData, ThrowOnError>): RequestResult<ListHighlightsResponses, ListHighlightsErrors, ThrowOnError> => (options.client ?? client).get<ListHighlightsResponses, ListHighlightsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/papers/{paper_id}/highlights',
+    ...options
+});
+
+/**
+ * Add Highlight
+ */
+export const addHighlight = <ThrowOnError extends boolean = false>(options: Options<AddHighlightData, ThrowOnError>): RequestResult<AddHighlightResponses, AddHighlightErrors, ThrowOnError> => (options.client ?? client).post<AddHighlightResponses, AddHighlightErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/papers/{paper_id}/highlights',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Save Highlight Places
+ *
+ * Save where on the page automatic highlights are.
+ */
+export const saveHighlightPlaces = <ThrowOnError extends boolean = false>(options: Options<SaveHighlightPlacesData, ThrowOnError>): RequestResult<SaveHighlightPlacesResponses, SaveHighlightPlacesErrors, ThrowOnError> => (options.client ?? client).post<SaveHighlightPlacesResponses, SaveHighlightPlacesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/papers/{paper_id}/highlights/places',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete Highlight
+ */
+export const deleteHighlight = <ThrowOnError extends boolean = false>(options: Options<DeleteHighlightData, ThrowOnError>): RequestResult<DeleteHighlightResponses, DeleteHighlightErrors, ThrowOnError> => (options.client ?? client).delete<DeleteHighlightResponses, DeleteHighlightErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/highlights/{highlight_id}',
+    ...options
+});
+
+/**
+ * Change Highlight
+ */
+export const changeHighlight = <ThrowOnError extends boolean = false>(options: Options<ChangeHighlightData, ThrowOnError>): RequestResult<ChangeHighlightResponses, ChangeHighlightErrors, ThrowOnError> => (options.client ?? client).patch<ChangeHighlightResponses, ChangeHighlightErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/highlights/{highlight_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Add Highlight Set
+ */
+export const addHighlightSet = <ThrowOnError extends boolean = false>(options: Options<AddHighlightSetData, ThrowOnError>): RequestResult<AddHighlightSetResponses, AddHighlightSetErrors, ThrowOnError> => (options.client ?? client).post<AddHighlightSetResponses, AddHighlightSetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/papers/{paper_id}/highlight-sets',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete Highlight Set
+ *
+ * Delete a set with all its highlights.
+ */
+export const deleteHighlightSet = <ThrowOnError extends boolean = false>(options: Options<DeleteHighlightSetData, ThrowOnError>): RequestResult<DeleteHighlightSetResponses, DeleteHighlightSetErrors, ThrowOnError> => (options.client ?? client).delete<DeleteHighlightSetResponses, DeleteHighlightSetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/highlight-sets/{set_id}',
+    ...options
+});
+
+/**
+ * Rename Highlight Set
+ */
+export const renameHighlightSet = <ThrowOnError extends boolean = false>(options: Options<RenameHighlightSetData, ThrowOnError>): RequestResult<RenameHighlightSetResponses, RenameHighlightSetErrors, ThrowOnError> => (options.client ?? client).patch<RenameHighlightSetResponses, RenameHighlightSetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/highlight-sets/{set_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Rename Highlight Color
+ *
+ * Give a colour another name, in all papers.
+ */
+export const renameHighlightColor = <ThrowOnError extends boolean = false>(options: Options<RenameHighlightColorData, ThrowOnError>): RequestResult<RenameHighlightColorResponses, RenameHighlightColorErrors, ThrowOnError> => (options.client ?? client).put<RenameHighlightColorResponses, RenameHighlightColorErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }, {
+            in: 'cookie',
+            name: '__Host-session',
+            type: 'apiKey'
+        }],
+    url: '/v2/highlight-colors/{color}',
     ...options,
     headers: {
         'Content-Type': 'application/json',

@@ -106,7 +106,7 @@ class User(Base):
     profile_completed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    color_labels: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    color_labels: Mapped[Optional[dict[str, str]]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
