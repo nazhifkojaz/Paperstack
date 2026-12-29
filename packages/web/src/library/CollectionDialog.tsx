@@ -1,5 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type CollectionInfo, createCollection, deleteCollection, updateCollection } from 'api-client'
+import {
+  type CollectionInfo,
+  createCollection,
+  deleteCollection,
+  orderCollections,
+  updateCollection,
+} from 'api-client'
 import { type SubmitEvent, useId, useState } from 'react'
 import { ask, messageOf } from '@/api'
 import { asTree, withInner } from '@/library/collections'
@@ -20,12 +26,30 @@ export function CollectionDialog({ collection, onClose }: Props) {
   const [name, setName] = useState(collection?.name ?? '')
   const [parent, setParent] = useState(collection?.parent_id ?? '')
   const parentId = useId()
+  const placeId = useId()
+
+  /** What else is in there, in the order of the menu. */
+  const besides = (parent: string) =>
+    asTree(all).filter(
+      (other) => (other.parent_id ?? '') === parent && other.id !== collection?.id,
+    )
+  // The one that it comes after, or nothing for the first place.
+  const [after, setAfter] = useState(() => {
+    const row = asTree(all).filter((other) => other.parent_id === collection?.parent_id)
+    return row[row.findIndex(({ id }) => id === collection?.id) - 1]?.id ?? ''
+  })
+  const [placeBefore] = useState({ parent, after })
 
   const save = useMutation({
     mutationFn: async () => {
       const body = { name: name.trim(), parent_id: parent || null }
       if (collection) {
         await ask(updateCollection({ path: { collection_id: collection.id }, body }))
+        if (parent !== placeBefore.parent || after !== placeBefore.after) {
+          const ids = besides(parent).map(({ id }) => id)
+          ids.splice(ids.indexOf(after) + 1, 0, collection.id)
+          await ask(orderCollections({ body: { collection_ids: ids } }))
+        }
       } else {
         await ask(createCollection({ body: { ...body, position: all.length } }))
       }
@@ -63,13 +87,36 @@ export function CollectionDialog({ collection, onClose }: Props) {
             <select
               id={parentId}
               value={parent}
-              onChange={(event) => setParent(event.target.value)}
+              onChange={(event) => {
+                setParent(event.target.value)
+                setAfter(besides(event.target.value).at(-1)?.id ?? '')
+              }}
               className="h-11 border-b border-soft bg-stock"
             >
               <option value="">No other collection</option>
               {places.map(({ id, name, depth }) => (
                 <option key={id} value={id}>
                   {'\u2003'.repeat(depth) + name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {collection && besides(parent).length > 0 && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor={placeId} className="font-medium">
+              Place
+            </label>
+            <select
+              id={placeId}
+              value={after}
+              onChange={(event) => setAfter(event.target.value)}
+              className="h-11 border-b border-soft bg-stock"
+            >
+              <option value="">First</option>
+              {besides(parent).map(({ id, name }) => (
+                <option key={id} value={id}>
+                  After {name}
                 </option>
               ))}
             </select>
@@ -113,7 +160,9 @@ export function DeleteCollectionDialog({ collection, onClose, onDeleted }: Delet
     <Dialog title={`Delete “${collection.name}”?`} onClose={onClose}>
       <p>
         Its papers stay in your library. Its chats and insights are deleted
-        {inner > 0 && `, and so ${inner === 1 ? 'is the collection' : `are the ${inner} collections`} inside it`}.
+        {inner > 0 &&
+          `, and so ${inner === 1 ? 'is the collection' : `are the ${inner} collections`} inside it`}
+        .
       </p>
       {remove.isError && <Problem>{messageOf(remove.error)}</Problem>}
       <DialogButtons>

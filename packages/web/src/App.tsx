@@ -3,6 +3,7 @@ import { type RouterHistory, RouterProvider } from '@tanstack/react-router'
 import { useState } from 'react'
 import { createQueryClient, isSignedOut, meQuery } from '@/queries'
 import { createAppRouter } from '@/router'
+import { readLoginSearch } from '@/sign-in/search'
 
 /** The whole app. Tests pass their own history to start on another page. */
 export function App({ history }: { history?: RouterHistory }) {
@@ -17,7 +18,9 @@ export function App({ history }: { history?: RouterHistory }) {
       } catch (error) {
         if (!isSignedOut(error)) return
         queryClient.clear()
-        await router.navigate({ to: '/login' })
+        const { href, pathname } = router.state.location
+        if (pathname === '/login') return
+        await router.navigate({ to: '/login', search: readLoginSearch({ next: href }) })
       }
     }
   })

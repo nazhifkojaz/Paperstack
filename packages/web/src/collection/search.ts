@@ -22,3 +22,17 @@ export function readCollectionSearch(search: Record<string, unknown>): Collectio
     ...(typeof search.paper === 'string' && ID.test(search.paper) && { paper: search.paper }),
   }
 }
+
+const OLD_TABS: Record<string, CollectionSearch['tab']> = {
+  compare: 'compare',
+  timeline: 'map',
+  graph: 'map',
+  insights: 'insights',
+  discover: 'insights',
+}
+
+/** The same for an address of the first version, which had more tabs. */
+export function readOldTab({ tab }: Record<string, unknown>): Pick<CollectionSearch, 'tab'> {
+  const now = typeof tab === 'string' ? OLD_TABS[tab] : undefined
+  return now ? { tab: now } : {}
+}

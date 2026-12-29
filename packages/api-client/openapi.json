@@ -513,6 +513,48 @@
         ]
       }
     },
+    "/v2/library/order": {
+      "put": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Order Collections",
+        "operationId": "order_collections",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/v2/papers": {
       "get": {
         "tags": [
@@ -10237,6 +10279,26 @@
           "is_stale"
         ],
         "title": "CollectionInsightResponse"
+      },
+      "CollectionOrder": {
+        "properties": {
+          "collection_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Collection Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collection_ids"
+        ],
+        "title": "CollectionOrder",
+        "description": "Collections that are in the same place, in the order to show them."
       },
       "CollectionPositionSwap": {
         "properties": {

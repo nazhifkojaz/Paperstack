@@ -355,6 +355,43 @@ test('corrects the details of a paper', async () => {
   })
 })
 
+test('changes the order of collections', async () => {
+  const user = userEvent.setup()
+  const [A, B, C] = ['a', 'b', 'c'].map((letter) => RAG.replaceAll('1', letter))
+  const row = [A, B, C].map((id, index) => ({
+    id: id ?? '',
+    name: 'ABC'.charAt(index),
+    parent_id: null,
+    papers: 0,
+  }))
+  const app = openApp(`/collections/${B}`, {
+    'GET /v2/library': library({ collections: row }),
+    [`GET /v2/collections/${B}`]: { id: B, name: 'B', papers: [] },
+    [`PATCH /v1/collections/${B}`]: {},
+    'PUT /v2/library/order': undefined,
+  })
+  await user.click(await screen.findByRole('button', { name: 'Change' }))
+  const place = screen.getByLabelText('Place')
+  expect(place).toHaveDisplayValue('After A')
+  await user.selectOptions(place, 'After C')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await user.click(screen.getByRole('button', { name: 'Change' }))
+  await user.selectOptions(screen.getByLabelText('Place'), 'First')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(app.callsTo('PUT /v2/library/order')).toHaveLength(2))
+  const sent = app.callsTo('PUT /v2/library/order').map(({ body }) => body)
+  expect(sent).toEqual([{ collection_ids: [A, C, B] }, { collection_ids: [B, A, C] }])
+
+  // Another name alone doesn't touch the order.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await user.click(screen.getByRole('button', { name: 'Change' }))
+  await user.type(screen.getByLabelText('Name'), '!')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(app.callsTo('PUT /v2/library/order')).toHaveLength(2)
+})
+
 test('makes, moves and deletes collections', async () => {
   const user = userEvent.setup()
   const app = openApp('/', {

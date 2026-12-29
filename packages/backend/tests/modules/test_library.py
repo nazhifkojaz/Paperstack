@@ -15,6 +15,7 @@ from app.db.models import (
     Annotation,
     AnnotationSet,
     Citation,
+    Collection,
     CollectionInsight,
     Pdf,
     PdfSummary,
@@ -153,6 +154,24 @@ async def test_a_card_has_everything_it_shows(browser, paper, collection, db_ses
     (card,) = (await browser.get("/v2/papers")).json()["papers"]
     assert (card["about"], card["summary"]) == ("Ours.", "ready")
     assert (card["authors"], card["key"]) == (["Lovelace"], "lovelace2020")
+
+
+async def test_the_order_of_collections(browser, db_session, test_user, test_user_2):
+    made = []
+    for owner, name in ((test_user, "A"), (test_user, "B"), (test_user_2, "Theirs")):
+        # The first site left many of them at the same position.
+        made.append(Collection(user_id=owner.id, name=name, position=0))
+    db_session.add_all(made)
+    await db_session.commit()
+    a, b, theirs = (str(collection.id) for collection in made)
+
+    order = {"collection_ids": [b, theirs, str(uuid.uuid4()), a]}
+    assert (await browser.put("/v2/library/order", json=order)).status_code == 204
+
+    shown = (await browser.get("/v2/library")).json()["collections"]
+    assert [collection["name"] for collection in shown] == ["B", "A"]
+    await db_session.refresh(made[2])
+    assert made[2].position == 0
 
 
 async def test_a_card_says_how_far_indexing_is(browser, paper, db_session):
