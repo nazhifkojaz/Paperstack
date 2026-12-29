@@ -103,6 +103,26 @@ async def fetch_works_by_dois(dois: list[str]) -> dict[str, OpenAlexWork]:
     return {normalize_doi(work.doi): work for work in works if work.doi}
 
 
+async def find_open_pdfs(doi: str) -> list[str]:
+    """Addresses where a paper can be read for free, the best one first."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                f"{_BASE_URL}/works/doi:{normalize_doi(doi)}",
+                params={
+                    "mailto": settings.OPENALEX_MAILTO,
+                    "select": "best_oa_location,locations",
+                },
+            )
+            response.raise_for_status()
+            work = response.json()
+    except (httpx.HTTPError, ValueError):
+        return []
+    places = [work.get("best_oa_location"), *(work.get("locations") or [])]
+    urls = [place["pdf_url"] for place in places if place and place.get("pdf_url")]
+    return list(dict.fromkeys(urls))[:4]
+
+
 async def fetch_works_batch(openalex_ids: list[str]) -> list[OpenAlexWork]:
     """Resolve up to 50 OpenAlex ids to display metadata in one request."""
     if not openalex_ids:

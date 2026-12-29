@@ -9,6 +9,7 @@ export interface Pdf {
     source_url?: string | null;
     github_sha?: string | null;
     drive_file_id?: string | null;
+    has_file?: boolean;
     file_size?: number;
     page_count?: number;
     doi?: string;

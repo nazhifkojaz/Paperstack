@@ -362,12 +362,20 @@ class Pdf(Base):
     source_url: Mapped[Optional[str]] = mapped_column(String(2048))
     doi: Mapped[Optional[str]] = mapped_column(String(255))
     isbn: Mapped[Optional[str]] = mapped_column(String(20))
+    # The page someone was last on, in the new app's reader.
+    last_page: Mapped[Optional[int]] = mapped_column(Integer)
+    last_read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()")
     )
+
+    @property
+    def has_file(self) -> bool:
+        """Whether we can read its file. False for a linked paper."""
+        return bool(self.storage_key or self.github_sha or self.drive_file_id)
 
 
 class AnnotationSet(Base):
@@ -377,7 +385,7 @@ class AnnotationSet(Base):
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
     pdf_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("pdfs.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("pdfs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
@@ -402,7 +410,7 @@ class Annotation(Base):
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
     set_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("annotation_sets.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("annotation_sets.id", ondelete="CASCADE"), nullable=False, index=True
     )
     page_number: Mapped[int] = mapped_column(Integer, nullable=False)
     type: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -447,7 +455,7 @@ class PdfCollection(Base):
         ForeignKey("pdfs.id", ondelete="CASCADE"), primary_key=True
     )
     collection_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("collections.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("collections.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     added_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")

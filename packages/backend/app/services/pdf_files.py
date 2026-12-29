@@ -37,7 +37,7 @@ class FileChangedError(Exception):
 
 
 def has_file(pdf: Pdf) -> bool:
-    return bool(pdf.storage_key or pdf.github_sha or pdf.drive_file_id)
+    return pdf.has_file
 
 
 def version(pdf: Pdf) -> str:

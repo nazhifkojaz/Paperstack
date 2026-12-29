@@ -11,6 +11,7 @@ from app.api import deps
 from app.core.config import settings
 from app.core.http_client import HTTPClientState
 from app.modules.auth import router as sign_in_router
+from app.modules.library import router as library_router
 from app.modules.files import FileMissingError, FileStorageError
 from app.services.runtime import runtime
 from app.middleware.security import SecurityHeadersMiddleware
@@ -114,6 +115,12 @@ setup_required = [Depends(deps.require_profile_completed)]
 
 app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth")
 app.include_router(sign_in_router, prefix="/v2/auth", tags=["sign-in"])
+app.include_router(
+    library_router,
+    prefix="/v2",
+    tags=["library"],
+    dependencies=[Depends(deps.require_profile_completed)],
+)
 app.include_router(
     pdfs.router,
     prefix=f"{settings.API_V1_STR}/pdfs",

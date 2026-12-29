@@ -5,6 +5,17 @@ export type ClientOptions = {
 };
 
 /**
+ * AddedPaper
+ */
+export type AddedPaper = {
+    paper: Paper;
+    /**
+     * Is New
+     */
+    is_new: boolean;
+};
+
+/**
  * AdminAuditEntry
  */
 export type AdminAuditEntry = {
@@ -743,6 +754,30 @@ export type AutoHighlightResponse = {
 };
 
 /**
+ * Bibtex
+ */
+export type Bibtex = {
+    /**
+     * Bibtex
+     */
+    bibtex: string;
+};
+
+/**
+ * Body_add_paper
+ */
+export type BodyAddPaper = {
+    /**
+     * File
+     */
+    file: Blob | File;
+    /**
+     * Collection Id
+     */
+    collection_id?: string | null;
+};
+
+/**
  * Body_upload_pdf
  */
 export type BodyUploadPdf = {
@@ -807,6 +842,16 @@ export type BulkSummarizeResponse = {
      * Total Papers
      */
     total_papers: number;
+};
+
+/**
+ * ChosenPapers
+ */
+export type ChosenPapers = {
+    /**
+     * Paper Ids
+     */
+    paper_ids: Array<string>;
 };
 
 /**
@@ -898,6 +943,24 @@ export type CitationUpdate = {
 };
 
 /**
+ * CollectionChange
+ */
+export type CollectionChange = {
+    /**
+     * Paper Ids
+     */
+    paper_ids: Array<string>;
+    /**
+     * Add To
+     */
+    add_to?: Array<string>;
+    /**
+     * Remove From
+     */
+    remove_from?: Array<string>;
+};
+
+/**
  * CollectionCreate
  */
 export type CollectionCreate = {
@@ -913,6 +976,28 @@ export type CollectionCreate = {
      * Position
      */
     position?: number;
+};
+
+/**
+ * CollectionInfo
+ */
+export type CollectionInfo = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Parent Id
+     */
+    parent_id: string | null;
+    /**
+     * Papers
+     */
+    papers: number;
 };
 
 /**
@@ -1771,6 +1856,30 @@ export type DashboardUserDetailResponse = {
 export type DaysWindow = 7 | 30 | 90;
 
 /**
+ * DeletedPapers
+ */
+export type DeletedPapers = {
+    /**
+     * Deleted
+     */
+    deleted: number;
+    /**
+     * Failed
+     */
+    failed: number;
+};
+
+/**
+ * Doi
+ */
+export type Doi = {
+    /**
+     * Doi
+     */
+    doi: string;
+};
+
+/**
  * ExplainRequest
  */
 export type ExplainRequest = {
@@ -1865,6 +1974,20 @@ export type HttpValidationError = {
 };
 
 /**
+ * Highlights
+ */
+export type Highlights = {
+    /**
+     * Color
+     */
+    color: string;
+    /**
+     * Count
+     */
+    count: number;
+};
+
+/**
  * LLMPreferencesResponse
  */
 export type LlmPreferencesResponse = {
@@ -1880,6 +2003,28 @@ export type LlmPreferencesResponse = {
 export type LlmPreferencesUpdate = {
     conversation?: ModelChoice | null;
     analysis?: ModelChoice | null;
+};
+
+/**
+ * Library
+ */
+export type Library = {
+    /**
+     * Papers
+     */
+    papers: number;
+    /**
+     * Reading
+     */
+    reading: number;
+    /**
+     * Unfiled
+     */
+    unfiled: number;
+    /**
+     * Collections
+     */
+    collections: Array<CollectionInfo>;
 };
 
 /**
@@ -2009,6 +2154,134 @@ export type ModelSourcesResponse = {
 };
 
 /**
+ * Paper
+ */
+export type Paper = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Key
+     */
+    key: string | null;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Authors
+     */
+    authors: Array<string>;
+    /**
+     * Author Count
+     */
+    author_count: number;
+    /**
+     * Year
+     */
+    year: number | null;
+    /**
+     * Doi
+     */
+    doi: string | null;
+    /**
+     * About
+     */
+    about: string | null;
+    /**
+     * Summary
+     */
+    summary: 'none' | 'writing' | 'ready' | 'failed';
+    /**
+     * State
+     */
+    state: 'working' | 'ready' | 'failed' | 'none';
+    /**
+     * Problem
+     */
+    problem: 'no_text' | 'other' | null;
+    /**
+     * Source Url
+     */
+    source_url: string | null;
+    /**
+     * Has File
+     */
+    has_file: boolean;
+    /**
+     * Pages
+     */
+    pages: number | null;
+    /**
+     * Last Page
+     */
+    last_page: number | null;
+    /**
+     * Highlights
+     */
+    highlights: Array<Highlights>;
+    /**
+     * Collections
+     */
+    collections: Array<string>;
+    /**
+     * Added At
+     */
+    added_at: string;
+};
+
+/**
+ * PaperAddress
+ */
+export type PaperAddress = {
+    /**
+     * Address
+     */
+    address: string;
+    /**
+     * Collection Id
+     */
+    collection_id?: string | null;
+};
+
+/**
+ * PaperDetails
+ */
+export type PaperDetails = {
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Authors
+     */
+    authors?: string | null;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Doi
+     */
+    doi?: string | null;
+};
+
+/**
+ * PaperPage
+ */
+export type PaperPage = {
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Papers
+     */
+    papers: Array<Paper>;
+};
+
+/**
  * ParaphraseRequest
  */
 export type ParaphraseRequest = {
@@ -2056,6 +2329,32 @@ export type ParaphraseResponse = {
      * Credits Remaining
      */
     credits_remaining: number;
+};
+
+/**
+ * Passage
+ */
+export type Passage = {
+    /**
+     * Paper Id
+     */
+    paper_id: string;
+    /**
+     * Key
+     */
+    key: string | null;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Parts
+     */
+    parts: Array<TextPart>;
 };
 
 /**
@@ -2146,6 +2445,10 @@ export type PdfResponse = {
      * Drive File Id
      */
     drive_file_id?: string | null;
+    /**
+     * Has File
+     */
+    has_file?: boolean;
     /**
      * File Size
      */
@@ -2334,6 +2637,16 @@ export type PdfUrlCheckResponse = {
      * Suggestions
      */
     suggestions?: Array<string> | null;
+};
+
+/**
+ * Place
+ */
+export type Place = {
+    /**
+     * Page
+     */
+    page: number;
 };
 
 /**
@@ -2631,6 +2944,20 @@ export type TagUpdate = {
      * Color
      */
     color?: string | null;
+};
+
+/**
+ * TextPart
+ */
+export type TextPart = {
+    /**
+     * Text
+     */
+    text: string;
+    /**
+     * Match
+     */
+    match: boolean;
 };
 
 /**
@@ -3093,6 +3420,357 @@ export type EndSessionResponses = {
 };
 
 export type EndSessionResponse = EndSessionResponses[keyof EndSessionResponses];
+
+export type GetLibraryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v2/library';
+};
+
+export type GetLibraryResponses = {
+    /**
+     * Successful Response
+     */
+    200: Library;
+};
+
+export type GetLibraryResponse = GetLibraryResponses[keyof GetLibraryResponses];
+
+export type ListPapersData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Show
+         */
+        show?: 'all' | 'reading' | 'unread' | 'highlighted' | 'attention' | 'unfiled';
+        /**
+         * Collection Id
+         */
+        collection_id?: string | null;
+        /**
+         * Q
+         */
+        q?: string;
+        /**
+         * Sort
+         */
+        sort?: 'added' | 'read' | 'year' | 'title';
+        /**
+         * Reverse
+         */
+        reverse?: boolean;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/v2/papers';
+};
+
+export type ListPapersErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListPapersError = ListPapersErrors[keyof ListPapersErrors];
+
+export type ListPapersResponses = {
+    /**
+     * Successful Response
+     */
+    200: PaperPage;
+};
+
+export type ListPapersResponse = ListPapersResponses[keyof ListPapersResponses];
+
+export type AddPaperData = {
+    body: BodyAddPaper;
+    path?: never;
+    query?: never;
+    url: '/v2/papers';
+};
+
+export type AddPaperErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddPaperError = AddPaperErrors[keyof AddPaperErrors];
+
+export type AddPaperResponses = {
+    /**
+     * Successful Response
+     */
+    200: AddedPaper;
+};
+
+export type AddPaperResponse = AddPaperResponses[keyof AddPaperResponses];
+
+export type FindPassagesData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Q
+         */
+        q: string;
+        /**
+         * Collection Id
+         */
+        collection_id?: string | null;
+    };
+    url: '/v2/passages';
+};
+
+export type FindPassagesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type FindPassagesError = FindPassagesErrors[keyof FindPassagesErrors];
+
+export type FindPassagesResponses = {
+    /**
+     * Response Find Passages
+     *
+     * Successful Response
+     */
+    200: Array<Passage>;
+};
+
+export type FindPassagesResponse = FindPassagesResponses[keyof FindPassagesResponses];
+
+export type AddPaperFromAddressData = {
+    body: PaperAddress;
+    path?: never;
+    query?: never;
+    url: '/v2/papers/from-address';
+};
+
+export type AddPaperFromAddressErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddPaperFromAddressError = AddPaperFromAddressErrors[keyof AddPaperFromAddressErrors];
+
+export type AddPaperFromAddressResponses = {
+    /**
+     * Successful Response
+     */
+    200: AddedPaper;
+};
+
+export type AddPaperFromAddressResponse = AddPaperFromAddressResponses[keyof AddPaperFromAddressResponses];
+
+export type GetPaperDetailsData = {
+    body?: never;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/details';
+};
+
+export type GetPaperDetailsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetPaperDetailsError = GetPaperDetailsErrors[keyof GetPaperDetailsErrors];
+
+export type GetPaperDetailsResponses = {
+    /**
+     * Successful Response
+     */
+    200: PaperDetails;
+};
+
+export type GetPaperDetailsResponse = GetPaperDetailsResponses[keyof GetPaperDetailsResponses];
+
+export type SavePaperDetailsData = {
+    body: PaperDetails;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/details';
+};
+
+export type SavePaperDetailsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SavePaperDetailsError = SavePaperDetailsErrors[keyof SavePaperDetailsErrors];
+
+export type SavePaperDetailsResponses = {
+    /**
+     * Successful Response
+     */
+    200: PaperDetails;
+};
+
+export type SavePaperDetailsResponse = SavePaperDetailsResponses[keyof SavePaperDetailsResponses];
+
+export type LookUpPaperDetailsData = {
+    body: Doi;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/details/look-up';
+};
+
+export type LookUpPaperDetailsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type LookUpPaperDetailsError = LookUpPaperDetailsErrors[keyof LookUpPaperDetailsErrors];
+
+export type LookUpPaperDetailsResponses = {
+    /**
+     * Successful Response
+     */
+    200: PaperDetails;
+};
+
+export type LookUpPaperDetailsResponse = LookUpPaperDetailsResponses[keyof LookUpPaperDetailsResponses];
+
+export type SavePlaceData = {
+    body: Place;
+    path: {
+        /**
+         * Paper Id
+         */
+        paper_id: string;
+    };
+    query?: never;
+    url: '/v2/papers/{paper_id}/place';
+};
+
+export type SavePlaceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SavePlaceError = SavePlaceErrors[keyof SavePlaceErrors];
+
+export type SavePlaceResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type SavePlaceResponse = SavePlaceResponses[keyof SavePlaceResponses];
+
+export type SetPaperCollectionsData = {
+    body: CollectionChange;
+    path?: never;
+    query?: never;
+    url: '/v2/papers/collections';
+};
+
+export type SetPaperCollectionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetPaperCollectionsError = SetPaperCollectionsErrors[keyof SetPaperCollectionsErrors];
+
+export type SetPaperCollectionsResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type SetPaperCollectionsResponse = SetPaperCollectionsResponses[keyof SetPaperCollectionsResponses];
+
+export type DeletePapersData = {
+    body: ChosenPapers;
+    path?: never;
+    query?: never;
+    url: '/v2/papers/delete';
+};
+
+export type DeletePapersErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeletePapersError = DeletePapersErrors[keyof DeletePapersErrors];
+
+export type DeletePapersResponses = {
+    /**
+     * Successful Response
+     */
+    200: DeletedPapers;
+};
+
+export type DeletePapersResponse = DeletePapersResponses[keyof DeletePapersResponses];
+
+export type ExportPapersData = {
+    body: ChosenPapers;
+    path?: never;
+    query?: never;
+    url: '/v2/papers/bibtex';
+};
+
+export type ExportPapersErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ExportPapersError = ExportPapersErrors[keyof ExportPapersErrors];
+
+export type ExportPapersResponses = {
+    /**
+     * Successful Response
+     */
+    200: Bibtex;
+};
+
+export type ExportPapersResponse = ExportPapersResponses[keyof ExportPapersResponses];
 
 export type UploadPdfData = {
     body: BodyUploadPdf;

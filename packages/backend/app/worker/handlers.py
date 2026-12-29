@@ -22,6 +22,7 @@ from app.modules.jobs import (
     JobPayload,
     SummarizePdf,
 )
+from app.modules.library import find_details
 from app.services.auto_highlight_service import run_auto_highlight_job
 from app.services.file_copy_service import run_copy_job
 from app.services.graph_service import run_graph_build
@@ -36,6 +37,7 @@ RETRY_DELAY = timedelta(seconds=30)
 
 def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
     async def index_pdf(job: IndexPdf) -> None:
+        await find_details(job.pdf_id, job.user_id)
         await run_indexing(job.pdf_id, job.user_id)
 
     async def summarize_pdf(job: SummarizePdf) -> None:

@@ -47,6 +47,7 @@ class PdfResponse(PdfBase):
     source_url: Optional[str] = None
     github_sha: Optional[str] = None
     drive_file_id: Optional[str] = None
+    has_file: bool = False  # not for a linked paper: that only has a source_url
     file_size: Optional[int] = None
     page_count: Optional[int] = None
     uploaded_at: datetime

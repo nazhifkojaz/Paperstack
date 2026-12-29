@@ -4,6 +4,10 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _emails(value: str) -> frozenset[str]:
+    return frozenset(e.strip().lower() for e in value.split(",") if e.strip())
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Paperstack"
     VERSION: str = "0.1.0"
@@ -33,6 +37,9 @@ class Settings(BaseSettings):
     APP_URL: str = ""  # https://beta.example.com, without a slash at the end
     GITHUB_LOGIN_CLIENT_ID: str = ""
     GITHUB_LOGIN_CLIENT_SECRET: str = ""
+    # Who may sign in there: email addresses with commas between them, or * for
+    # everyone. ADMIN_EMAILS always may.
+    APP_ALLOWED_EMAILS: str = ""
 
     @model_validator(mode="after")
     def _app_needs_github(self) -> Self:
@@ -189,6 +196,7 @@ class Settings(BaseSettings):
     # Chat rate limits
     RATE_LIMIT_CHAT_CONVERSATIONS: str = "30/minute"
     RATE_LIMIT_SEMANTIC_SEARCH: str = "10/minute"
+    RATE_LIMIT_PASSAGES: str = "60/minute"  # while someone types
 
     # Chunking (Phase C, Phase 3): the chunker sizes by TOKENS, not characters,
     # using tiktoken's cl100k_base encoding (matches the embedding model family
@@ -292,10 +300,14 @@ class Settings(BaseSettings):
     @property
     def admin_email_set(self) -> frozenset[str]:
         """Normalised ADMIN_EMAILS as a lowercase set for case-insensitive matching."""
-        return frozenset(
-            entry.strip().lower()
-            for entry in self.ADMIN_EMAILS.split(",")
-            if entry.strip()
+        return _emails(self.ADMIN_EMAILS)
+
+    def may_use_app(self, verified_email: str | None) -> bool:
+        """Whether someone may sign in to the new app."""
+        allowed = _emails(self.APP_ALLOWED_EMAILS)
+        return "*" in allowed or (
+            verified_email is not None
+            and verified_email.lower() in allowed | self.admin_email_set
         )
 
     model_config = SettingsConfigDict(
