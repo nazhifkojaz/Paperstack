@@ -35,7 +35,7 @@ async def find_or_create_user(db: AsyncSession, identity: Identity) -> User:
     if account is not None:
         user = await db.get_one(User, account.user_id)
     else:
-        user = await _user_with_email(db, identity.email)
+        user = await user_with_email(db, identity.email)
         if user is None:
             user = User(email=identity.email, storage_provider=identity.provider)
             db.add(user)
@@ -63,7 +63,7 @@ async def find_or_create_user(db: AsyncSession, identity: Identity) -> User:
     return user
 
 
-async def _user_with_email(db: AsyncSession, email: str | None) -> User | None:
+async def user_with_email(db: AsyncSession, email: str | None) -> User | None:
     """The user who has proved that this address, verified just now, is theirs too.
 
     Without that proof, whoever once signed up with someone else's address would

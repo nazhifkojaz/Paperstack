@@ -1,11 +1,13 @@
 """Tests for authentication routes."""
 
 from unittest.mock import AsyncMock, patch
-from sqlalchemy import select
-from app.db.models import UserOAuthAccount
-import pytest
 from urllib.parse import parse_qs
-from httpx import AsyncClient
+
+import pytest
+from httpx import AsyncClient, Response
+from sqlalchemy import select
+
+from app.db.models import UserOAuthAccount
 
 
 class TestGitHubLogin:
@@ -273,12 +275,34 @@ class TestLogout:
         assert response.status_code == 200
 
 
+async def _share_address(db_session, user, *, verified: bool = True) -> None:
+    """Give this user the address that the logins below come with."""
+    user.email = "shared@example.com"
+    db_session.add(
+        UserOAuthAccount(
+            user_id=user.id,
+            provider="github",
+            provider_user_id="1",
+            email=user.email,
+            email_verified=verified,
+        )
+    )
+    await db_session.commit()
+
+
+async def _linked_user_id(db_session, provider_user_id: str):
+    return await db_session.scalar(
+        select(UserOAuthAccount.user_id).where(
+            UserOAuthAccount.provider_user_id == provider_user_id
+        )
+    )
+
+
 @pytest.mark.parametrize("verified", [True, False])
 async def test_google_login_only_uses_a_verified_address(
     verified, client, db_session, test_user
 ):
-    test_user.email = "shared@example.com"
-    await db_session.commit()
+    await _share_address(db_session, test_user)
     tokens = {"access_token": "token", "expires_in": 3600}
     person = {"sub": "g-9", "email": test_user.email, "email_verified": verified}
     with (
@@ -286,9 +310,44 @@ async def test_google_login_only_uses_a_verified_address(
         patch("app.core.google.get_google_user", AsyncMock(return_value=person)),
     ):
         await client.get("/v1/auth/google/callback?code=x", follow_redirects=False)
+    assert (await _linked_user_id(db_session, "g-9") == test_user.id) is verified
 
-    account = await db_session.scalar(
-        select(UserOAuthAccount).where(UserOAuthAccount.provider_user_id == "g-9")
+
+@pytest.mark.parametrize("verified", [True, False])
+async def test_github_login_only_uses_a_verified_address(
+    verified, client, db_session, test_user, respx_mock
+):
+    await _share_address(db_session, test_user)
+    respx_mock.post("https://github.com/login/oauth/access_token").respond(
+        json={"access_token": "token"}
     )
-    assert (account.user_id == test_user.id) is verified
-    assert account.email_verified is verified
+    respx_mock.get("https://api.github.com/user").respond(
+        json={"id": 777, "login": "someone", "email": test_user.email}
+    )
+    respx_mock.get("https://api.github.com/user/emails").mock(
+        return_value=Response(
+            200,
+            json=[
+                {"email": "own@example.com", "primary": True, "verified": True},
+                {"email": test_user.email, "primary": False, "verified": verified},
+            ],
+        )
+    )
+    await client.get("/v1/auth/github/callback?code=x", follow_redirects=False)
+    assert (await _linked_user_id(db_session, "777") == test_user.id) is verified
+
+
+async def test_an_address_nobody_verified_before_connects_nothing(
+    client, db_session, test_user
+):
+    await _share_address(db_session, test_user, verified=False)
+    tokens = {"access_token": "token", "expires_in": 3600}
+    person = {"sub": "g-9", "email": test_user.email, "email_verified": True}
+    with (
+        patch("app.core.google.get_google_tokens", AsyncMock(return_value=tokens)),
+        patch("app.core.google.get_google_user", AsyncMock(return_value=person)),
+    ):
+        response = await client.get("/v1/auth/google/callback?code=x")
+    assert response.status_code == 409
+    assert "log in with GitHub" in response.json()["detail"]
+    assert await _linked_user_id(db_session, "g-9") is None

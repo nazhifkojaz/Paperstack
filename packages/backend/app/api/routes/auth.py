@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.db.models import User, UserOAuthAccount
 from app.schemas.auth import Token, RefreshTokenRequest, UserResponse
 from app.middleware.rate_limit import limiter
+from app.modules.auth import UseOtherProviderError, user_with_email
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +113,15 @@ async def _upsert_oauth_user(
         await db.refresh(user)
         return user
 
-    user: Optional[User] = None
-    if provider_email:
-        email_stmt = select(User).where(User.email == provider_email)
-        user = (await db.execute(email_stmt)).scalar_one_or_none()
+    try:
+        user = await user_with_email(db, provider_email)
+    except UseOtherProviderError as exc:
+        before = {"github": "GitHub", "google": "Google"}.get(exc.provider)
+        raise HTTPException(
+            status_code=409,
+            detail="You already have an account with this email address."
+            f" Go back and log in with {before}, as you did before.",
+        ) from exc
 
     if not user:
         # No username: the column is NOT NULL, and the ORM default mints a
@@ -207,29 +213,14 @@ async def github_callback(
     if not github_user_data:
         raise HTTPException(status_code=400, detail="Failed to fetch GitHub user")
 
-    # /user returns the *public profile* email, which carries no verification
-    # guarantee; /user/emails filters to primary + verified. Resolving the email
-    # itself is unchanged (that would alter account linking, out of scope here),
-    # but the admin-promotion decision only trusts the verified source. The
-    # extra round-trip is paid only when the address could actually grant admin.
-    email = github_user_data.get("email")
-    email_verified = False
-    if not email:
-        email = await github.get_github_emails(github_token)
-        email_verified = email is not None
-    elif email.strip().lower() in settings.admin_email_set:
-        verified_primary = await github.get_github_emails(github_token)
-        email_verified = (
-            verified_primary is not None
-            and verified_primary.strip().lower() == email.strip().lower()
-        )
+    email = await github.get_github_emails(github_token, github_user_data.get("email"))
 
     user = await _upsert_oauth_user(
         db,
         provider="github",
         provider_user_id=str(github_user_data["id"]),
         provider_email=email,
-        email_verified=email_verified,
+        email_verified=email is not None,
         display_name=github_user_data.get("name"),
         avatar_url=github_user_data.get("avatar_url"),
         encrypted_access_token=security.encrypt_token(github_token),
