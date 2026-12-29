@@ -10,6 +10,7 @@ from slowapi.errors import RateLimitExceeded
 from app.api import deps
 from app.core.config import settings
 from app.core.http_client import HTTPClientState
+from app.modules.about import router as about_router
 from app.modules.account import router as account_router
 from app.modules.auth import router as sign_in_router
 from app.modules.collections import router as collections_router
@@ -124,6 +125,7 @@ setup_required = [Depends(deps.require_profile_completed)]
 
 app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth")
 app.include_router(sign_in_router, prefix="/v2/auth", tags=["sign-in"])
+app.include_router(about_router, prefix="/v2/about", tags=["about"])
 app.include_router(
     account_router, prefix="/v2/account", tags=["account"], dependencies=setup_required
 )

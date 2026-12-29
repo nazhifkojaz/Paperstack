@@ -2,6 +2,14 @@
 # (paperstack_postgres-data), which the deploy scripts rely on.
 name: paperstack
 
+# Without a limit, Docker keeps every line a container ever wrote. Not for `db`: a
+# change there restarts the database.
+x-logging: &short-logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
 services:
   # Production Postgres. No host port: only this project's containers reach it,
   # as host `db`. It reads POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB from
@@ -40,6 +48,7 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    logging: *short-logs
     healthcheck:
       test: ["CMD", "uv", "run", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 30s
@@ -59,6 +68,7 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    logging: *short-logs
     # Reading a long paper can take 1 GB. Over this limit only that paper fails.
     mem_limit: 1200m
     # Gives way to the other containers (1024 each) when the CPU is busy. Not a
@@ -89,6 +99,7 @@ services:
       api:
         condition: service_started
     restart: unless-stopped
+    logging: *short-logs
 
   # The new app, beside the current site (`web`) until the switch.
   app:
@@ -101,6 +112,7 @@ services:
     ports:
       - "127.0.0.1:3011:8080"
     restart: unless-stopped
+    logging: *short-logs
     # It only hands out files, so it needs no rights at all.
     read_only: true
     tmpfs: [/tmp]

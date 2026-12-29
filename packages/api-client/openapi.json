@@ -334,6 +334,28 @@
         }
       }
     },
+    "/v2/about": {
+      "get": {
+        "tags": [
+          "about"
+        ],
+        "summary": "Get About",
+        "description": "Who runs this copy of Paperstack, and where its source code is.",
+        "operationId": "get_about",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/About"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v2/account": {
       "get": {
         "tags": [
@@ -7916,6 +7938,55 @@
   },
   "components": {
     "schemas": {
+      "About": {
+        "properties": {
+          "operator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "hosting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosting"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operator",
+          "contact",
+          "hosting",
+          "source_url"
+        ],
+        "title": "About"
+      },
       "Account": {
         "properties": {
           "logins": {

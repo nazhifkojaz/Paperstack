@@ -234,6 +234,12 @@ The new sign-in asks GitHub and Google only for name and verified email, and nev
 
 `GET /v2/account/export` streams a ZIP file with everything someone made or added (`export.py`). It is written while it is sent, one paper at a time, and holds no database connection in between. When you add something that people make here, add it to the export too.
 
+### Public pages
+
+`GET /v2/about` (`app/modules/about`) says who runs this copy of Paperstack. It comes from `OPERATOR_NAME`, `CONTACT_EMAIL`, `HOSTING` and `SOURCE_URL`, and the api refuses to start for everyone (`APP_ALLOWED_EMAILS=*`) without them.
+
+The new app shows it at `/privacy` and `/terms` (`packages/web/src/about`), which anyone can read. **The privacy page has to stay true.** Change it, and its date, when you store something new about people, send something to another service, or keep something longer.
+
 ### Library
 
 `app/modules/library` serves the new app's library under `/v2`: one call returns everything a card shows. A paper added there starts with the name of its file as its title. The worker then reads its details (title, authors, year, DOI, page count) before indexing it, because the title is part of what gets indexed. `pages: null` means that hasn't happened yet.

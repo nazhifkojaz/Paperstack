@@ -5,6 +5,28 @@ export type ClientOptions = {
 };
 
 /**
+ * About
+ */
+export type About = {
+    /**
+     * Operator
+     */
+    operator: string | null;
+    /**
+     * Contact
+     */
+    contact: string | null;
+    /**
+     * Hosting
+     */
+    hosting: string | null;
+    /**
+     * Source Url
+     */
+    source_url: string;
+};
+
+/**
  * Account
  */
 export type Account = {
@@ -3999,6 +4021,22 @@ export type EndSessionResponses = {
 };
 
 export type EndSessionResponse = EndSessionResponses[keyof EndSessionResponses];
+
+export type GetAboutData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v2/about';
+};
+
+export type GetAboutResponses = {
+    /**
+     * Successful Response
+     */
+    200: About;
+};
+
+export type GetAboutResponse = GetAboutResponses[keyof GetAboutResponses];
 
 export type GetAccountData = {
     body?: never;

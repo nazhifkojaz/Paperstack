@@ -41,6 +41,36 @@ class Settings(BaseSettings):
     # everyone. ADMIN_EMAILS always may.
     APP_ALLOWED_EMAILS: str = ""
 
+    # What the new app's privacy page and terms say about who runs this copy of
+    # Paperstack: a name, an email address for questions and complaints, and a
+    # sentence about where the server and the files are.
+    OPERATOR_NAME: str = ""
+    CONTACT_EMAIL: str = ""
+    HOSTING: str = ""
+    # The AGPL gives everyone who uses the app a right to its source code. Whoever
+    # runs a changed copy has to link to their own.
+    SOURCE_URL: str = "https://github.com/nazhifkojaz/Paperstack"
+
+    @model_validator(mode="after")
+    def _public_needs_pages(self) -> Self:
+        """Nobody may sign up before the privacy page is complete, and true."""
+        is_public = self.APP_URL.startswith("https://") and (
+            "*" in _emails(self.APP_ALLOWED_EMAILS)
+        )
+        if not is_public:
+            return self
+        if not (self.OPERATOR_NAME and self.CONTACT_EMAIL and self.HOSTING):
+            raise ValueError(
+                "APP_ALLOWED_EMAILS=* needs OPERATOR_NAME, CONTACT_EMAIL and HOSTING, "
+                "because the privacy page shows them."
+            )
+        if self.TRAINING_DATA_LOGGING_ENABLED:
+            raise ValueError(
+                "APP_ALLOWED_EMAILS=* doesn't go with TRAINING_DATA_LOGGING_ENABLED: "
+                "the privacy page says that nothing is collected for training."
+            )
+        return self
+
     @model_validator(mode="after")
     def _app_needs_github(self) -> Self:
         self.APP_URL = self.APP_URL.rstrip("/")

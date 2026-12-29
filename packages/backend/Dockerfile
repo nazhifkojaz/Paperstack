@@ -23,5 +23,7 @@ EXPOSE 8000
 
 # Requests come through Nginx on the host. Without the last option, every visitor
 # would seem to have Nginx's address, and all of them would share one rate limit.
-# Not "*": that would let visitors choose the address themselves.
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"]
+# Not "*": that would let visitors choose the address themselves. Nginx already
+# keeps a log of all requests, and deletes it in time, which the privacy page
+# promises. So there is no second one here.
+CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16", "--no-access-log"]
