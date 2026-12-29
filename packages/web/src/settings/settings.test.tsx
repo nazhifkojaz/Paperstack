@@ -276,6 +276,7 @@ test('deleting the account, and keeping it after all', async () => {
   const part = await section('Deleting your account')
   await user.click(await part.findByRole('button', { name: 'Delete account' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Delete your account?' }))
+  expect(dialog.getByRole('link', { name: 'download everything' })).toBeVisible()
   const button = dialog.getByRole('button', { name: 'Delete account' })
   expect(button).toBeDisabled()
   await user.type(dialog.getByLabelText(/^Type your username/), 'Ada')
@@ -292,4 +293,13 @@ test('deleting the account, and keeping it after all', async () => {
   await user.click(notice.getByRole('button', { name: 'Keep my account' }))
   expect(await part.findByRole('button', { name: 'Delete account' })).toBeVisible()
   expect(screen.queryByText(until)).toBeNull()
+})
+
+test('a copy of everything is a plain download', async () => {
+  openApp('/settings', server)
+  const copy = await section('A copy for yourself')
+  const link = copy.getByRole('link', { name: 'Download everything' })
+  expect(link).toHaveAttribute('href', '/v2/account/export')
+  expect(link).toHaveAttribute('download')
+  expect(await copy.findByText(/^About 84 MB/)).toBeVisible()
 })

@@ -99,7 +99,9 @@ class User(Base):
     # de-duplicates rather than rejecting — a chip input produces stray
     # duplicates through ordinary use, and failing a whole submit over one
     # would be hostile.
-    research_interests: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    research_interests: Mapped[Optional[list[str]]] = mapped_column(
+        JSONB, nullable=True
+    )
     # The signup gate. Null means setup was never completed, which is true of a
     # brand-new account *and* of a pre-existing one whose handle the migration
     # assigned — both should see the setup screen exactly once. This is why the

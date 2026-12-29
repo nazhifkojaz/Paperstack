@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ask, messageOf } from '@/api'
 import { meQuery } from '@/queries'
 import { fullDay } from '@/settings/devices'
+import { EXPORT_ADDRESS } from '@/settings/ExportSection'
 import { Button } from '@/ui/Button'
 import { Dialog, DialogButtons } from '@/ui/Dialog'
 import { Field, Problem } from '@/ui/Field'
@@ -65,7 +66,17 @@ function DeletionDialog({ username, onClose }: DialogProps) {
           In 7 days, everything you have here is deleted: papers, highlights, notes,
           collections, chats and the keys you added. After that, nobody can bring it back.
         </p>
-        <p>Papers in your own GitHub repository or Google Drive stay there.</p>
+        <p>
+          Papers in your own GitHub repository or Google Drive stay there. For the rest, you can{' '}
+          <a
+            href={EXPORT_ADDRESS}
+            download
+            className="underline underline-offset-3 hover:no-underline"
+          >
+            download everything
+          </a>{' '}
+          first.
+        </p>
         <Field
           label={`Type your username, ${username}, to confirm`}
           autoComplete="off"

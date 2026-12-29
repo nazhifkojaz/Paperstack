@@ -149,6 +149,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_ADMIN: str = "120/minute"
     RATE_LIMIT_PDF_CHECK_URL: str = "10/minute"
     RATE_LIMIT_REINDEX: str = "5/minute"
+    RATE_LIMIT_EXPORT: str = "5/hour"
 
     # Embedding — server key reused from OPENROUTER_API_KEY
 
