@@ -766,7 +766,7 @@ class ChatOrchestrator:
             # key, an empty balance), so it says which; on ours it's a retry.
             own_key = own_key_error_message(exc)
             yield {
-                "error": own_key or "Stream interrupted. Please try again.",
+                "error": own_key or "The answer was interrupted. Try again.",
                 "code": "provider_error" if own_key else "stream_error",
             }
 
@@ -1131,7 +1131,7 @@ class ChatOrchestrator:
                 # Tokens are already on the wire; the one-shot rescue would
                 # append a second answer to the first.
                 yield agent_events.error_event(
-                    "Stream interrupted. Please try again.", "stream_error"
+                    "The answer was interrupted. Try again.", "stream_error"
                 )
                 return
             # The rescue re-queries; a database failure here would otherwise
@@ -1259,7 +1259,7 @@ class ChatOrchestrator:
             )
             await self._safe_rollback(db)
             yield agent_events.error_event(
-                "Stream interrupted. Please try again.", "stream_error"
+                "The answer was interrupted. Try again.", "stream_error"
             )
             return
         yield agent_events.token_event(text)
@@ -1455,7 +1455,7 @@ class ChatOrchestrator:
                 "One-shot fallback failed for conversation %s", conversation_id
             )
             yield agent_events.error_event(
-                "Stream interrupted. Please try again.", "stream_error"
+                "The answer was interrupted. Try again.", "stream_error"
             )
             return
 

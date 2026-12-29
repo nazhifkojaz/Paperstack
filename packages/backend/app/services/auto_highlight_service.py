@@ -43,6 +43,7 @@ from app.services.pdf_text_utils import extract_abstract_text
 from app.services.provider_errors import own_key_error_message
 from app.services.quota_service import DEFAULT_TIER, quota_service
 from app.services.usage_service import UsageFeature, charge_and_record
+from app.utils.markdown import without_emphasis
 
 logger = logging.getLogger(__name__)
 
@@ -892,7 +893,7 @@ def _add_highlight_annotations(
                 page_number=max(1, highlight["page"]),
                 type="highlight",
                 rects=[],
-                selected_text=highlight["text"],
+                selected_text=without_emphasis(highlight["text"]),
                 note_content=highlight["reason"],
                 color=CATEGORY_COLORS.get(highlight["category"], "#a855f7"),
                 ann_metadata={"category": highlight["category"]},
@@ -1227,7 +1228,7 @@ async def _run_thorough_analysis(
                 if not await _has_credits():
                     await _mark_cache_failed(
                         cache_id,
-                        "Daily credit budget exhausted — try again tomorrow.",
+                        "You've used today's credits. They refill at midnight UTC.",
                     )
                     failed = True
                     return False

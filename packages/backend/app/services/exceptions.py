@@ -136,9 +136,9 @@ class QuotaExhaustedError(Exception):
     def __init__(self, quota_type: str, remaining: int = 0):
         self.quota_type = quota_type
         self.remaining = remaining
+        # The current site looks for the word "quota".
         super().__init__(
-            f"{quota_type.replace('_', ' ').title()} quota exhausted ({remaining} remaining). "
-            "Please add an API key."
+            "You've used today's quota of credits. It refills at midnight UTC."
         )
 
 

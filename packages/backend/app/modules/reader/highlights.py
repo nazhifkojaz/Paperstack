@@ -18,6 +18,7 @@ from app.constants.colors import (
 )
 from app.db.models import Annotation, AnnotationSet, Pdf, PdfChunk, User
 from app.services.legacy_notes import split_note
+from app.utils.markdown import without_emphasis
 
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[
@@ -148,6 +149,9 @@ def as_set(row: AnnotationSet) -> HighlightSet:
 
 def as_highlight(row: Annotation, set_color: str | None = None) -> Highlight:
     note, old_explanation = split_note(row.note_content)
+    text = row.selected_text
+    if text and "category" in (row.ann_metadata or {}):
+        text = without_emphasis(text)  # an automatic one, as models used to be quoted
     return Highlight(
         id=row.id,
         set_id=row.set_id,
@@ -157,7 +161,7 @@ def as_highlight(row: Annotation, set_color: str | None = None) -> Highlight:
             Box(**{side: min(1, max(0, rect.get(side, 0))) for side in "xywh"})
             for rect in row.rects
         ],
-        text=row.selected_text,
+        text=text,
         color=color_name(row.color or set_color),
         note=note,
         explanation=_ai_text(row, "ai_explanation") or old_explanation,

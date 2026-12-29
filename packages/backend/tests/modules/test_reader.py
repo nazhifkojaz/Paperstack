@@ -114,7 +114,9 @@ async def test_everything_the_reader_shows(browser, paper, marks, test_user):
         {
             "rects": [],
             "color": "#22c55e",
+            "selected_text": "**Results** where _dk_ is large",
             "ann_metadata": {
+                "category": "findings",
                 "ai_explanation": {"content": "It says so."},
                 "ai_paraphrase": {"content": "In short."},
             },
@@ -135,6 +137,8 @@ async def test_everything_the_reader_shows(browser, paper, marks, test_user):
         {"id": str(mine.id), "name": "Mine", "is_auto": False},
         {"id": str(auto.id), "name": "Findings", "is_auto": True},
     ]
+    texts = [row["text"] for row in shown["highlights"]]
+    assert "Results where dk is large" in texts
     # In reading order, and what has no place yet comes after the rest of its page.
     ids = [str(row.id) for row in (box, unplaced, high, low)]
     assert [row["id"] for row in shown["highlights"]] == ids
