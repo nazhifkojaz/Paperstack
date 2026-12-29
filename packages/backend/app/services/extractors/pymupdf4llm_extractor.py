@@ -2,14 +2,16 @@
 
 Turns a PDF into an :class:`ExtractedDocument` by:
 
-1. Calling ``pymupdf4llm.to_markdown(pdf, page_chunks=True)`` — returns one
+1. Finding the headings (``headings.py``) and completing the grid lines of the
+   tables (``tables.py``), which stand in for the library's own layout model.
+2. Calling ``pymupdf4llm.to_markdown(pdf, page_chunks=True)`` — returns one
    Markdown blob per page (page number = list index + 1; there is no ``page``
    key on the dicts, the ordering *is* the page attribution).
-2. Parsing each page's Markdown with ``markdown-it-py`` (tables enabled) into
+3. Parsing each page's Markdown with ``markdown-it-py`` (tables enabled) into
    a token stream.
-3. Walking the tokens and using each block token's ``.map`` (source line
+4. Walking the tokens and using each block token's ``.map`` (source line
    range) to recover the original Markdown span for that block.
-4. Classifying each span: ``heading`` (``#``), ``table`` (pipe-table — kept
+5. Classifying each span: ``heading`` (``#``), ``table`` (pipe-table — kept
    atomic), ``caption`` (``Figure N:`` / ``Table N:``), ``code`` (fence),
    otherwise ``paragraph``.
 
@@ -39,6 +41,13 @@ from app.services.extractors.base import (
     ExtractedDocument,
     RawBlock,
 )
+from app.services.extractors.headings import Heading, find_headings
+from app.services.extractors.tables import complete_grids
+
+# The library's layout model may only be used non-commercially. We don't install
+# it (see pyproject.toml); this keeps it off in an environment that still has it.
+pymupdf4llm.use_layout(False)
+pymupdf.no_recommend_layout()
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +56,24 @@ _CAPTION_RE = re.compile(r"^(Figure|Fig\.?|Table|Tab\.?)\s*\d+[.:)\-\s]", re.IGN
 
 # Bare page-number / folio lines dropped as noise.
 _PAGE_NOISE_RE = re.compile(r"^\d{1,4}$")
+
+
+# "[Smith, 2020](https://...)": the address is of no use in search or to a model.
+_LINK_RE = re.compile(
+    r"\[([^\[\]]*)\]\((?:https?|ftp|mailto|file):[^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)"
+)
+
+# Single characters in many PDFs, which a search for "finding" would miss.
+_LIGATURES = str.maketrans(
+    {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "ft", "ﬆ": "st"}
+)
+
+# The library's name for a column whose header is empty.
+_UNNAMED_COLUMN_RE = re.compile(r"(?<=\|)Col\d+(?=\|)")
+
+
+def _tidy(markdown: str) -> str:
+    return _LINK_RE.sub(r"\1", markdown.translate(_LIGATURES))
 
 
 def _clean_inline(text: str) -> str:
@@ -73,6 +100,36 @@ def _span(lines: list[str], token_map: list[int] | None) -> str:
     return "\n".join(lines[start:end]).strip()
 
 
+class _HeadingLookup:
+    """Tells ``to_markdown`` which pieces of text belong to a heading."""
+
+    def __init__(self, headings: list[Heading]) -> None:
+        self._by_page: dict[int, list[tuple[pymupdf.Rect, int]]] = {}
+        for heading in headings:
+            self._by_page.setdefault(heading.page, []).extend(
+                (pymupdf.Rect(box), heading.level) for box in heading.boxes
+            )
+
+    def get_header_id(self, span: dict, page: pymupdf.Page) -> str:
+        x0, y0, x1, y1 = span["bbox"]
+        middle = pymupdf.Point((x0 + x1) / 2, (y0 + y1) / 2)
+        for box, level in self._by_page.get(page.number or 0, []):
+            if middle in box:
+                return "#" * level + " "
+        return ""
+
+
+def _prepare(doc: pymupdf.Document) -> _HeadingLookup:
+    """Find headings and tables. A PDF too odd for that still has readable text."""
+    headings: list[Heading] = []
+    try:
+        headings = find_headings(doc)
+        complete_grids(doc)
+    except Exception:
+        logger.exception("Could not work out the structure of a PDF")
+    return _HeadingLookup(headings)
+
+
 class PyMuPdf4LlmExtractor:
     """Extraction backend backed by ``pymupdf4llm.to_markdown``.
 
@@ -86,7 +143,9 @@ class PyMuPdf4LlmExtractor:
     def extract(self, pdf_bytes: bytes) -> ExtractedDocument:
         doc = pymupdf.open(stream=io.BytesIO(pdf_bytes), filetype="pdf")
         try:
-            pages = pymupdf4llm.to_markdown(doc, page_chunks=True, show_progress=False)
+            pages = pymupdf4llm.to_markdown(
+                doc, page_chunks=True, show_progress=False, hdr_info=_prepare(doc)
+            )
         finally:
             doc.close()
 
@@ -99,7 +158,9 @@ class PyMuPdf4LlmExtractor:
 
         for page_index, page in enumerate(pages):
             page_number = page_index + 1
-            markdown_text = (page.get("text") if isinstance(page, dict) else "") or ""
+            markdown_text = _tidy(
+                (page.get("text") if isinstance(page, dict) else "") or ""
+            )
             if not markdown_text.strip():
                 continue
             self._parse_page(
@@ -143,7 +204,8 @@ class PyMuPdf4LlmExtractor:
                 continue
 
             if token.type == "table_open":
-                content = _span(lines, token.map)
+                header, *rows = _span(lines, token.map).split("\n")
+                content = "\n".join([_UNNAMED_COLUMN_RE.sub("", header), *rows])
                 if content:
                     out.append(
                         RawBlock(
@@ -231,7 +293,8 @@ class PyMuPdf4LlmExtractor:
         out: list[RawBlock],
     ) -> int:
         open_tok = tokens[i]
-        raw_span = _span(lines, open_tok.map)
+        # The library keeps the line breaks of the page.
+        raw_span = " ".join(_span(lines, open_tok.map).split("\n"))
         plain = _clean_inline(raw_span)
 
         # Drop bare page-number folios.

@@ -252,4 +252,4 @@ project. Do not re-add it unless that decision is explicitly reversed.
 
 ## Licence
 
-Paperstack is licensed under AGPL-3.0 (`LICENSE`), which also fits PyMuPDF, our AGPL PDF library. Check the licence of every new dependency: it must be compatible with AGPL-3.0 and allow commercial use. `pymupdf-layout`, pulled in by `pymupdf4llm`, is the one known exception (non-commercial only) and is due to be replaced.
+Paperstack is licensed under AGPL-3.0 (`LICENSE`), which also fits PyMuPDF, our AGPL PDF library. Check the licence of every new dependency: it must be compatible with AGPL-3.0 and allow commercial use. `pymupdf4llm` asks for `pymupdf-layout`, which only allows non-commercial use: `[tool.uv]` in `pyproject.toml` keeps it out, and `extractors/headings.py` and `extractors/tables.py` do its work. Never install it to improve extraction.

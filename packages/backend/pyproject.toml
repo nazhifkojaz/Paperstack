@@ -23,7 +23,7 @@ dependencies = [
     "pgvector>=0.3.6",
     "tiktoken>=0.7.0",
     # Phase C — structured extraction + markdown-aware chunking
-    "pymupdf4llm>=0.0.17", # lightweight Markdown extractor (no torch); sibling of PyMuPDF
+    "pymupdf4llm>=0.0.17", # Markdown from PDFs, without its layout model (see [tool.uv])
     "markdown-it-py>=3.0.0", # token-stream parser for the markdown chunker/extractor
     "anthropic>=1.13.0",
     "pgqueuer==2.5.0",
@@ -87,3 +87,9 @@ name = "Internals of app.modules.jobs"
 type = "protected"
 protected_modules = ["app.modules.jobs.queue"]
 allowed_importers = ["app.modules.jobs"]
+
+[tool.uv]
+# pymupdf4llm asks for this layout model, but its licence only allows
+# non-commercial use. We never install it: extractors/headings.py and
+# extractors/tables.py do its work. The marker is never true.
+override-dependencies = ["pymupdf-layout; sys_platform == 'never'"]
