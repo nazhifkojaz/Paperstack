@@ -1,5 +1,6 @@
 import { type ReactNode, useId } from 'react'
 import { DeletionSection } from '@/settings/DeletionSection'
+import { ExportSection } from '@/settings/ExportSection'
 import { KeySection } from '@/settings/KeySection'
 import { ModelSection } from '@/settings/ModelSection'
 import { ProfileSection } from '@/settings/ProfileSection'
@@ -39,6 +40,9 @@ export function SettingsPage() {
         about="A browser is signed out after 30 days without a visit."
       >
         <SessionSection />
+      </Section>
+      <Section title="A copy for yourself" about="It’s your work. Take it anywhere, any time.">
+        <ExportSection />
       </Section>
       <Section title="Deleting your account" about="Everything goes, after a week to think.">
         <DeletionSection />

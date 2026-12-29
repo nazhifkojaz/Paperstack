@@ -180,7 +180,7 @@ def job_sessions(concurrent_session_factory, monkeypatch):
         monkeypatch.setattr(
             f"app.services.{module}.SessionLocal", concurrent_session_factory
         )
-    for module in ("account.deletion", "library.details"):
+    for module in ("account.deletion", "account.export", "library.details"):
         monkeypatch.setattr(
             f"app.modules.{module}.SessionLocal", concurrent_session_factory
         )

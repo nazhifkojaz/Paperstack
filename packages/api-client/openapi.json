@@ -364,6 +364,32 @@
         ]
       }
     },
+    "/v2/account/export": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Export Account",
+        "description": "A ZIP file with every paper, note, chat and collection.",
+        "operationId": "export_account",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/zip": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/v2/account/deletion": {
       "post": {
         "tags": [

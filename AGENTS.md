@@ -232,6 +232,8 @@ The new sign-in asks GitHub and Google only for name and verified email, and nev
 
 `app/modules/account` shows and deletes accounts. A request to delete waits 7 days (`users.delete_after`), then the `DeleteAccount` job removes everything. In the database, all of someone's data hangs on `users` with `ON DELETE CASCADE`: give every new table with personal data that too (a test checks it). Files go by folder (`u/<user id>/`), so store nothing of a user outside it.
 
+`GET /v2/account/export` streams a ZIP file with everything someone made or added (`export.py`). It is written while it is sent, one paper at a time, and holds no database connection in between. When you add something that people make here, add it to the export too.
+
 ### Library
 
 `app/modules/library` serves the new app's library under `/v2`: one call returns everything a card shows. A paper added there starts with the name of its file as its title. The worker then reads its details (title, authors, year, DOI, page count) before indexing it, because the title is part of what gets indexed. `pages: null` means that hasn't happened yet.
