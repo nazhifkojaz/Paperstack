@@ -554,9 +554,8 @@ Backend type checks and import rules
 Backend pytest suite
 Alembic migration chain against pgvector PostgreSQL
 API schema and generated API client are up to date
-Frontend ESLint checks
-Frontend Vitest suite
-Frontend production build
+ESLint, Vitest and production build of the current site
+ESLint, Vitest and production build of the new app
 Production Docker image builds
 ```
 
@@ -1041,6 +1040,17 @@ Local app URL:
 ```text
 http://localhost:5173/
 ```
+
+The new app runs beside it, at `http://localhost:5174/`. To sign in there, make a GitHub OAuth app with the callback `http://localhost:5174/v2/auth/github/callback` (and add `http://localhost:5174/v2/auth/google/callback` to the Google client, if you use it), then set:
+
+```env
+APP_URL=http://localhost:5174
+GITHUB_LOGIN_CLIENT_ID=...
+GITHUB_LOGIN_CLIENT_SECRET=...
+APP_ALLOWED_EMAILS=*
+```
+
+Use Chrome or Firefox for this. The session cookie is only sent over a secure connection, and Safari doesn't count `http://localhost` as one.
 
 Old GitHub Pages path is no longer used:
 

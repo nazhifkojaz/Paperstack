@@ -125,6 +125,15 @@ jobs:
       - name: Build
         run: pnpm --filter frontend build
 
+      - name: Lint the new app
+        run: pnpm --filter web lint
+
+      - name: Test the new app
+        run: pnpm --filter web test --run
+
+      - name: Build the new app
+        run: pnpm --filter web build
+
   production-images:
     name: Production images
     runs-on: ubuntu-latest
