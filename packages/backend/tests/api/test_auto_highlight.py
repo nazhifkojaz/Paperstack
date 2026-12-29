@@ -1,31 +1,18 @@
 """API-level tests for auto-highlight routes."""
 
-import asyncio
 import uuid
 from httpx import AsyncClient
-from unittest.mock import AsyncMock, MagicMock, patch
+from sqlalchemy import text
+from unittest.mock import AsyncMock, patch
 
 from app.core.config import settings
+from app.modules.jobs import AutoHighlight, enqueue
 from tests.fixtures import create_test_pdf
 from tests.helpers import (
     make_resolve_result as _make_resolve_result,
+    queued_jobs,
     setup_http_client_mocks,
 )
-
-
-def _make_create_task_stub(real_create_task):
-    background_tasks = []
-
-    def _create_task(coro):
-        coro_name = getattr(getattr(coro, "cr_code", None), "co_name", None)
-        if coro_name == "_run_analysis_background":
-            background_tasks.append(coro)
-            coro.close()
-            return MagicMock()
-        return real_create_task(coro)
-
-    _create_task.background_tasks = background_tasks
-    return _create_task
 
 
 class TestAutoHighlightQuota:
@@ -123,19 +110,14 @@ class TestAutoHighlightAnalyze:
             db_session, user_id=test_user.id, title="Test", filename="test.pdf"
         )
         await db_session.commit()
-        create_task_stub = _make_create_task_stub(asyncio.create_task)
 
         with (
             patch(
                 "app.api.routes.auto_highlight.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch(
-                "app.api.routes.auto_highlight.asyncio.create_task"
-            ) as mock_create_task,
         ):
             mock_resolve.return_value = _make_resolve_result()
-            mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
                 "/v1/auto-highlight/analyze",
@@ -152,7 +134,7 @@ class TestAutoHighlightAnalyze:
         data = response.json()
         assert data["from_cache"] is False
         assert data["highlights_count"] == 0
-        assert len(create_task_stub.background_tasks) == 1
+        assert await queued_jobs(db_session) == [f"auto_highlight:{data['cache_id']}"]
 
         from app.db.models import AutoHighlightCache
         from sqlalchemy import select
@@ -187,6 +169,10 @@ class TestAutoHighlightAnalyze:
             status="pending",
         )
         db_session.add(cache)
+        await db_session.flush()
+        await enqueue(
+            db_session, AutoHighlight(user_id=test_user.id, cache_id=cache.id)
+        )
         await db_session.commit()
 
         with patch(
@@ -227,6 +213,10 @@ class TestAutoHighlightAnalyze:
             status="running",
         )
         db_session.add(cache)
+        await db_session.flush()
+        await enqueue(
+            db_session, AutoHighlight(user_id=test_user.id, cache_id=cache.id)
+        )
         await db_session.commit()
 
         with patch(
@@ -246,6 +236,77 @@ class TestAutoHighlightAnalyze:
 
         assert response.status_code == 409
         mock_resolve.assert_not_called()
+
+    async def _analyze_again(self, client, headers, db_session, user, status, job):
+        """Request an analysis that already has a row and a job in some state."""
+        setup_http_client_mocks()
+        pdf = await create_test_pdf(db_session, user_id=user.id)
+
+        from app.db.models import AutoHighlightCache
+
+        cache = AutoHighlightCache(
+            pdf_id=pdf.id,
+            user_id=user.id,
+            categories=["findings"],
+            pages=[1, 2],
+            status=status,
+        )
+        db_session.add(cache)
+        await db_session.flush()
+        if job is not None:
+            await enqueue(db_session, AutoHighlight(user_id=user.id, cache_id=cache.id))
+            await db_session.execute(
+                text("UPDATE pgqueuer SET status = CAST(:s AS pgqueuer_status)"),
+                {"s": job},
+            )
+        await db_session.commit()
+
+        with patch(
+            "app.api.routes.auto_highlight.resolve_api_key_with_quota",
+            AsyncMock(return_value=_make_resolve_result()),
+        ):
+            return await client.post(
+                "/v1/auto-highlight/analyze",
+                json={
+                    "pdf_id": str(pdf.id),
+                    "categories": ["findings"],
+                    "pages": [1, 2],
+                    "tier": "quick",
+                },
+                headers=headers,
+            )
+
+    async def test_analysis_whose_job_was_lost_can_be_run_again(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ):
+        """It used to answer 409 until the user cancelled it."""
+        response = await self._analyze_again(
+            client, auth_headers, db_session, test_user, "running", job=None
+        )
+
+        assert response.status_code == 202
+        assert len(await queued_jobs(db_session)) == 1
+
+    async def test_cancelled_analysis_still_stopping_returns_409(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ):
+        """Starting now would leave two runs writing to the same analysis."""
+        response = await self._analyze_again(
+            client, auth_headers, db_session, test_user, "cancelled", job="picked"
+        )
+
+        assert response.status_code == 409
+        assert "still stopping" in response.json()["detail"]
+
+    async def test_cancelled_before_it_started_can_be_run_again(
+        self, client: AsyncClient, auth_headers, db_session, test_user
+    ):
+        response = await self._analyze_again(
+            client, auth_headers, db_session, test_user, "cancelled", job="queued"
+        )
+
+        assert response.status_code == 202
+        assert len(await queued_jobs(db_session)) == 1
 
     async def test_analyze_failed_cache_is_reset(
         self, client: AsyncClient, auth_headers, db_session, test_user
@@ -269,19 +330,14 @@ class TestAutoHighlightAnalyze:
         )
         db_session.add(cache)
         await db_session.commit()
-        create_task_stub = _make_create_task_stub(asyncio.create_task)
 
         with (
             patch(
                 "app.api.routes.auto_highlight.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch(
-                "app.api.routes.auto_highlight.asyncio.create_task"
-            ) as mock_create_task,
         ):
             mock_resolve.return_value = _make_resolve_result()
-            mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
                 "/v1/auto-highlight/analyze",
@@ -295,7 +351,7 @@ class TestAutoHighlightAnalyze:
             )
 
         assert response.status_code == 202
-        assert len(create_task_stub.background_tasks) == 1
+        assert await queued_jobs(db_session) == [f"auto_highlight:{cache.id}"]
         await db_session.refresh(cache)
         assert cache.status == "pending"
         assert cache.llm_response is None

@@ -4682,7 +4682,7 @@
           "auto-highlight"
         ],
         "summary": "Analyze Paper",
-        "description": "Kick off background paper analysis. Returns 202 immediately.",
+        "description": "Queue a paper analysis for the worker. Returns 202 immediately.",
         "operationId": "analyze_paper",
         "requestBody": {
           "content": {

@@ -26,6 +26,7 @@ dependencies = [
     "pymupdf4llm>=0.0.17", # lightweight Markdown extractor (no torch); sibling of PyMuPDF
     "markdown-it-py>=3.0.0", # token-stream parser for the markdown chunker/extractor
     "anthropic>=1.13.0",
+    "pgqueuer==2.5.0",
 ]
 
 [project.optional-dependencies]
@@ -41,6 +42,7 @@ test = [
 
 [dependency-groups]
 dev = [
+    "asyncpg-stubs>=0.31.3",
     "basedpyright>=1.40.3",
     "import-linter>=2.18",
     "ruff>=0.15.11",
@@ -58,7 +60,7 @@ venvPath = "."
 venv = ".venv"
 
 # Import rules: a module may only import from the layers below it. Modules that
-# share a line (":") may import each other.
+# share a line may import each other if joined by ":", but not if joined by "|".
 [tool.importlinter]
 root_package = "app"
 
@@ -67,9 +69,10 @@ name = "Layers"
 type = "layers"
 layers = [
     "app.main",
-    "app.api",
+    "app.worker | app.api",
     "app.middleware",
     "app.services : app.agent",
+    "app.modules.jobs",
     "app.utils",
     "app.db",
     "app.schemas",
@@ -77,3 +80,10 @@ layers = [
 ]
 # Known exceptions. Fix these when the code moves to a module; don't add more.
 ignored_imports = ["app.schemas.admin -> app.services.usage_service"]
+
+# Each module is used through its package, never through the files inside it.
+[[tool.importlinter.contracts]]
+name = "Internals of app.modules.jobs"
+type = "protected"
+protected_modules = ["app.modules.jobs.queue"]
+allowed_importers = ["app.modules.jobs"]

@@ -2,7 +2,6 @@
 
 import tempfile
 import uuid
-from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from app.services.indexing_service import IndexingService, IndexResult
 from app.services.exceptions import (
     ChunkingError,
-    IndexInProgressError,
     IndexingError,
     TextExtractionError,
 )
@@ -64,7 +62,7 @@ def sample_index_status():
 
 
 # ---------------------------------------------------------------------------
-# Helpers — the indexer now drives extraction through get_extractor and
+# Helpers — the indexer drives extraction through extract_in_own_process and
 # chunking through chunk_document (Phase 4 wiring). Tests patch at those seams
 # rather than at the legacy extract_text_with_pages / chunk_text_with_pages.
 # ---------------------------------------------------------------------------
@@ -83,10 +81,11 @@ def _make_doc(
 
 
 def _patch_extractor(doc: ExtractedDocument):
-    """Patch get_extractor to return a mock extractor yielding ``doc``."""
-    extractor = MagicMock()
-    extractor.extract = MagicMock(return_value=doc)
-    return patch("app.services.indexing_service.get_extractor", return_value=extractor)
+    """Patch the reading of the PDF, which runs in a process of its own."""
+    return patch(
+        "app.services.indexing_service.extract_in_own_process",
+        AsyncMock(return_value=doc),
+    )
 
 
 def _chunk(
@@ -137,167 +136,6 @@ class TestGetOrCreateStatus:
         assert result.pdf_id == "pdf-1"
         assert result.user_id == "user-1"
         mock_db.add.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# reset_if_stale
-# ---------------------------------------------------------------------------
-
-
-class TestResetIfStale:
-    async def test_not_indexing_status_skips(self, indexing_service, mock_db):
-        status = PdfIndexStatus(
-            pdf_id="pdf-1",
-            user_id="user-1",
-            status="indexed",
-        )
-        was_reset = await indexing_service.reset_if_stale(status, mock_db)
-        assert was_reset is False
-
-    async def test_active_indexing_raises(self, indexing_service, mock_db):
-        status = PdfIndexStatus(
-            pdf_id="pdf-1",
-            user_id="user-1",
-            status="indexing",
-            updated_at=datetime.now(timezone.utc),
-        )
-        with pytest.raises(IndexInProgressError):
-            await indexing_service.reset_if_stale(status, mock_db)
-
-    async def test_stale_indexing_resets(self, indexing_service, mock_db):
-        stale_time = datetime.now(timezone.utc) - timedelta(minutes=15)
-        status = PdfIndexStatus(
-            pdf_id="pdf-1",
-            user_id="user-1",
-            status="indexing",
-            updated_at=stale_time,
-        )
-        was_reset = await indexing_service.reset_if_stale(status, mock_db)
-        assert was_reset is True
-        assert status.status == "not_indexed"
-
-    async def test_no_updated_at_resets(self, indexing_service, mock_db):
-        status = PdfIndexStatus(
-            pdf_id="pdf-1",
-            user_id="user-1",
-            status="indexing",
-            updated_at=None,
-        )
-        was_reset = await indexing_service.reset_if_stale(status, mock_db)
-        assert was_reset is True
-        assert status.status == "not_indexed"
-
-
-# ---------------------------------------------------------------------------
-# ensure_indexed
-# ---------------------------------------------------------------------------
-
-
-class TestEnsureIndexed:
-    async def test_already_indexed_returns(self, indexing_service, mock_db):
-        pdf_row = MagicMock()
-        pdf_row.id = uuid.uuid4()
-        user = MagicMock()
-        status = PdfIndexStatus(pdf_id="pdf-1", user_id="user-1", status="indexed")
-
-        result = await indexing_service.ensure_indexed(pdf_row, user, status, mock_db)
-        assert result is status
-
-    @staticmethod
-    def _setup_tmp_download(svc):
-        """Create a real temp file and mock the download to return it."""
-        tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
-        tmp.write(b"dummy pdf content")
-        tmp.close()
-        tmp_path = Path(tmp.name)
-        result = MagicMock()
-        result.file_path = tmp_path
-        svc.download_service.download_to_tempfile = AsyncMock(return_value=result)
-        return tmp_path
-
-    async def test_not_indexed_triggers_indexing(
-        self, indexing_service, mock_db, mock_embedding
-    ):
-        mock_embedding.embed_texts = AsyncMock(return_value=[[0.1] * 384])
-
-        pdf_row = MagicMock()
-        pdf_row.id = uuid.uuid4()
-        pdf_row.source_url = "https://example.com/test.pdf"
-        pdf_row.github_sha = None
-        pdf_row.drive_file_id = None
-        pdf_row.filename = "test.pdf"
-
-        user = MagicMock()
-        user.id = uuid.uuid4()
-
-        status = PdfIndexStatus(pdf_id="pdf-1", user_id="user-1", status="not_indexed")
-
-        tmp_path = self._setup_tmp_download(indexing_service)
-
-        try:
-            with (
-                _patch_extractor(_make_doc()),
-                patch(
-                    "app.services.indexing_service.validate_extraction",
-                    return_value=MagicMock(is_usable=True, warnings=[]),
-                ),
-                patch(
-                    "app.services.indexing_service.chunk_document",
-                    return_value=[_chunk()],
-                ),
-            ):
-                result = await indexing_service.ensure_indexed(
-                    pdf_row, user, status, mock_db
-                )
-        finally:
-            tmp_path.unlink(missing_ok=True)
-
-        assert result.status == "indexed"
-
-    async def test_failed_status_resets_to_retry(
-        self, indexing_service, mock_db, mock_embedding
-    ):
-        mock_embedding.embed_texts = AsyncMock(return_value=[[0.1] * 384])
-
-        pdf_row = MagicMock()
-        pdf_row.id = uuid.uuid4()
-        pdf_row.source_url = "https://example.com/test.pdf"
-        pdf_row.github_sha = None
-        pdf_row.drive_file_id = None
-        pdf_row.filename = "test.pdf"
-
-        user = MagicMock()
-        user.id = uuid.uuid4()
-
-        status = PdfIndexStatus(
-            pdf_id="pdf-1",
-            user_id="user-1",
-            status="failed",
-            error_message="previous error",
-        )
-
-        tmp_path = self._setup_tmp_download(indexing_service)
-
-        try:
-            with (
-                _patch_extractor(_make_doc()),
-                patch(
-                    "app.services.indexing_service.validate_extraction",
-                    return_value=MagicMock(is_usable=True, warnings=[]),
-                ),
-                patch(
-                    "app.services.indexing_service.chunk_document",
-                    return_value=[_chunk()],
-                ),
-            ):
-                result = await indexing_service.ensure_indexed(
-                    pdf_row, user, status, mock_db
-                )
-        finally:
-            tmp_path.unlink(missing_ok=True)
-
-        assert result.status == "indexed"
-        assert result.error_message is None
 
 
 # ---------------------------------------------------------------------------
@@ -677,13 +515,9 @@ class TestIndexPdfUnexpectedError:
         tmp_path = self._setup_tmp_download(indexing_service)
 
         try:
-            extractor = MagicMock()
-            extractor.extract = MagicMock(
-                side_effect=RuntimeError("Unexpected filesystem error")
-            )
             with patch(
-                "app.services.indexing_service.get_extractor",
-                return_value=extractor,
+                "app.services.indexing_service.extract_in_own_process",
+                side_effect=RuntimeError("Unexpected filesystem error"),
             ):
                 with pytest.raises(IndexingError, match="Unexpected filesystem error"):
                     await indexing_service.index_pdf(pdf_row, user, status, mock_db)
@@ -695,15 +529,13 @@ class TestIndexPdfUnexpectedError:
 
 
 # ---------------------------------------------------------------------------
-# Phase 4 — extraction wiring (get_extractor + chunk_document + chunk_type)
+# Phase 4 — extraction wiring (chunk_document + chunk_type)
 # ---------------------------------------------------------------------------
 
 
 class TestPhase4ExtractionWiring:
-    """Phase 4: the indexer selects the extractor via EXTRACTION_BACKEND,
-    persists ``chunk_type`` on every PdfChunk, and records the backend used
-    on PdfIndexStatus. Default backend stays ``pymupdf`` (zero behavior change
-    until Phase 6)."""
+    """The indexer persists ``chunk_type`` on every PdfChunk, and records the
+    backend used on PdfIndexStatus."""
 
     @staticmethod
     def _setup_tmp_download(svc):
@@ -715,52 +547,6 @@ class TestPhase4ExtractionWiring:
         result.file_path = tmp_path
         svc.download_service.download_to_tempfile = AsyncMock(return_value=result)
         return tmp_path
-
-    async def test_index_uses_configured_backend(
-        self, indexing_service, mock_db, mock_embedding
-    ):
-        """get_extractor is called with settings.EXTRACTION_BACKEND."""
-        mock_embedding.embed_texts = AsyncMock(return_value=[[0.1] * 384])
-
-        pdf_row = MagicMock()
-        pdf_row.id = uuid.uuid4()
-        pdf_row.title = "T"
-        pdf_row.source_url = "https://example.com/test.pdf"
-        pdf_row.github_sha = None
-        pdf_row.drive_file_id = None
-        pdf_row.filename = "test.pdf"
-        user = MagicMock()
-        user.id = uuid.uuid4()
-        status = PdfIndexStatus(pdf_id="pdf-1", user_id="user-1", status="not_indexed")
-
-        tmp_path = self._setup_tmp_download(indexing_service)
-        extractor = MagicMock()
-        extractor.extract = MagicMock(return_value=_make_doc(backend="pymupdf4llm"))
-
-        try:
-            with (
-                patch(
-                    "app.services.indexing_service.settings.EXTRACTION_BACKEND",
-                    "pymupdf4llm",
-                ),
-                patch(
-                    "app.services.indexing_service.get_extractor",
-                    return_value=extractor,
-                ) as mock_get,
-                patch(
-                    "app.services.indexing_service.validate_extraction",
-                    return_value=MagicMock(is_usable=True, warnings=[]),
-                ),
-                patch(
-                    "app.services.indexing_service.chunk_document",
-                    return_value=[_chunk()],
-                ),
-            ):
-                await indexing_service.index_pdf(pdf_row, user, status, mock_db)
-        finally:
-            tmp_path.unlink(missing_ok=True)
-
-        mock_get.assert_called_once_with("pymupdf4llm")
 
     async def test_index_persists_chunk_type(
         self, indexing_service, mock_db, mock_embedding

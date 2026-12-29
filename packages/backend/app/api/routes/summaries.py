@@ -1,6 +1,5 @@
 """Per-paper structured summary routes (B1)."""
 
-import asyncio
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -9,10 +8,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user, resolve_api_key_with_quota
-from app.core.http_client import HTTPClientState
 from app.core.config import settings
 from app.db.models import Pdf, PdfSummary, User
 from app.middleware.rate_limit import limiter
+from app.modules.jobs import SummarizePdf, enqueue, is_active
 from app.schemas.summary import PdfSummaryResponse, PdfSummaryUpdate
 from app.services import summary_service
 from app.services.insight_service import mark_collections_stale_for_pdf
@@ -67,37 +66,22 @@ async def generate_summary(
             .with_for_update()
         )
     ).scalar_one()
-    if row.status == "generating" and not summary_service.is_summary_stale_generating(
-        row
-    ):
+    job = SummarizePdf(user_id=current_user.id, pdf_id=pdf_id)
+    if await is_active(db, job):
         raise HTTPException(
             status_code=409, detail="Summary generation already in progress."
         )
 
-    resolution, _ = await resolve_api_key_with_quota(
-        current_user, db, "summary", commit=False
-    )
+    # Refuse now what the job would refuse: no key, no credits.
+    await resolve_api_key_with_quota(current_user, db, "summary", commit=False)
 
     row.status = "generating"
     row.progress_pct = 0
     row.error_message = None
+    await enqueue(db, job)
 
     await db.commit()
     await db.refresh(row)
-
-    llm_client = HTTPClientState.get_llm_client(request.app)
-    asyncio.create_task(
-        summary_service.run_generation(
-            pdf_id=pdf_id,
-            user_id=current_user.id,
-            provider=resolution.provider,
-            api_key=resolution.api_key,
-            model=resolution.model,
-            llm_client=llm_client,
-            key_mode="app" if resolution.is_in_house else "byok",
-            user_tier=current_user.tier,
-        )
-    )
     return row
 
 

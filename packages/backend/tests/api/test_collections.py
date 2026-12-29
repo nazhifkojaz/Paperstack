@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import httpx
 import pytest
 from httpx import AsyncClient
@@ -18,6 +18,7 @@ from app.db.models import (
 )
 from app.api.routes.collections import _split_authors
 from app.core.security import create_access_token
+from app.modules.jobs import BuildGraph, BuildInsight, SummarizePdf, enqueue
 from app.services.exceptions import QuotaExhaustedError
 from app.services.quota_service import quota_service
 from tests.fixtures import (
@@ -28,7 +29,7 @@ from tests.fixtures import (
 )
 from tests.helpers import (
     GatedSummaryResolver,
-    make_create_task_stub,
+    queued_jobs,
     setup_http_client_mocks,
 )
 
@@ -786,18 +787,13 @@ class TestBulkSummarizeCollection:
         )
         await db_session.commit()
 
-        create_task_stub = make_create_task_stub(
-            asyncio.create_task, "run_bulk_generation"
-        )
         with (
             patch(
                 "app.api.routes.collections.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch("app.api.routes.collections.asyncio.create_task") as mock_create_task,
         ):
             mock_resolve.side_effect = _make_resolve(unlimited=True)
-            mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
                 f"/v1/collections/{col.id}/summaries",
@@ -808,7 +804,7 @@ class TestBulkSummarizeCollection:
         data = response.json()
         assert data["skipped_complete"] == 1
         assert [str(missing_pdf.id)] == [q for q in data["queued"]]
-        assert len(create_task_stub.background_tasks) == 1
+        assert await queued_jobs(db_session) == [f"summarize_pdf:{missing_pdf.id}"]
 
     async def test_bulk_queues_every_candidate_and_charges_none_up_front(
         self, client: AsyncClient, auth_headers, db_session, test_user
@@ -840,18 +836,13 @@ class TestBulkSummarizeCollection:
         )
         await db_session.commit()
 
-        create_task_stub = make_create_task_stub(
-            asyncio.create_task, "run_bulk_generation"
-        )
         with (
             patch(
                 "app.api.routes.collections.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch("app.api.routes.collections.asyncio.create_task") as mock_create_task,
         ):
             mock_resolve.side_effect = _make_resolve(unlimited=False)
-            mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
                 f"/v1/collections/{col.id}/summaries",
@@ -861,9 +852,10 @@ class TestBulkSummarizeCollection:
         assert response.status_code == 202
         data = response.json()
         # The route cannot know what three papers will cost, so it queues them
-        # all; run_bulk_generation re-checks the budget before each one and
-        # fails the remainder if the pool goes dry mid-run.
+        # all; each job re-checks the budget before its paper, so the remainder
+        # fails if the pool goes dry mid-run.
         assert len(data["queued"]) == 3
+        assert len(await queued_jobs(db_session)) == 3
         assert data["total_papers"] == 3
         assert "skipped_quota" not in data
         quota = (
@@ -934,8 +926,6 @@ class TestBulkSummarizeCollection:
             candidate_ids = {failed.id, missing.id}
 
         gated_resolver = GatedSummaryResolver()
-        real_create_task = asyncio.create_task
-        task_stub = make_create_task_stub(real_create_task, "run_bulk_generation")
         headers = {"Authorization": f"Bearer {create_access_token(concurrent_user.id)}"}
         url = f"/v1/collections/{collection_id}/summaries"
         first_client, second_client = concurrent_clients
@@ -944,14 +934,12 @@ class TestBulkSummarizeCollection:
                 "app.api.routes.collections.resolve_api_key_with_quota",
                 new=gated_resolver,
             ),
-            patch(
-                "app.api.routes.collections.asyncio.create_task",
-                side_effect=task_stub,
-            ),
         ):
-            first_request = real_create_task(first_client.post(url, headers=headers))
+            first_request = asyncio.create_task(first_client.post(url, headers=headers))
             await asyncio.wait_for(gated_resolver.first_entered.wait(), timeout=2)
-            second_request = real_create_task(second_client.post(url, headers=headers))
+            second_request = asyncio.create_task(
+                second_client.post(url, headers=headers)
+            )
             try:
                 with pytest.raises(asyncio.TimeoutError):
                     await asyncio.wait_for(
@@ -973,9 +961,11 @@ class TestBulkSummarizeCollection:
         assert len(queued) == len(candidate_ids)
         assert all(response.json()["skipped_complete"] == 1 for response in responses)
         assert gated_resolver.call_count == 1
-        assert len(task_stub.background_tasks) == 1
 
         async with concurrent_session_factory() as session:
+            assert set(await queued_jobs(session)) == {
+                f"summarize_pdf:{pdf_id}" for pdf_id in candidate_ids
+            }
             rows = (
                 (
                     await session.execute(
@@ -1152,16 +1142,13 @@ class TestCollectionInsights:
         setup_http_client_mocks()
         col = await self._seed_collection_with_summaries(db_session, test_user, n=2)
 
-        stub = make_create_task_stub(asyncio.create_task, "run_insight")
         with (
             patch(
                 "app.api.routes.collections.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch("app.api.routes.collections.asyncio.create_task") as mock_ct,
         ):
             mock_resolve.side_effect = _make_resolve(unlimited=True)
-            mock_ct.side_effect = stub
             response = await client.post(
                 f"/v1/collections/{col.id}/synthesize",
                 headers=auth_headers,
@@ -1172,7 +1159,7 @@ class TestCollectionInsights:
         assert data["kind"] == "synthesis"
         assert data["status"] == "generating"
         assert data["is_stale"] is False
-        assert len(stub.background_tasks) == 1
+        assert await queued_jobs(db_session) == [f"build_insight:{col.id}:synthesis"]
 
     async def test_gaps_returns_202(
         self, client: AsyncClient, auth_headers, db_session, test_user
@@ -1180,16 +1167,13 @@ class TestCollectionInsights:
         setup_http_client_mocks()
         col = await self._seed_collection_with_summaries(db_session, test_user, n=2)
 
-        stub = make_create_task_stub(asyncio.create_task, "run_insight")
         with (
             patch(
                 "app.api.routes.collections.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch("app.api.routes.collections.asyncio.create_task") as mock_ct,
         ):
             mock_resolve.side_effect = _make_resolve(unlimited=True)
-            mock_ct.side_effect = stub
             response = await client.post(
                 f"/v1/collections/{col.id}/insights/gaps",
                 headers=auth_headers,
@@ -1252,8 +1236,6 @@ class TestCollectionInsights:
             collection_id = collection.id
 
         gated_resolver = GatedSummaryResolver()
-        real_create_task = asyncio.create_task
-        task_stub = make_create_task_stub(real_create_task, "run_insight")
         headers = {"Authorization": f"Bearer {create_access_token(concurrent_user.id)}"}
         url = f"/v1/collections/{collection_id}/{path}"
         first_client, second_client = concurrent_clients
@@ -1262,14 +1244,12 @@ class TestCollectionInsights:
                 "app.api.routes.collections.resolve_api_key_with_quota",
                 new=gated_resolver,
             ),
-            patch(
-                "app.api.routes.collections.asyncio.create_task",
-                side_effect=task_stub,
-            ),
         ):
-            first_request = real_create_task(first_client.post(url, headers=headers))
+            first_request = asyncio.create_task(first_client.post(url, headers=headers))
             await asyncio.wait_for(gated_resolver.first_entered.wait(), timeout=2)
-            second_request = real_create_task(second_client.post(url, headers=headers))
+            second_request = asyncio.create_task(
+                second_client.post(url, headers=headers)
+            )
             try:
                 with pytest.raises(asyncio.TimeoutError):
                     await asyncio.wait_for(
@@ -1283,8 +1263,10 @@ class TestCollectionInsights:
 
         assert sorted(response.status_code for response in responses) == [202, 409]
         assert gated_resolver.call_count == 1
-        assert len(task_stub.background_tasks) == 1
         async with concurrent_session_factory() as session:
+            assert await queued_jobs(session) == [
+                f"build_insight:{collection_id}:{kind}"
+            ]
             insights = (
                 (
                     await session.execute(
@@ -1332,6 +1314,12 @@ class TestCollectionInsights:
                 kind="synthesis",
                 status="generating",
             )
+        )
+        await enqueue(
+            db_session,
+            BuildInsight(
+                user_id=test_user.id, collection_id=col.id, insight="synthesis"
+            ),
         )
         await db_session.commit()
 
@@ -2135,18 +2123,15 @@ class TestCollectionGraph:
         self, client: AsyncClient, auth_headers, db_session, test_user
     ) -> None:
         col = await self._seed_collection_with_members(db_session, test_user, n=2)
-        stub = make_create_task_stub(asyncio.create_task, "run_graph_build")
-        with patch("app.api.routes.collections.asyncio.create_task") as mock_ct:
-            mock_ct.side_effect = stub
-            response = await client.post(
-                f"/v1/collections/{col.id}/graph", headers=auth_headers
-            )
+        response = await client.post(
+            f"/v1/collections/{col.id}/graph", headers=auth_headers
+        )
         assert response.status_code == 202
         data = response.json()
         assert data["kind"] == "graph"
         assert data["status"] == "generating"
         assert data["is_stale"] is False
-        assert len(stub.background_tasks) == 1
+        assert await queued_jobs(db_session) == [f"build_graph:{col.id}"]
 
     async def test_build_400_when_fewer_than_2_members(
         self, client: AsyncClient, auth_headers, db_session, test_user
@@ -2169,6 +2154,10 @@ class TestCollectionGraph:
                 kind="graph",
                 status="generating",
             )
+        )
+        await enqueue(
+            db_session,
+            BuildGraph(user_id=test_user.id, collection_id=col.id),
         )
         await db_session.commit()
         response = await client.post(
@@ -2334,7 +2323,7 @@ class TestOverviewUserScoping:
 class TestBulkStaleGenerating:
     """Task 1: bulk summarize retriggers stuck 'generating' members."""
 
-    async def test_bulk_retriggers_stale_generating_member(
+    async def test_bulk_retriggers_generating_member_without_a_job(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ) -> None:
         setup_http_client_mocks()
@@ -2356,10 +2345,9 @@ class TestBulkStaleGenerating:
                 pdf_id=stuck.id,
                 user_id=test_user.id,
                 status="generating",
-                updated_at=datetime.now(timezone.utc) - timedelta(minutes=15),
             )
         )
-        # Fresh 'generating' — genuinely running, must NOT be retriggered.
+        # This one has a job: genuinely running, must NOT be retriggered.
         db_session.add(
             PdfSummary(
                 pdf_id=running.id,
@@ -2367,20 +2355,16 @@ class TestBulkStaleGenerating:
                 status="generating",
             )
         )
+        await enqueue(db_session, SummarizePdf(user_id=test_user.id, pdf_id=running.id))
         await db_session.commit()
 
-        create_task_stub = make_create_task_stub(
-            asyncio.create_task, "run_bulk_generation"
-        )
         with (
             patch(
                 "app.api.routes.collections.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch("app.api.routes.collections.asyncio.create_task") as mock_create_task,
         ):
             mock_resolve.side_effect = _make_resolve(unlimited=True)
-            mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
                 f"/v1/collections/{col.id}/summaries", headers=auth_headers

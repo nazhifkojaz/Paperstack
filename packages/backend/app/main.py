@@ -1,5 +1,4 @@
-import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
@@ -7,11 +6,8 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api import deps
 from app.core.config import settings
-from app.core.anthropic_client import close_anthropic_client
 from app.core.http_client import HTTPClientState
-from app.db.engine import SessionLocal
-from app.services.config_service import config_service, refresh_config_periodically
-from app.services.model_formats import model_formats
+from app.services.runtime import runtime
 from app.middleware.security import SecurityHeadersMiddleware
 from app.middleware.rate_limit import limiter, rate_limit_exceeded_handler
 from app.api.routes import (
@@ -44,26 +40,11 @@ async def lifespan(app: FastAPI):
     Initializes shared resources on startup and cleans up on shutdown.
     """
     HTTPClientState.init_http_clients(app)
-
-    # Warm the runtime-config cache before serving, so the first request reads
-    # the live catalog rather than the built-in fallback. A failure here is
-    # logged and swallowed inside refresh() — the app still boots on the
-    # fallback catalog rather than refusing to start on a database blip.
-    async with SessionLocal() as session:
-        await config_service.refresh(session)
-        await model_formats.refresh(session)
-    model_formats.configure(SessionLocal)
-
-    refresh_task = asyncio.create_task(refresh_config_periodically(SessionLocal))
-
     try:
-        yield
+        async with runtime():
+            yield
     finally:
-        refresh_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await refresh_task
         await HTTPClientState.close_http_clients(app)
-        await close_anthropic_client()
 
 
 def operation_id(route: APIRoute) -> str:

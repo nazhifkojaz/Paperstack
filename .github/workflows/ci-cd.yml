@@ -1,8 +1,7 @@
 name: CI/CD
 
 on:
-  pull_request:
-    branches: [main]
+  pull_request: # whatever its target, so stacked ones are checked too
   push:
     branches: [main]
 
@@ -291,6 +290,14 @@ jobs:
           if [[ "$healthy" != "true" ]]; then
             "${compose[@]}" ps
             "${compose[@]}" logs --tail=100 api web
+            exit 1
+          fi
+
+          # Without the worker the site loads, but nothing gets indexed.
+          if ! "${compose[@]}" up -d --no-build --wait --wait-timeout 180 \
+            worker </dev/null; then
+            "${compose[@]}" ps
+            "${compose[@]}" logs --tail=100 worker
             exit 1
           fi
 

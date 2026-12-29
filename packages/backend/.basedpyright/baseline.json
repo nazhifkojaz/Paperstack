@@ -112,24 +112,6 @@
                 }
             }
         ],
-        "./app/api/routes/auto_highlight.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 13,
-                    "endColumn": 17,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 59,
-                    "endColumn": 75,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./app/api/routes/chat.py": [
             {
                 "code": "reportGeneralTypeIssues",

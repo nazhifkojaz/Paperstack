@@ -1255,7 +1255,7 @@ export const dashboardUserDetail = <ThrowOnError extends boolean = false>(option
 /**
  * Analyze Paper
  *
- * Kick off background paper analysis. Returns 202 immediately.
+ * Queue a paper analysis for the worker. Returns 202 immediately.
  */
 export const analyzePaper = <ThrowOnError extends boolean = false>(options: Options<AnalyzePaperData, ThrowOnError>): RequestResult<AnalyzePaperResponses, AnalyzePaperErrors, ThrowOnError> => (options.client ?? client).post<AnalyzePaperResponses, AnalyzePaperErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

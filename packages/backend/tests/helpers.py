@@ -3,6 +3,9 @@
 import asyncio
 from unittest.mock import MagicMock
 
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.services.quota_service import quota_service
 
 
@@ -45,20 +48,15 @@ def setup_http_client_mocks() -> None:
     deps.get_embedding_http_client = override_get_embedding_http_client
 
 
-def make_create_task_stub(real_create_task, *captured_names: str):
-    """Capture and close selected background coroutines during route tests."""
-    background_tasks = []
-
-    def _create_task(coro):
-        coro_name = getattr(getattr(coro, "cr_code", None), "co_name", None)
-        if coro_name in captured_names:
-            background_tasks.append(coro)
-            coro.close()
-            return MagicMock()
-        return real_create_task(coro)
-
-    _create_task.background_tasks = background_tasks
-    return _create_task
+async def queued_jobs(db: AsyncSession) -> list[str]:
+    """Keys of the jobs waiting for the worker, in the order it would take them."""
+    rows = await db.execute(
+        text(
+            "SELECT dedupe_key FROM pgqueuer WHERE status = 'queued'"
+            " ORDER BY priority DESC, id"
+        )
+    )
+    return list(rows.scalars())
 
 
 class GatedSummaryResolver:

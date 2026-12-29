@@ -7,16 +7,27 @@ from datetime import datetime, timezone
 from time import perf_counter
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.engine import SessionLocal
-from app.db.models import CollectionInsight, PdfCollection, PdfSummary
+from app.db.models import (
+    Citation,
+    Collection,
+    CollectionInsight,
+    Pdf,
+    PdfCollection,
+    PdfSummary,
+)
+from app.services.job_access import JobAccessDenied, resolve_job_access
 from app.services.llm_service import LLMService
 from app.services.quota_service import DEFAULT_TIER
 from app.services.usage_service import charge_and_record
 
 logger = logging.getLogger(__name__)
+
+MIN_SUMMARIZED_PAPERS = 2
+TOO_FEW_SUMMARIES = "Generate summaries for at least 2 papers first."
 
 # Cap the bundle at 20 papers and ~1200 chars per paper block.
 MAX_BUNDLE_PAPERS = 20
@@ -193,8 +204,7 @@ async def run_insight(
     key_mode: str | None = None,
     user_tier: str = DEFAULT_TIER,
 ) -> None:
-    """Background task for one collection insight. The route has already set
-    status='generating' and committed."""
+    """Generate one collection insight. Its row is already 'generating'."""
     try:
         # Phase 1: reload complete summaries, build the bundle.
         async with SessionLocal() as db:
@@ -337,3 +347,69 @@ async def run_insight(
             kind,
         )
         await _mark_failed(collection_id, kind, "Unexpected insight failure")
+
+
+async def load_summarized_papers(
+    db: AsyncSession, collection_id: uuid.UUID, user_id: uuid.UUID
+) -> list[tuple[uuid.UUID, str, int | None]]:
+    """Papers in the collection with a finished summary: (id, title, year).
+
+    Ordered by title, so a paper keeps its number in the prompt.
+    """
+    rows = await db.execute(
+        select(Pdf.id, Pdf.title, Citation.year)
+        .join(PdfCollection, PdfCollection.pdf_id == Pdf.id)
+        .outerjoin(Citation, Citation.pdf_id == Pdf.id)
+        .join(
+            PdfSummary,
+            (PdfSummary.pdf_id == Pdf.id) & (PdfSummary.user_id == user_id),
+        )
+        .where(
+            PdfCollection.collection_id == collection_id,
+            Pdf.user_id == user_id,
+            PdfSummary.status == "complete",
+        )
+        .order_by(Pdf.title)
+    )
+    return [(pdf_id, title, year) for pdf_id, title, year in rows]
+
+
+async def run_insight_job(
+    collection_id: uuid.UUID,
+    user_id: uuid.UUID,
+    kind: str,
+    llm_client: httpx.AsyncClient,
+) -> None:
+    """Worker job: one collection insight on the user's current pick."""
+    try:
+        access = await resolve_job_access(user_id, "summary")
+    except JobAccessDenied as exc:
+        await _mark_failed(collection_id, kind, str(exc))
+        return
+    async with SessionLocal() as db:
+        collection = await db.get(Collection, collection_id)
+        if collection is None:
+            return  # deleted since it was queued
+        paper_refs = await load_summarized_papers(db, collection_id, user_id)
+        total_members = await db.scalar(
+            select(func.count(PdfCollection.pdf_id)).where(
+                PdfCollection.collection_id == collection_id
+            )
+        )
+    if len(paper_refs) < MIN_SUMMARIZED_PAPERS:
+        await _mark_failed(collection_id, kind, TOO_FEW_SUMMARIES)
+        return
+    await run_insight(
+        collection_id=collection_id,
+        user_id=user_id,
+        collection_name=collection.name,
+        kind=kind,
+        paper_refs=paper_refs,
+        total_members=total_members or 0,
+        provider=access.provider,
+        api_key=access.api_key,
+        model=access.model,
+        llm_client=llm_client,
+        key_mode=access.key_mode,
+        user_tier=access.user_tier,
+    )

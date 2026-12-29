@@ -209,6 +209,18 @@ uv run lint-imports      # which module may import which
 - **New code** goes in `app/modules/<feature>/` (or `app/worker/`), which is checked in strict mode and never has a baseline.
 - The import layers are in `pyproject.toml` under `[tool.importlinter]`. A module may only import from the layers below it. When you add the first package under `app/modules`, add it to the layers, plus a rule that keeps modules from importing each other's internals.
 
+### Background jobs
+
+Slow work runs in the worker (`python -m app.worker`, started by `pnpm dev`), never in the API: no `asyncio.create_task` in a route. To add a job:
+
+1. Add a payload class to `app/modules/jobs/queue.py`. It holds ids only, never an API key or the content to work on: payloads are stored in the database.
+2. Register its function in `app/worker/handlers.py`. It has to cope with running twice, because a job whose worker died is started again. It looks up the key, model and credits with `resolve_job_access`.
+3. In the route, call `enqueue(db, job)` **before** `db.commit()`, so the job exists exactly when the change it belongs to does.
+
+`is_active(db, job)` tells whether a job is waiting or running. Use that, not a timeout, to decide if a row that says `generating` is stuck. Only the worker indexes PDFs and only a child process reads them (`extractors/isolated.py`); everything else calls `ensure_indexed`, which waits.
+
+The queue's tables belong to PgQueuer. When upgrading it, add a migration with the output of `pgq upgrade --plan`, or `tests/modules/test_jobs.py` fails.
+
 ## API client
 
 `packages/api-client` is the TypeScript client for our API. Everything in its `src/`, and `openapi.json`, is generated: never edit them by hand. After changing an endpoint or a schema, run this from the repo root and commit the result, or CI fails:

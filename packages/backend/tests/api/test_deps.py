@@ -14,7 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.deps import resolve_api_key_with_quota
-from app.services.api_key_service import ApiKeyResolution
+from app.services.api_key_service import ApiKeyResolution, ApiKeyService
 from app.services.exceptions import ApiKeyNotFoundError, QuotaExhaustedError
 
 
@@ -23,11 +23,9 @@ def _make_user(tier="free"):
 
 
 def _make_db(prefs=None):
-    """Minimal AsyncSession double. Only ``execute``/``commit`` are touched."""
+    """Minimal AsyncSession double. Only ``scalar``/``commit`` are touched."""
     db = AsyncMock()
-    result = MagicMock()
-    result.scalar_one_or_none.return_value = prefs
-    db.execute.return_value = result
+    db.scalar.return_value = prefs
     return db
 
 
@@ -42,7 +40,7 @@ def _make_prefs(model="org/model", source="paperstack", analysis_source=None):
 
 def _patch_services(monkeypatch, resolver_return=None, resolver_raises=None):
     """Patch the lazily-imported service singletons inside the function."""
-    api_key_service = MagicMock()
+    api_key_service = ApiKeyService()
     quota_service = MagicMock()
 
     resolver = AsyncMock()

@@ -31,6 +31,11 @@ if (
     config.set_main_option("sqlalchemy.url", settings.effective_database_url)
 
 
+def include_name(name, type_, parent_names):
+    """Keep autogenerate away from the job queue's tables, which aren't ours."""
+    return not (type_ == "table" and name and name.startswith("pgqueuer"))
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
@@ -56,7 +61,11 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection):
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_name=include_name,
+    )
 
     with context.begin_transaction():
         context.run_migrations()

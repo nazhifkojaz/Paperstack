@@ -1,51 +1,30 @@
 """Per-paper structured summary generation (B1)."""
 
-import asyncio
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from time import perf_counter
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.db.engine import SessionLocal
 from app.db.models import Pdf, PdfChunk, PdfSummary, User
-from app.services.exceptions import IndexingError, QuotaExhaustedError
+from app.services.exceptions import IndexingError
 from app.services.indexing_service import IndexingService
 from app.services.insight_service import mark_collections_stale_for_pdf
+from app.services.job_access import JobAccessDenied, resolve_job_access
 from app.services.llm_service import LLMService, SUMMARY_FIELDS
 from app.services.pdf_download_service import pdf_download_service
 from app.services.pdf_text_utils import extract_summary_source_text
-from app.services.quota_service import DEFAULT_TIER, quota_service
+from app.services.quota_service import DEFAULT_TIER
 from app.services.usage_service import charge_and_record
 
 logger = logging.getLogger(__name__)
 
 # Fields the LLM writes; used to respect edited_fields on regeneration.
 _GENERATED_FIELDS = SUMMARY_FIELDS + ("key_claims",)
-
-# Recovery window for a summary stuck in 'generating'. Jobs are process-local
-# asyncio tasks, so a restart mid-generation would otherwise brick the row
-# forever (permanent 409). Mirrors _INSIGHT_STALE_THRESHOLD.
-SUMMARY_STALE_THRESHOLD = timedelta(minutes=10)
-
-
-def is_summary_stale_generating(row: PdfSummary) -> bool:
-    """True when a ``generating`` row is stuck and safe to re-trigger.
-
-    A row is considered stuck when it has been ``generating`` with an
-    ``updated_at`` older than :data:`SUMMARY_STALE_THRESHOLD` — far above normal
-    single-paper generation time, so a genuinely-running job is never disturbed
-    (and the run-side ``status != "generating"`` guards handle supersession).
-    """
-    if row.status != "generating":
-        return False
-    if row.updated_at is None:
-        return False  # freshly reserved; treat as running
-    return row.updated_at < datetime.now(timezone.utc) - SUMMARY_STALE_THRESHOLD
 
 
 async def compute_paper_embedding(
@@ -159,8 +138,7 @@ async def run_generation(
     key_mode: str | None = None,
     user_tier: str = DEFAULT_TIER,
 ) -> None:
-    """Background task for one paper. The route has already set
-    status='generating' and committed."""
+    """Generate one paper's summary. Its row is already 'generating'."""
     try:
         # Phase 1: ensure indexed, gather source text, store the paper
         # embedding (cheap, no LLM — lands even if the LLM later fails).
@@ -261,63 +239,27 @@ async def run_generation(
         await _mark_failed(pdf_id, user_id, "Unexpected summary failure")
 
 
-async def run_bulk_generation(
-    pdf_ids: list[uuid.UUID],
-    user_id: uuid.UUID,
-    provider: str,
-    api_key: str,
-    model: str | None,
-    llm_client: httpx.AsyncClient,
-    key_mode: str | None = None,
-    user_tier: str = DEFAULT_TIER,
+async def run_summary_job(
+    pdf_id: uuid.UUID, user_id: uuid.UUID, llm_client: httpx.AsyncClient
 ) -> None:
-    """Background task for a collection: bounded-concurrency fan-out.
+    """Worker job: summarize one paper on the user's current pick.
 
-    The route gates once, for the run as a whole — it cannot know in advance
-    what a collection of papers will cost, and pre-charging per candidate would
-    just be the old per-feature counter under a new name. Instead each paper is
-    gated as its turn comes up, so a run that exhausts the budget half way
-    through stops there and marks the remainder failed with a quota message,
-    rather than silently spending past zero.
-
-    BYOK runs are never gated: ``key_mode`` other than ``"app"`` skips the
-    check entirely, matching the deduction side.
+    Credits are checked here, per paper: summarizing a collection queues one job
+    each, so a run that uses up the budget half way stops there and marks the
+    remaining papers failed instead of spending past zero.
     """
-    semaphore = asyncio.Semaphore(max(1, settings.SUMMARY_BULK_CONCURRENCY))
-    metered = key_mode == "app"
-    exhausted = False
-
-    async def _has_credits() -> bool:
-        """Gate one paper. Fail-open: a checking error lets the paper run."""
-        nonlocal exhausted
-        if not metered or exhausted:
-            return not exhausted
-        try:
-            async with SessionLocal() as db:
-                await quota_service.check_credits(user_id, db, tier=user_tier)
-                await db.commit()
-            return True
-        except QuotaExhaustedError:
-            exhausted = True
-            return False
-        except Exception:
-            logger.warning(
-                "Credit check failed during bulk summarize for user %s; "
-                "allowing the paper through",
-                user_id,
-                exc_info=True,
-            )
-            return True
-
-    async def _one(pid: uuid.UUID) -> None:
-        async with semaphore:
-            if not await _has_credits():
-                await _mark_failed(
-                    pid, user_id, "Daily credit budget exhausted — try again tomorrow."
-                )
-                return
-            await run_generation(
-                pid, user_id, provider, api_key, model, llm_client, key_mode, user_tier
-            )
-
-    await asyncio.gather(*(_one(pid) for pid in pdf_ids), return_exceptions=True)
+    try:
+        access = await resolve_job_access(user_id, "summary")
+    except JobAccessDenied as exc:
+        await _mark_failed(pdf_id, user_id, str(exc))
+        return
+    await run_generation(
+        pdf_id=pdf_id,
+        user_id=user_id,
+        provider=access.provider,
+        api_key=access.api_key,
+        model=access.model,
+        llm_client=llm_client,
+        key_mode=access.key_mode,
+        user_tier=access.user_tier,
+    )

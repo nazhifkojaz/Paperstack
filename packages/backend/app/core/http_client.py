@@ -10,6 +10,22 @@ from fastapi import FastAPI
 from app.core.config import settings
 
 
+def new_http_client() -> httpx.AsyncClient:
+    """A client with the pooling and timeouts we use for LLM and embedding APIs."""
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(
+            connect=settings.HTTP_TIMEOUT_CONNECT,
+            read=settings.HTTP_TIMEOUT_READ,
+            write=settings.HTTP_TIMEOUT_CONNECT,
+            pool=settings.HTTP_TIMEOUT_CONNECT,
+        ),
+        limits=httpx.Limits(
+            max_connections=settings.HTTP_CONNECTION_LIMIT,
+            max_keepalive_connections=settings.HTTP_MAX_KEEPALIVE,
+        ),
+    )
+
+
 class HTTPClientState:
     """Manages HTTP client lifecycle in app.state.
 
@@ -28,29 +44,11 @@ class HTTPClientState:
         Creates clients with connection pooling configured for LLM/embedding APIs.
         Called during application startup via lifespan context manager.
         """
-        # Configure connection limits and timeouts
-        limits = httpx.Limits(
-            max_connections=settings.HTTP_CONNECTION_LIMIT,
-            max_keepalive_connections=settings.HTTP_MAX_KEEPALIVE,
-        )
-        timeout = httpx.Timeout(
-            connect=settings.HTTP_TIMEOUT_CONNECT,
-            read=settings.HTTP_TIMEOUT_READ,
-            write=settings.HTTP_TIMEOUT_CONNECT,
-            pool=settings.HTTP_TIMEOUT_CONNECT,
-        )
+        # LLM client - used for chat and explain
+        app.state.llm_http_client = new_http_client()
 
-        # LLM client - used for chat, auto-highlight, and explain features
-        app.state.llm_http_client = httpx.AsyncClient(
-            timeout=timeout,
-            limits=limits,
-        )
-
-        # Embedding client - used for vector search indexing
-        app.state.embedding_http_client = httpx.AsyncClient(
-            timeout=timeout,
-            limits=limits,
-        )
+        # Embedding client - used for vector search
+        app.state.embedding_http_client = new_http_client()
 
     @staticmethod
     async def close_http_clients(app: FastAPI) -> None:

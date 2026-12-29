@@ -1,7 +1,7 @@
 """API-level tests for per-paper summary routes (B1)."""
 
 import asyncio
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from httpx import AsyncClient
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,13 +11,14 @@ from fastapi import HTTPException
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.db.models import PdfSummary, UserUsageQuota
+from app.modules.jobs import SummarizePdf, enqueue
 from app.services.exceptions import QuotaExhaustedError
 from app.services.quota_service import quota_service
 from sqlalchemy import select
 from tests.fixtures import create_test_pdf
 from tests.helpers import (
     GatedSummaryResolver,
-    make_create_task_stub,
+    queued_jobs,
     setup_http_client_mocks,
 )
 
@@ -55,17 +56,14 @@ class TestGenerateSummary:
             db_session, user_id=test_user.id, title="Sum", filename="s.pdf"
         )
         await db_session.commit()
-        create_task_stub = make_create_task_stub(asyncio.create_task, "run_generation")
 
         with (
             patch(
                 "app.api.routes.summaries.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch("app.api.routes.summaries.asyncio.create_task") as mock_create_task,
         ):
             mock_resolve.side_effect = _make_credit_gating_resolve()
-            mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
                 f"/v1/pdfs/{pdf.id}/summary",
@@ -76,7 +74,7 @@ class TestGenerateSummary:
         data = response.json()
         assert data["status"] == "generating"
         assert data["pdf_id"] == str(pdf.id)
-        assert len(create_task_stub.background_tasks) == 1
+        assert await queued_jobs(db_session) == [f"summarize_pdf:{pdf.id}"]
 
         quota_result = await db_session.execute(
             select(UserUsageQuota).where(UserUsageQuota.user_id == test_user.id)
@@ -99,6 +97,7 @@ class TestGenerateSummary:
                 status="generating",
             )
         )
+        await enqueue(db_session, SummarizePdf(user_id=test_user.id, pdf_id=pdf.id))
         await db_session.commit()
 
         response = await client.post(
@@ -108,11 +107,11 @@ class TestGenerateSummary:
 
         assert response.status_code == 409
 
-    async def test_post_stale_generating_retriggers(
+    async def test_post_generating_without_a_job_retriggers(
         self, client: AsyncClient, auth_headers, db_session, test_user
     ):
-        # A row stuck 'generating' past the staleness window (e.g. the process
-        # died mid-generation) is re-triggerable instead of 409-ing forever.
+        # A row left 'generating' by a job that was lost is re-triggerable at
+        # once, instead of 409-ing until some timeout.
         setup_http_client_mocks()
         pdf = await create_test_pdf(
             db_session, user_id=test_user.id, title="Stuck", filename="stuck.pdf"
@@ -122,21 +121,17 @@ class TestGenerateSummary:
                 pdf_id=pdf.id,
                 user_id=test_user.id,
                 status="generating",
-                updated_at=datetime.now(timezone.utc) - timedelta(minutes=15),
             )
         )
         await db_session.commit()
 
-        create_task_stub = make_create_task_stub(asyncio.create_task, "run_generation")
         with (
             patch(
                 "app.api.routes.summaries.resolve_api_key_with_quota",
                 new_callable=AsyncMock,
             ) as mock_resolve,
-            patch("app.api.routes.summaries.asyncio.create_task") as mock_create_task,
         ):
             mock_resolve.side_effect = _make_credit_gating_resolve()
-            mock_create_task.side_effect = create_task_stub
 
             response = await client.post(
                 f"/v1/pdfs/{pdf.id}/summary",
@@ -145,7 +140,7 @@ class TestGenerateSummary:
 
         assert response.status_code == 202
         assert response.json()["status"] == "generating"
-        assert len(create_task_stub.background_tasks) == 1
+        assert await queued_jobs(db_session) == [f"summarize_pdf:{pdf.id}"]
 
     async def test_409_does_not_resolve_or_consume_quota(
         self, client: AsyncClient, auth_headers, db_session, test_user
@@ -167,6 +162,7 @@ class TestGenerateSummary:
                 ),
             ]
         )
+        await enqueue(db_session, SummarizePdf(user_id=test_user.id, pdf_id=pdf.id))
         await db_session.commit()
 
         with patch(
@@ -265,8 +261,6 @@ class TestGenerateSummary:
             pdf_id = pdf.id
 
         gated_resolver = GatedSummaryResolver()
-        real_create_task = asyncio.create_task
-        create_task_stub = make_create_task_stub(real_create_task, "run_generation")
         headers = {"Authorization": f"Bearer {create_access_token(concurrent_user.id)}"}
         url = f"/v1/pdfs/{pdf_id}/summary"
         first_client, second_client = concurrent_clients
@@ -276,14 +270,12 @@ class TestGenerateSummary:
                 "app.api.routes.summaries.resolve_api_key_with_quota",
                 new=gated_resolver,
             ),
-            patch(
-                "app.api.routes.summaries.asyncio.create_task",
-                side_effect=create_task_stub,
-            ),
         ):
-            first_request = real_create_task(first_client.post(url, headers=headers))
+            first_request = asyncio.create_task(first_client.post(url, headers=headers))
             await asyncio.wait_for(gated_resolver.first_entered.wait(), timeout=2)
-            second_request = real_create_task(second_client.post(url, headers=headers))
+            second_request = asyncio.create_task(
+                second_client.post(url, headers=headers)
+            )
             try:
                 with pytest.raises(asyncio.TimeoutError):
                     await asyncio.wait_for(
@@ -297,7 +289,6 @@ class TestGenerateSummary:
 
         assert sorted(response.status_code for response in responses) == [202, 409]
         assert gated_resolver.call_count == 1
-        assert len(create_task_stub.background_tasks) == 1
         async with concurrent_session_factory() as session:
             summaries = (
                 (
@@ -311,6 +302,7 @@ class TestGenerateSummary:
                 .scalars()
                 .all()
             )
+            jobs = await queued_jobs(session)
             quota = (
                 await session.execute(
                     select(UserUsageQuota).where(
@@ -320,6 +312,7 @@ class TestGenerateSummary:
             ).scalar_one()
         assert len(summaries) == 1
         assert summaries[0].status == "generating"
+        assert jobs == [f"summarize_pdf:{pdf_id}"]
         # The contended resource is the summary row, not the budget — the gate
         # spends nothing either way.
         assert quota.credit_balance_millis == settings.QUOTA_CREDITS_DAILY * 1000
