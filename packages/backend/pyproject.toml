@@ -27,6 +27,7 @@ dependencies = [
     "markdown-it-py>=3.0.0", # token-stream parser for the markdown chunker/extractor
     "anthropic>=1.13.0",
     "pgqueuer==2.5.0",
+    "boto3>=1.45",
 ]
 
 [project.optional-dependencies]
@@ -45,7 +46,9 @@ dev = [
     "asyncpg-stubs>=0.31.3",
     "basedpyright>=1.40.3",
     "import-linter>=2.18",
+    "moto[s3]>=5.2",
     "ruff>=0.15.11",
+    "types-boto3[s3]>=1.44,<1.45",
 ]
 
 # Type checking. Code written before the rework is checked in "basic" mode, with
@@ -72,7 +75,7 @@ layers = [
     "app.worker | app.api",
     "app.middleware",
     "app.services : app.agent",
-    "app.modules.jobs",
+    "app.modules.jobs | app.modules.files",
     "app.utils",
     "app.db",
     "app.schemas",
@@ -87,6 +90,12 @@ name = "Internals of app.modules.jobs"
 type = "protected"
 protected_modules = ["app.modules.jobs.queue"]
 allowed_importers = ["app.modules.jobs"]
+
+[[tool.importlinter.contracts]]
+name = "Internals of app.modules.files"
+type = "protected"
+protected_modules = ["app.modules.files.bucket"]
+allowed_importers = ["app.modules.files"]
 
 [tool.uv]
 # pymupdf4llm asks for this layout model, but its licence only allows

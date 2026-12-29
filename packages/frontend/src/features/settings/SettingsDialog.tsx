@@ -88,44 +88,53 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
                 {/* Storage section */}
                 <div className="space-y-3">
                     <h3 className="text-sm font-medium">Storage</h3>
-                    <p className="text-xs text-muted-foreground">
-                        Choose where new PDFs are stored. Existing PDFs are not moved.
-                    </p>
-                    <div className="flex flex-col gap-2">
-                        {PROVIDERS.map((p) => {
-                            const isActive = user?.storage_provider === p.id
-                            const isConnected = connectedProviders.has(p.id)
-                            return (
-                                <div
-                                    key={p.id}
-                                    className={`flex items-center justify-between rounded-lg border p-3 ${
-                                        isActive ? 'border-primary bg-primary/5' : 'border-border'
-                                    }`}
-                                >
-                                    <div className="space-y-0.5">
-                                        <p className="text-sm font-medium">{p.label}</p>
-                                        <p className="text-xs text-muted-foreground">{p.description}</p>
-                                    </div>
-                                    {isActive ? (
-                                        <span className="text-xs font-medium text-primary">Active</span>
-                                    ) : isConnected ? (
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            disabled={loading}
-                                            onClick={() => handleStorageSwitch(p.id)}
+                    {user?.files_hosted ? (
+                        <p className="text-xs text-muted-foreground">
+                            Paperstack stores the PDFs you add. PDFs from before are still in
+                            your GitHub repo or Google Drive, and open as usual.
+                        </p>
+                    ) : (
+                        <>
+                            <p className="text-xs text-muted-foreground">
+                                Choose where new PDFs are stored. Existing PDFs are not moved.
+                            </p>
+                            <div className="flex flex-col gap-2">
+                                {PROVIDERS.map((p) => {
+                                    const isActive = user?.storage_provider === p.id
+                                    const isConnected = connectedProviders.has(p.id)
+                                    return (
+                                        <div
+                                            key={p.id}
+                                            className={`flex items-center justify-between rounded-lg border p-3 ${
+                                                isActive ? 'border-primary bg-primary/5' : 'border-border'
+                                            }`}
                                         >
-                                            Switch
-                                        </Button>
-                                    ) : (
-                                        <span className="text-xs text-muted-foreground">
-                                            Not connected
-                                        </span>
-                                    )}
-                                </div>
-                            )
-                        })}
-                    </div>
+                                            <div className="space-y-0.5">
+                                                <p className="text-sm font-medium">{p.label}</p>
+                                                <p className="text-xs text-muted-foreground">{p.description}</p>
+                                            </div>
+                                            {isActive ? (
+                                                <span className="text-xs font-medium text-primary">Active</span>
+                                            ) : isConnected ? (
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    disabled={loading}
+                                                    onClick={() => handleStorageSwitch(p.id)}
+                                                >
+                                                    Switch
+                                                </Button>
+                                            ) : (
+                                                <span className="text-xs text-muted-foreground">
+                                                    Not connected
+                                                </span>
+                                            )}
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                        </>
+                    )}
                 </div>
 
                 <Separator />

@@ -1,6 +1,6 @@
 import logging
 import uuid
-from typing import List, Optional
+from typing import List
 
 import httpx
 from fastapi import (
@@ -13,11 +13,13 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi.responses import StreamingResponse
 from sqlalchemy import asc, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.config import settings
+from app.core.url_safety import UrlSafetyError, ssrf_request_hook
 from app.db.models import (
     Annotation,
     AnnotationSet,
@@ -38,29 +40,16 @@ from app.schemas.pdf import (
     PdfUrlCheckRequest,
     PdfUrlCheckResponse,
 )
-from app.services import pdf_metadata
+from app.services import pdf_files, pdf_metadata
 from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.pdf_download_service import pdf_download_service
 from app.services.indexing_service import IndexingService
-from app.services.storage.factory import get_storage_backend
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-
-def _has_stored_content(pdf: Pdf) -> bool:
-    """Return True if the PDF has content stored in a backend (GitHub or Drive)."""
-    return bool(pdf.github_sha or pdf.drive_file_id)
-
-
-def _storage_file_id(pdf: Pdf) -> Optional[str]:
-    """Return the opaque file identifier for the PDF's storage backend."""
-    return pdf.drive_file_id or pdf.github_sha
-
-
-def _etag(pdf: Pdf) -> str:
-    return f'"{_storage_file_id(pdf)}"'
+_TOO_LARGE = f"PDFs can be up to {settings.MAX_PDF_BYTES // 1024**2} MB."
 
 
 def _create_default_set(pdf_id: uuid.UUID, user_id: uuid.UUID) -> AnnotationSet:
@@ -132,34 +121,39 @@ async def upload_pdf(
     db: AsyncSession = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> PdfResponse:
-    """Upload a new PDF to the user's active storage backend."""
-    if not file.filename.endswith(".pdf"):
+    """Upload a new PDF."""
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="File must be a PDF")
 
-    file_bytes = await file.read()
+    file_bytes = await file.read(settings.MAX_PDF_BYTES + 1)
+    if len(file_bytes) > settings.MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail=_TOO_LARGE)
+    # Readers accept a few stray bytes before the header, and such files exist.
+    if b"%PDF-" not in file_bytes[:1024]:
+        raise HTTPException(status_code=400, detail="This file isn't a PDF.")
+    collection_ids = _parse_project_ids(project_ids)
     filename = f"pdfs/{uuid.uuid4()}_{file.filename}"
 
     file_size = pdf_metadata.get_pdf_file_size(file_bytes)
     page_count = pdf_metadata.extract_page_count(file_bytes)
 
-    backend = await get_storage_backend(current_user, db)
-    await backend.ensure_container()
-    result = await backend.upload(filename, file_bytes, title)
-
     pdf = Pdf(
+        id=uuid.uuid4(),
         user_id=current_user.id,
         title=title,
         filename=filename,
-        github_sha=result.file_id if result.provider == "github" else None,
-        drive_file_id=result.file_id if result.provider == "google" else None,
         file_size=file_size,
         page_count=page_count,
         doi=doi,
         isbn=isbn,
     )
-    return await _persist_pdf_with_defaults(
-        db, pdf, current_user.id, _parse_project_ids(project_ids)
-    )
+    await pdf_files.store(pdf, file_bytes, current_user, db)
+    try:
+        await _persist_pdf_with_defaults(db, pdf, current_user.id, collection_ids)
+    except Exception:
+        await pdf_files.discard(pdf)
+        raise
+    return PdfResponse.model_validate(pdf)
 
 
 @router.post("/check-url", response_model=PdfUrlCheckResponse)
@@ -173,9 +167,17 @@ async def check_pdf_url(
     url_str = str(data.url)
 
     # Phase 1: HEAD request to check reachability and content-type
-    async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=30.0,
+        event_hooks={"request": [ssrf_request_hook]},
+    ) as client:
         try:
             head_resp = await client.head(url_str)
+        except UrlSafetyError:
+            return PdfUrlCheckResponse(
+                valid=False, error="This address can't be used. Check the URL."
+            )
         except httpx.TimeoutException:
             return PdfUrlCheckResponse(
                 valid=False,
@@ -228,13 +230,18 @@ async def check_pdf_url(
 
         # Phase 2: GET to check CORS and extract metadata
         try:
-            get_resp = await client.get(url_str)
-        except httpx.HTTPError:
+            async with client.stream("GET", url_str) as get_resp:
+                received = bytearray()
+                async for piece in get_resp.aiter_bytes():
+                    received += piece
+                    if len(received) > settings.MAX_PDF_BYTES:
+                        return PdfUrlCheckResponse(valid=False, error=_TOO_LARGE)
+        except (httpx.HTTPError, UrlSafetyError):
             return PdfUrlCheckResponse(
                 valid=False, error="Failed to download the PDF content."
             )
 
-        file_bytes = get_resp.content
+        file_bytes = bytes(received)
         if not file_bytes.startswith(b"%PDF-"):
             return PdfUrlCheckResponse(
                 valid=False,
@@ -424,14 +431,12 @@ async def delete_pdf(
     db: AsyncSession = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> dict[str, str]:
-    """Delete a PDF from both the database and its storage backend."""
+    """Delete a PDF and its file."""
     pdf = await db.get(Pdf, pdf_id)
     if not pdf or pdf.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="PDF not found")
 
-    if _has_stored_content(pdf):
-        backend = await get_storage_backend(current_user, db)
-        await backend.delete(_storage_file_id(pdf), pdf.filename)
+    await pdf_files.delete(pdf, current_user, db)
 
     # Mark derived collection analysis stale while the pdf_collections rows
     # still exist (they cascade-delete with the PDF below).
@@ -449,30 +454,29 @@ async def get_pdf_content(
     db: AsyncSession = Depends(deps.get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> Response:
-    """Fetch raw PDF content from the user's storage backend.
-
-    Uses ETag caching based on the storage file identifier.
-    """
+    """Return the PDF file itself. Browsers may keep it, checked by ETag."""
     pdf = await db.get(Pdf, pdf_id)
     if not pdf or pdf.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="PDF not found")
 
-    if not _has_stored_content(pdf):
+    if not pdf_files.has_file(pdf):
         raise HTTPException(
             status_code=400, detail="This PDF is URL-linked and has no stored content"
         )
 
-    etag = _etag(pdf)
+    etag = f'"{pdf_files.version(pdf)}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304)
 
-    backend = await get_storage_backend(current_user, db)
-    pdf_bytes = await backend.download_bytes(_storage_file_id(pdf), pdf.filename)
-
-    return Response(
-        content=pdf_bytes,
+    size, content = await pdf_files.stream(pdf, current_user, db)
+    return StreamingResponse(
+        content,
         media_type="application/pdf",
-        headers={"ETag": etag, "Cache-Control": "private, max-age=3600"},
+        headers={
+            "ETag": etag,
+            "Cache-Control": "private, max-age=3600",
+            "Content-Length": str(size),
+        },
     )
 
 
@@ -504,7 +508,7 @@ async def export_annotated_pdf(
     if not pdf or pdf.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="PDF not found")
 
-    if not _has_stored_content(pdf):
+    if not pdf_files.has_file(pdf):
         raise HTTPException(
             status_code=400,
             detail="Cannot export annotated PDF for URL-linked documents",
@@ -533,8 +537,7 @@ async def export_annotated_pdf(
         for ann in db_annotations
     ]
 
-    backend = await get_storage_backend(current_user, db)
-    pdf_bytes = await backend.download_bytes(_storage_file_id(pdf), pdf.filename)
+    pdf_bytes = await pdf_files.read(pdf, current_user, db)
 
     if not annotations_list:
         return Response(content=pdf_bytes, media_type="application/pdf")

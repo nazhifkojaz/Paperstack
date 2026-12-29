@@ -6,8 +6,8 @@
  * provider's key form below.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { SourceGroup } from '@/api/settings'
 import type { User } from '@/types/user'
@@ -71,6 +71,13 @@ beforeEach(() => {
     vi.mocked(settings.fetchApiKeys).mockResolvedValue([])
 })
 
+// A closing dialog sends one more event from a timer. Without waiting for it, the
+// last test can finish, and take its browser away, before that happens.
+afterEach(async () => {
+    cleanup()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+})
+
 function renderDialog() {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -113,5 +120,21 @@ describe('SettingsDialog AI area', () => {
                 'OpenCode key',
             ),
         ).toBeNull()
+    })
+})
+
+describe('SettingsDialog storage', () => {
+    it('offers a choice while PDFs are stored with GitHub or Google', async () => {
+        renderDialog()
+        expect(await screen.findByText('Active')).toBeInTheDocument()
+        expect(screen.getByText(/Choose where new PDFs are stored/)).toBeInTheDocument()
+    })
+
+    it('says so when Paperstack stores them', async () => {
+        const { user } = useAuthStore.getState()
+        useAuthStore.setState({ user: { ...user!, files_hosted: true } })
+        renderDialog()
+        expect(await screen.findByText(/Paperstack stores the PDFs you add/)).toBeInTheDocument()
+        expect(screen.queryByText('Active')).toBeNull()
     })
 })

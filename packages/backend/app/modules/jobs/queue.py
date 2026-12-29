@@ -77,6 +77,15 @@ class AutoHighlight(JobPayload):
         return f"{self.kind}:{self.cache_id}"
 
 
+class DeleteFile(JobPayload):
+    kind: ClassVar[str] = "delete_file"
+    storage_key: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}:{self.storage_key}"
+
+
 async def enqueue(
     db: AsyncSession, job: JobPayload, priority: Priority = Priority.NORMAL
 ) -> bool:

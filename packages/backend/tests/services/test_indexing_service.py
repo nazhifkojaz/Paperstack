@@ -162,6 +162,7 @@ class TestIndexPdf:
         pdf_row.id = uuid.uuid4()
         pdf_row.title = "Test Paper Title"
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
@@ -220,6 +221,7 @@ class TestIndexPdf:
         pdf_row.id = uuid.uuid4()
         pdf_row.title = "Attention Is All You Need"
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
@@ -292,6 +294,7 @@ class TestIndexPdf:
         pdf_row.id = uuid.uuid4()
         pdf_row.title = "Whatever Title"
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
@@ -342,6 +345,7 @@ class TestIndexPdf:
         pdf_row = MagicMock()
         pdf_row.id = uuid.uuid4()
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
@@ -374,6 +378,7 @@ class TestIndexPdf:
         pdf_row = MagicMock()
         pdf_row.id = uuid.uuid4()
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
@@ -413,6 +418,7 @@ class TestDownloadPdfForRow:
     ):
         row = MagicMock()
         row.source_url = source_url
+        row.storage_key = None
         row.github_sha = github_sha
         row.drive_file_id = drive_file_id
         row.filename = filename
@@ -454,7 +460,7 @@ class TestDownloadPdfForRow:
 
         try:
             with patch(
-                "app.services.indexing_service.get_storage_backend",
+                "app.services.pdf_files.get_storage_backend",
                 new_callable=AsyncMock,
             ) as mock_get_backend:
                 mock_backend = MagicMock()
@@ -505,6 +511,7 @@ class TestIndexPdfUnexpectedError:
         pdf_row = MagicMock()
         pdf_row.id = uuid.uuid4()
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
@@ -560,6 +567,7 @@ class TestPhase4ExtractionWiring:
         pdf_row.id = uuid.uuid4()
         pdf_row.title = "T"
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
@@ -614,6 +622,7 @@ class TestPhase4ExtractionWiring:
         pdf_row.id = uuid.uuid4()
         pdf_row.title = "T"
         pdf_row.source_url = "https://example.com/test.pdf"
+        pdf_row.storage_key = None
         pdf_row.github_sha = None
         pdf_row.drive_file_id = None
         pdf_row.filename = "test.pdf"
