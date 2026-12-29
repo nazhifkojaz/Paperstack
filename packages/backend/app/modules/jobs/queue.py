@@ -1,6 +1,7 @@
 """The jobs that exist, and how to queue them. PgQueuer stores and hands them out."""
 
 from collections.abc import Sequence
+from datetime import timedelta
 from enum import IntEnum
 from typing import ClassVar, Literal
 from uuid import UUID
@@ -96,10 +97,24 @@ class CopyFile(JobPayload):
         return f"{self.kind}:{self.pdf_id}"
 
 
+class DeleteAccount(JobPayload):
+    kind: ClassVar[str] = "delete_account"
+
+    @property
+    def key(self) -> str:
+        return f"{self.kind}:{self.user_id}"
+
+
 async def enqueue(
-    db: AsyncSession, job: JobPayload, priority: Priority = Priority.NORMAL
+    db: AsyncSession,
+    job: JobPayload,
+    priority: Priority = Priority.NORMAL,
+    *,
+    delay: timedelta | None = None,
 ) -> bool:
     """Queue a job in the caller's transaction: it exists only if that commits.
+
+    With ``delay``, it starts that long after now.
 
     If the same job is already waiting, no second one is added; it moves up to
     ``priority`` if that is higher. Returns False if the same job is running
@@ -110,6 +125,7 @@ async def enqueue(
         job.kind,
         job.model_dump_json().encode(),
         priority=priority,
+        execute_after=delay,
         dedupe_key=job.key,
         on_conflict="update_priority",
     )
@@ -151,6 +167,14 @@ async def drop_waiting(db: AsyncSession, job_type: type[JobPayload]) -> None:
     await db.execute(
         text("DELETE FROM pgqueuer WHERE entrypoint = :kind AND status = 'queued'"),
         {"kind": job_type.kind},
+    )
+
+
+async def cancel(db: AsyncSession, job: JobPayload) -> None:
+    """Remove a job that hasn't started, in the caller's transaction."""
+    await db.execute(
+        text("DELETE FROM pgqueuer WHERE dedupe_key = :key AND status = 'queued'"),
+        {"key": job.key},
     )
 
 

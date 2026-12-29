@@ -1,14 +1,16 @@
 """A user's own account, under /v2/account."""
 
+from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.engine import get_db
 from app.db.models import User, UserOAuthAccount
+from app.modules.account import deletion
 from app.modules.auth import get_current_user
 from app.services import storage_room
 
@@ -46,3 +48,36 @@ async def get_account(
         bytes=size,
         bytes_limit=storage_room.limit_bytes(user.tier),
     )
+
+
+class DeletionRequest(BaseModel):
+    username: str  # typed by hand, to be sure
+
+
+class Deletion(BaseModel):
+    delete_after: datetime
+
+
+@router.post("/deletion", response_model=Deletion)
+async def request_account_deletion(
+    data: DeletionRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Deletion:
+    """Delete this account, with everything in it, after a week."""
+    if data.username.strip().lower() != user.username.lower():
+        raise HTTPException(status_code=422, detail="That isn't your username.")
+    return Deletion(delete_after=await deletion.request_deletion(db, user))
+
+
+@router.delete("/deletion", status_code=204)
+async def keep_account(
+    db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+) -> None:
+    """Take a deletion back."""
+    try:
+        await deletion.take_back(db, user)
+    except deletion.TooLateError as exc:
+        raise HTTPException(
+            status_code=409, detail="This account is being deleted already."
+        ) from exc

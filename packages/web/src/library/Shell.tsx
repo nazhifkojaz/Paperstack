@@ -7,6 +7,7 @@ import { CollectionDialog } from '@/library/CollectionDialog'
 import { asTree } from '@/library/collections'
 import { lookOf, type PaperSearch } from '@/library/search'
 import { creditsQuery, libraryQuery, meQuery } from '@/queries'
+import { DeletionNotice } from '@/settings/DeletionSection'
 import { setTheme, useTheme } from '@/theme'
 import { useModal } from '@/ui/Dialog'
 import { MenuIcon, PlusIcon } from '@/ui/icons'
@@ -26,7 +27,10 @@ export function Shell() {
         <Rail />
       </div>
       <TopBar />
-      <Outlet />
+      <div className="min-w-0">
+        <DeletionNotice />
+        <Outlet />
+      </div>
     </div>
   )
 }

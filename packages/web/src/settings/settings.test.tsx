@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ApiKeyResponse, SourceGroup, UserResponse } from 'api-client'
 import { expect, test } from 'vitest'
-import { deviceName, lastUsed } from '@/settings/devices'
+import { deviceName, fullDay, lastUsed } from '@/settings/devices'
 import { matching } from '@/settings/models'
 import { readSettingsSearch } from '@/settings/search'
 import { asSize } from '@/settings/UsageSection'
@@ -79,6 +79,7 @@ test('what a browser is called, and when it was used', () => {
   expect(used(15, 1)).toBe('Last used today')
   expect(used(14, 1)).toBe('Last used yesterday')
   expect(used(3, 1)).toBe('Last used on 3 January')
+  expect(fullDay('2027-01-06T12:00:00Z')).toBe('6 January 2027')
 })
 
 test('sizes, searching for models and the address', () => {
@@ -258,4 +259,37 @@ test('shows what is used, and signs out other browsers', async () => {
   await waitFor(() => expect(signIn.queryByText('Safari on an iPhone')).toBeNull())
   expect(signIn.queryByRole('button', { name: 'Sign out everywhere else' })).toBeNull()
   expect(app.callsTo('DELETE /v2/auth/sessions/s2')).toHaveLength(1)
+})
+
+test('deleting the account, and keeping it after all', async () => {
+  const user = userEvent.setup()
+  let me = ada
+  const app = openApp('/settings', {
+    ...server,
+    'GET /v1/auth/me': () => me,
+    'POST /v2/account/deletion': () => {
+      me = { ...ada, delete_after: '2027-01-06T12:00:00Z' }
+      return { delete_after: me.delete_after }
+    },
+    'DELETE /v2/account/deletion': () => void (me = ada),
+  })
+  const part = await section('Deleting your account')
+  await user.click(await part.findByRole('button', { name: 'Delete account' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete your account?' }))
+  const button = dialog.getByRole('button', { name: 'Delete account' })
+  expect(button).toBeDisabled()
+  await user.type(dialog.getByLabelText(/^Type your username/), 'Ada')
+  await user.click(button)
+
+  const until = 'Your account will be deleted on 6 January 2027.'
+  expect(await part.findByText(until, { exact: false })).toBeVisible()
+  expect(app.callsTo('POST /v2/account/deletion')[0]?.body).toEqual({ username: 'Ada' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  // The notice above every page of the library has a button too.
+  const notice = within(screen.getByRole('complementary', { name: 'Your account' }))
+  expect(notice.getByText(until)).toBeVisible()
+  await user.click(notice.getByRole('button', { name: 'Keep my account' }))
+  expect(await part.findByRole('button', { name: 'Delete account' })).toBeVisible()
+  expect(screen.queryByText(until)).toBeNull()
 })

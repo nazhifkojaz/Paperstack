@@ -59,6 +59,8 @@ class User(Base):
     tier: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=text("'free'")
     )  # 'free' | 'paid'
+    # Set while a deletion that its owner asked for waits (modules/account).
+    delete_after: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     # Deprecated: GitHub OAuth moved to UserOAuthAccount
     github_id: Mapped[Optional[int]] = mapped_column(
         BigInteger, unique=True, nullable=True
