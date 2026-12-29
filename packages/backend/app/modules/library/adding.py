@@ -38,6 +38,7 @@ from app.services.citation_extractor import (
 )
 from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.openalex_client import find_open_pdfs
+from app.services.storage_room import StorageFullError
 
 _PAGE_BYTES = 1024**2
 _TIMEOUT_SECONDS = 90
@@ -227,7 +228,8 @@ class KnownPaper(BaseModel):
 async def add_known_paper(
     db: AsyncSession, user_id: UUID, known: KnownPaper, collection_id: UUID
 ) -> tuple[UUID, bool]:
-    """Add a paper with its file if there is a free copy, or else as a link.
+    """Add a paper with its file if there is a free copy that fits in the user's
+    storage, or else as a link.
 
     Returns its id, and False if it was in the library already.
     """
@@ -243,15 +245,18 @@ async def add_known_paper(
     except HTTPException:
         found = None  # there is none, or it is too large
     if found:
-        return await save_paper(
-            db,
-            await db.get_one(User, user_id),
-            found.data,
-            f"{title[:190]}.pdf",
-            collection_id=collection_id,
-            doi=known.doi,
-            source_url=found.url,
-        )
+        try:
+            return await save_paper(
+                db,
+                await db.get_one(User, user_id),
+                found.data,
+                f"{title[:190]}.pdf",
+                collection_id=collection_id,
+                doi=known.doi,
+                source_url=found.url,
+            )
+        except StorageFullError:
+            await db.rollback()
 
     details = await _registered(known)
     pdf = Pdf(

@@ -125,6 +125,8 @@ const server = {
     quotas: [
       { tier: 'free', feature: 'daily_credits', daily_limit: 200 },
       { tier: 'paid', feature: 'daily_credits', daily_limit: 2000 },
+      { tier: 'free', feature: 'storage_mb', daily_limit: 1000 },
+      { tier: 'paid', feature: 'storage_mb', daily_limit: 10_000 },
     ],
   },
   'GET /v1/admin/dashboard/overview': {
@@ -355,19 +357,24 @@ test('the order of the models, and turning one off', async () => {
   )
 })
 
-test('a budget without a limit', async () => {
+test('changing what a tier gets', async () => {
   const user = userEvent.setup()
   const app = openAdmin('/tiers', { 'PATCH /v1/admin/tiers': { quotas: [] } })
-  const free = await screen.findByLabelText('Free accounts, credits per day')
-  await user.clear(free)
+  const free = within(await screen.findByRole('group', { name: 'Free accounts' }))
+  const credits = free.getByLabelText('Credits per day')
+  await user.clear(credits)
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-  await user.type(free, '200')
+  await user.type(credits, '200')
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-  await user.click(screen.getByLabelText('No limit for paid accounts'))
+  await user.type(free.getByLabelText('Storage in MB'), '0')
+  await user.click(screen.getByLabelText('No limit on credits for paid accounts'))
   await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Saved')).toBeVisible()
   expect(app.callsTo('PATCH /v1/admin/tiers')[0]?.body).toEqual({
-    quotas: [{ tier: 'paid', feature: 'daily_credits', daily_limit: -1 }],
+    quotas: [
+      { tier: 'free', feature: 'storage_mb', daily_limit: 10_000 },
+      { tier: 'paid', feature: 'daily_credits', daily_limit: -1 },
+    ],
   })
 })
 

@@ -1,4 +1,4 @@
-"""Admin control over each tier's daily credit budget."""
+"""Admin control over what each tier gets: credits a day, and room for papers."""
 
 from __future__ import annotations
 
@@ -19,14 +19,17 @@ from app.schemas.admin import (
 from app.services.audit_service import record_admin_action
 from app.services.config_service import config_service
 from app.services.quota_service import CREDIT_FEATURE, quota_service
+from app.services.storage_room import STORAGE_FEATURE, limit_mb
 
 router = APIRouter()
 
 _TIERS = ("free", "paid")
-# One pool per tier. The (tier, feature) plumbing below stays generic because
-# the table and its audit trail are, but there is only one row per tier to
-# edit now: the daily credit budget.
-_FEATURES = (CREDIT_FEATURE,)
+# What a tier has if the table has no row for it.
+_FALLBACKS = {
+    CREDIT_FEATURE: quota_service.daily_credits_for,
+    STORAGE_FEATURE: limit_mb,
+}
+_FEATURES = tuple(_FALLBACKS)
 
 
 @router.get("/tiers", response_model=TierQuotaListResponse)
@@ -36,7 +39,7 @@ async def list_tier_quotas(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """Each tier's budget, filling gaps from the env default.
+    """Each tier's limits, filling gaps from the env default.
 
     The console needs a complete grid to render. Returning only stored rows
     would show a blank for a tier that is working fine on its env default.
@@ -51,7 +54,7 @@ async def list_tier_quotas(
                 feature=feature,
                 daily_limit=stored.get(
                     (tier, feature),
-                    quota_service.daily_credits_for(tier),
+                    _FALLBACKS[feature](tier),
                 ),
             )
             for tier in _TIERS
@@ -68,15 +71,16 @@ async def update_tier_quotas(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    """Upsert budget rows.
+    """Upsert limits.
 
     ``daily_limit = -1`` means unlimited; the gate short-circuits on it rather
     than persisting a negative balance (see
     ``QuotaService._storage_balance_for`` for why that distinction matters).
 
-    Changes apply at each user's **next daily reset**, not retroactively — a
+    A new budget applies at each user's **next daily reset**, not retroactively — a
     user who already spent 160 of 200 credits today is not topped up by raising
-    the budget. Use the per-user reset action for an immediate change.
+    the budget. Use the per-user reset action for an immediate change. A new
+    storage limit applies from the next upload.
     """
     # The feature name lands in a quota lookup key, so an unrecognised one
     # would sit in the table forever doing nothing and quietly mislead whoever

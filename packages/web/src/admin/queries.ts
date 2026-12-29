@@ -89,7 +89,7 @@ export const upstreamQuery = (provider: Provider) =>
     staleTime: 5 * 60_000,
   })
 
-export const budgetsQuery = queryOptions({
+export const tiersQuery = queryOptions({
   queryKey: ['admin', 'budgets'],
   queryFn: async ({ signal }) => (await ask(listTierQuotas({ signal }))).quotas,
 })

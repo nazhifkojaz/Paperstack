@@ -163,6 +163,11 @@ class Settings(BaseSettings):
     QUOTA_CREDITS_DAILY: int = 200
     QUOTA_PAID_CREDITS_DAILY: int = 2000
 
+    # Room for papers in our own storage, in MB of a million bytes. -1 means no
+    # limit. Like the credits, a `storage_mb` row in tier_quotas wins over these.
+    STORAGE_LIMIT_MB: int = 1000
+    STORAGE_PAID_LIMIT_MB: int = 10_000
+
     # What one LLM call costs when the provider reports no usage block at all.
     # Charging zero would make an unreported model free to spin on; charging a
     # large guess would punish users for a provider's omission. A flat ~1K

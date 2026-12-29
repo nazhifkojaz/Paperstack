@@ -476,6 +476,8 @@ class TestTierQuotas:
         assert {(q["tier"], q["feature"]) for q in quotas} == {
             ("free", "daily_credits"),
             ("paid", "daily_credits"),
+            ("free", "storage_mb"),
+            ("paid", "storage_mb"),
         }
         # Unseeded pairs fall back to the env default rather than showing blank.
         assert all(q["daily_limit"] > 0 for q in quotas)

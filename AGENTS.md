@@ -94,6 +94,7 @@ fallback — a seeded database keeps serving its own value.
 | ---- | ----------- | ------------- |
 | LLM model catalog (the Paperstack models only; there is no BYOK catalog) | `llm_models` table | `app/constants/models.py` |
 | Per-tier daily credit budget | `tier_quotas` table, `feature='daily_credits'` | `QUOTA_CREDITS_DAILY` / `QUOTA_PAID_CREDITS_DAILY` in `config.py` |
+| Per-tier room for papers in our storage | `tier_quotas` table, `feature='storage_mb'` (MB of a million bytes, -1 is no limit) | `STORAGE_LIMIT_MB` / `STORAGE_PAID_LIMIT_MB` in `config.py` |
 | Branded model aliases + pricing | `llm_models.provider` (OpenCode ↔ Claude), `upstream_model`, `fallback_model`, `credit_multiplier`, `min_tier` (all editable in the admin models UI) | the `FALLBACK_OPENCODE_MODELS` entries in `app/constants/models.py` (always OpenCode) |
 | Claude thinking depth | `ANTHROPIC_EFFORT` / `ANTHROPIC_AGENT_EFFORT` in `app_settings` | the same fields in `config.py` |
 | Curated tuning knobs | `app_settings` table | the matching `Settings` field |
@@ -254,6 +255,8 @@ The vector index covers all users' passages, and Postgres filters by user only a
 ### Paper files
 
 `app/services/pdf_files.py` is the only place that knows where a paper's PDF is: in our own bucket (`storage_key`), in its owner's GitHub repo or Google Drive (older papers), or nowhere (a linked paper). Read, store and delete through it, never through a storage backend or `app/modules/files` directly. The bucket is off until the four `FILES_*` settings are filled in, so both cases have to work. Tests turn it on with the `paper_storage` fixture.
+
+`pdf_files.store` also checks that a file fits in its owner's storage (`storage_room.py`), and raises `StorageFullError`, which reaches the user as a sentence. Papers that are still in GitHub or Drive don't count, and copying them over is never refused.
 
 A server-side request to an address that a user typed in, or that can lead anywhere (a DOI, a link on a page), goes through `fetch_external` or `open_external` (`app/core/external_fetch.py`). They check every redirect and refuse compressed answers. With `open_external`, also limit how much you read.
 

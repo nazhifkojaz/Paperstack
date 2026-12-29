@@ -1962,7 +1962,7 @@ export const updateModel = <ThrowOnError extends boolean = false>(options: Optio
 /**
  * List Tier Quotas
  *
- * Each tier's budget, filling gaps from the env default.
+ * Each tier's limits, filling gaps from the env default.
  *
  * The console needs a complete grid to render. Returning only stored rows
  * would show a blank for a tier that is working fine on its env default.
@@ -1980,15 +1980,16 @@ export const listTierQuotas = <ThrowOnError extends boolean = false>(options?: O
 /**
  * Update Tier Quotas
  *
- * Upsert budget rows.
+ * Upsert limits.
  *
  * ``daily_limit = -1`` means unlimited; the gate short-circuits on it rather
  * than persisting a negative balance (see
  * ``QuotaService._storage_balance_for`` for why that distinction matters).
  *
- * Changes apply at each user's **next daily reset**, not retroactively — a
+ * A new budget applies at each user's **next daily reset**, not retroactively — a
  * user who already spent 160 of 200 credits today is not topped up by raising
- * the budget. Use the per-user reset action for an immediate change.
+ * the budget. Use the per-user reset action for an immediate change. A new
+ * storage limit applies from the next upload.
  */
 export const updateTierQuotas = <ThrowOnError extends boolean = false>(options: Options<UpdateTierQuotasData, ThrowOnError>): RequestResult<UpdateTierQuotasResponses, UpdateTierQuotasErrors, ThrowOnError> => (options.client ?? client).patch<UpdateTierQuotasResponses, UpdateTierQuotasErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }, {

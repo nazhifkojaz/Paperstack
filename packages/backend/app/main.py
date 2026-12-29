@@ -17,6 +17,7 @@ from app.modules.library import router as library_router
 from app.modules.reader import router as reader_router
 from app.modules.files import FileMissingError, FileStorageError
 from app.services.runtime import runtime
+from app.services.storage_room import StorageFullError
 from app.middleware.security import SecurityHeadersMiddleware
 from app.middleware.rate_limit import limiter, rate_limit_exceeded_handler
 from app.api.routes import (
@@ -88,6 +89,11 @@ app.add_middleware(
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+
+@app.exception_handler(StorageFullError)
+async def storage_full_error(request: Request, exc: StorageFullError) -> JSONResponse:
+    return JSONResponse(status_code=413, content={"detail": str(exc)})
 
 
 @app.exception_handler(FileStorageError)

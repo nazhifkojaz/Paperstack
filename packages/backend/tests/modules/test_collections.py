@@ -7,6 +7,7 @@ import pytest
 from httpx import ConnectError
 from sqlalchemy import select, update
 
+from app.core.config import settings
 from app.db.models import (
     Citation,
     Collection,
@@ -464,6 +465,22 @@ async def test_adding_a_suggestion_with_a_free_copy(
     assert await queued_jobs(db_session) == [f"index_pdf:{card['id']}"]
     (suggestion,) = (await _get(browser, mine, "/connections"))["suggestions"]
     assert (suggestion["paper_id"], suggestion["is_here"]) == (card["id"], True)
+
+
+async def test_a_suggestion_that_does_not_fit_is_added_as_a_link(
+    browser, suggested, internet, paper_storage, monkeypatch
+):
+    monkeypatch.setattr(settings, "STORAGE_LIMIT_MB", 0)
+    mine, add = suggested
+    internet.get("https://api.openalex.org/works/doi:10.1145/w1").respond(
+        json={"best_oa_location": {"pdf_url": "https://ok.test/b.pdf"}}
+    )
+    internet.get("https://ok.test/b.pdf").respond(content=MINIMAL_PDF)
+    publisher(internet, "10.1145/W1", "Its registered title")
+
+    card = (await add(browser, _work(1))).json()["paper"]
+
+    assert (card["has_file"], card["collections"]) == (False, [mine])
 
 
 async def test_adding_a_suggestion_that_is_not_free(
