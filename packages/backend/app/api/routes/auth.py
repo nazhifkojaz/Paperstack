@@ -35,21 +35,21 @@ def _is_truthy_verified_claim(value: Any) -> bool:
     return False
 
 
-def _maybe_promote_admin(user: User, *, email_verified: bool) -> None:
+def _maybe_promote_admin(user: User, verified_email: Optional[str]) -> None:
     """Promote a user to admin when their verified email is in ADMIN_EMAILS.
 
     Two deliberate properties:
 
-    * **Verified only.** The match runs against a provider-verified address.
-      An unverified email would let anyone who can sign up with an arbitrary
-      address claim admin just by naming yours.
+    * **Verified only.** The match runs against the address the provider verified
+      in this login, never against ``user.email``, which may be an older one that
+      nobody checked.
     * **One-way.** Never demote here. Clearing ADMIN_EMAILS during an incident
       must not strip every admin on their next login; demotion is an explicit
       action in the admin console.
     """
-    if not email_verified or not user.email:
+    if not verified_email:
         return
-    if user.email.strip().lower() not in settings.admin_email_set:
+    if verified_email.strip().lower() not in settings.admin_email_set:
         return
     if user.role != "admin":
         logger.info("Promoting user %s to admin via ADMIN_EMAILS", user.id)
@@ -68,9 +68,11 @@ async def _upsert_oauth_user(
     encrypted_refresh_token: Optional[str],
     token_expires_at: Optional[datetime],
     extra_data: dict[str, Any],
-    email_verified: bool = False,
 ) -> User:
-    """Upsert user and linked OAuth account. Returns existing or new User."""
+    """Upsert user and linked OAuth account. Returns existing or new User.
+
+    ``provider_email`` must be one that the provider has verified, or None.
+    """
     stmt = select(UserOAuthAccount).where(
         UserOAuthAccount.provider == provider,
         UserOAuthAccount.provider_user_id == provider_user_id,
@@ -84,10 +86,9 @@ async def _upsert_oauth_user(
         if encrypted_refresh_token:
             oauth_account.encrypted_refresh_token = encrypted_refresh_token
         oauth_account.token_expires_at = token_expires_at
-        oauth_account.email_verified = email_verified or (
-            oauth_account.email_verified and oauth_account.email == provider_email
-        )
-        oauth_account.email = provider_email
+        if provider_email:
+            oauth_account.email = provider_email
+            oauth_account.email_verified = True
         oauth_account.extra_data = {**(oauth_account.extra_data or {}), **extra_data}
         db.add(oauth_account)
 
@@ -107,7 +108,7 @@ async def _upsert_oauth_user(
         user.avatar_url = user.avatar_url or avatar_url
         if provider_email and not user.email:
             user.email = provider_email
-        _maybe_promote_admin(user, email_verified=email_verified)
+        _maybe_promote_admin(user, provider_email)
         db.add(user)
         await db.commit()
         await db.refresh(user)
@@ -154,7 +155,7 @@ async def _upsert_oauth_user(
             user.access_token = encrypted_access_token
         db.add(user)
 
-    _maybe_promote_admin(user, email_verified=email_verified)
+    _maybe_promote_admin(user, provider_email)
 
     # Create the OAuth account row
     new_account = UserOAuthAccount(
@@ -162,7 +163,7 @@ async def _upsert_oauth_user(
         provider=provider,
         provider_user_id=provider_user_id,
         email=provider_email,
-        email_verified=email_verified,
+        email_verified=provider_email is not None,
         encrypted_access_token=encrypted_access_token,
         encrypted_refresh_token=encrypted_refresh_token,
         token_expires_at=token_expires_at,
@@ -220,7 +221,6 @@ async def github_callback(
         provider="github",
         provider_user_id=str(github_user_data["id"]),
         provider_email=email,
-        email_verified=email is not None,
         display_name=github_user_data.get("name"),
         avatar_url=github_user_data.get("avatar_url"),
         encrypted_access_token=security.encrypt_token(github_token),
@@ -273,7 +273,6 @@ async def google_callback(
         provider="google",
         provider_user_id=google_user_data["sub"],
         provider_email=google_user_data.get("email") if email_verified else None,
-        email_verified=email_verified,
         display_name=google_user_data.get("name"),
         avatar_url=google_user_data.get("picture"),
         encrypted_access_token=security.encrypt_token(tokens["access_token"]),

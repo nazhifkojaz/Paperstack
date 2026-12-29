@@ -58,7 +58,7 @@ class TestAdminEmailPromotion:
     def test_promotes_verified_listed_email(self):
         user = _user(email="owner@example.com")
 
-        _maybe_promote_admin(user, email_verified=True)
+        _maybe_promote_admin(user, user.email)
 
         assert user.role == "admin"
 
@@ -67,30 +67,31 @@ class TestAdminEmailPromotion:
         # casing. Neither side can be trusted to be normalised.
         user = _user(email="OWNER@example.COM")
 
-        _maybe_promote_admin(user, email_verified=True)
+        _maybe_promote_admin(user, user.email)
 
         assert user.role == "admin"
 
-    def test_unverified_email_is_never_promoted(self):
-        # The core of the threat model: on a provider that does not verify
-        # ownership, anyone could sign up claiming the admin's address.
+    @pytest.mark.parametrize("verified_now", [None, "someone@example.com"])
+    def test_unverified_email_is_never_promoted(self, verified_now):
+        # The core of the threat model: the stored address may be one that nobody
+        # checked. Only the one this login has verified counts.
         user = _user(email="owner@example.com")
 
-        _maybe_promote_admin(user, email_verified=False)
+        _maybe_promote_admin(user, verified_now)
 
         assert user.role == "user"
 
     def test_unlisted_email_is_not_promoted(self):
         user = _user(email="stranger@example.com")
 
-        _maybe_promote_admin(user, email_verified=True)
+        _maybe_promote_admin(user, user.email)
 
         assert user.role == "user"
 
     def test_missing_email_is_not_promoted(self):
         user = _user(email=None)
 
-        _maybe_promote_admin(user, email_verified=True)
+        _maybe_promote_admin(user, user.email)
 
         assert user.role == "user"
 
@@ -101,7 +102,7 @@ class TestAdminEmailPromotion:
         monkeypatch.setattr("app.core.config.settings.ADMIN_EMAILS", "")
         user = _user(role="admin", email="owner@example.com")
 
-        _maybe_promote_admin(user, email_verified=True)
+        _maybe_promote_admin(user, user.email)
 
         assert user.role == "admin"
 
@@ -111,7 +112,7 @@ class TestAdminEmailPromotion:
         monkeypatch.setattr("app.core.config.settings.ADMIN_EMAILS", "")
         user = _user(email="")
 
-        _maybe_promote_admin(user, email_verified=True)
+        _maybe_promote_admin(user, user.email)
 
         assert user.role == "user"
         assert settings.admin_email_set == frozenset()
