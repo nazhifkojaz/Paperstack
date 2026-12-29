@@ -195,6 +195,30 @@ uv run ruff format .
 If you touch Python files, include the formatted changes in the same
 commit/branch.
 
+### Types and import rules
+
+CI also runs these two:
+
+```bash
+cd packages/backend
+uv run basedpyright      # types
+uv run lint-imports      # which module may import which
+```
+
+- **Old code** is checked in basic mode. Its known errors are listed in `.basedpyright/baseline.json`, so only new errors fail. Never add to the baseline (`--writebaseline`) to get a change through; fix the error. When you fix an old one, run `uv run basedpyright` locally: it shrinks the baseline, and CI fails until that is committed.
+- **New code** goes in `app/modules/<feature>/` (or `app/worker/`), which is checked in strict mode and never has a baseline.
+- The import layers are in `pyproject.toml` under `[tool.importlinter]`. A module may only import from the layers below it. When you add the first package under `app/modules`, add it to the layers, plus a rule that keeps modules from importing each other's internals.
+
+## API client
+
+`packages/api-client` is the TypeScript client for our API. Everything in its `src/`, and `openapi.json`, is generated: never edit them by hand. After changing an endpoint or a schema, run this from the repo root and commit the result, or CI fails:
+
+```bash
+pnpm generate:api
+```
+
+A client function is named after the Python route function (`list_pdfs` becomes `listPdfs()`), so route function names must be unique across the whole app. Give every new endpoint a real response model: a bare `dict` reaches the client as an untyped object. The current site (`packages/frontend`) doesn't use this client; the new app will.
+
 ## Testing
 
 Run the relevant test suites before marking work complete:
@@ -213,3 +237,7 @@ pnpm --filter frontend build
 
 Note: The Playwright end-to-end test suite was intentionally removed from this
 project. Do not re-add it unless that decision is explicitly reversed.
+
+## Licence
+
+Paperstack is licensed under AGPL-3.0 (`LICENSE`), which also fits PyMuPDF, our AGPL PDF library. Check the licence of every new dependency: it must be compatible with AGPL-3.0 and allow commercial use. `pymupdf-layout`, pulled in by `pymupdf4llm`, is the one known exception (non-commercial only) and is due to be replaced.

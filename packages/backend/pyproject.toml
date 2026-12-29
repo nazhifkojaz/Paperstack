@@ -1,7 +1,8 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "Paperstack API"
+license = "AGPL-3.0-only"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.18.4",
@@ -40,5 +41,39 @@ test = [
 
 [dependency-groups]
 dev = [
+    "basedpyright>=1.40.3",
+    "import-linter>=2.18",
     "ruff>=0.15.11",
 ]
+
+# Type checking. Code written before the rework is checked in "basic" mode, with
+# its existing errors recorded in .basedpyright/baseline.json: only new errors
+# fail. New modules get "strict" mode and never go in the baseline.
+[tool.basedpyright]
+include = ["app"]
+strict = ["app/modules", "app/worker"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+
+# Import rules: a module may only import from the layers below it. Modules that
+# share a line (":") may import each other.
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+name = "Layers"
+type = "layers"
+layers = [
+    "app.main",
+    "app.api",
+    "app.middleware",
+    "app.services : app.agent",
+    "app.utils",
+    "app.db",
+    "app.schemas",
+    "app.constants : app.core",
+]
+# Known exceptions. Fix these when the code moves to a module; don't add more.
+ignored_imports = ["app.schemas.admin -> app.services.usage_service"]

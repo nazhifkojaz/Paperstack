@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
 from slowapi.errors import RateLimitExceeded
 
 from app.api import deps
@@ -65,10 +66,20 @@ async def lifespan(app: FastAPI):
         await close_anthropic_client()
 
 
+def operation_id(route: APIRoute) -> str:
+    """Name each endpoint after its function in the API schema.
+
+    The generated TypeScript client uses these names, so `list_pdfs` becomes
+    `listPdfs()`. They must be unique across the app (tests/test_openapi.py).
+    """
+    return route.name
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     lifespan=lifespan,
+    generate_unique_id_function=operation_id,
 )
 
 app.state.limiter = limiter

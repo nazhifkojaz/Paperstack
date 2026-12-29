@@ -1,2 +1,6 @@
 # PDFs are binary — stops git rendering them as thousands of text diff lines
 *.pdf binary
+
+# Generated API schema and client — collapsed in pull request diffs
+packages/api-client/openapi.json linguist-generated=true
+packages/api-client/src/** linguist-generated=true
