@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import MagicMock
 
+from httpx import Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -116,3 +117,16 @@ def make_resolve_result(
         remaining=remaining,
         unlimited=unlimited,
     )
+
+
+def publisher(respx_mock, doi: str, title: str) -> None:
+    """Have a paper registered under a DOI, by Patrick Lewis in 2020."""
+
+    def answer(request):
+        if "bibtex" in request.headers["accept"]:
+            return Response(200, text="@article{their_key}")
+        author = [{"given": "Patrick", "family": "Lewis"}]
+        issued = {"date-parts": [[2020]]}
+        return Response(200, json={"title": title, "author": author, "issued": issued})
+
+    respx_mock.get(f"https://doi.org/{doi}").mock(side_effect=answer)

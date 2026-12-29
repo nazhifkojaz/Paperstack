@@ -782,7 +782,7 @@ class CollectionInsight(Base):
     is_stale: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
-    payload: Mapped[Optional[dict]] = mapped_column(JSONB)
+    payload: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB)
     error_message: Mapped[Optional[str]] = mapped_column(Text)
     model: Mapped[Optional[str]] = mapped_column(String(100))
     generated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

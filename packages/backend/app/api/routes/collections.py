@@ -2,7 +2,6 @@ import logging
 import re
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
 from typing import List, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -44,7 +43,7 @@ from app.schemas.summary import (
     ComparisonRow,
     PdfSummaryResponse,
 )
-from app.services import insight_service
+from app.services import insight_service, suggestion_service
 from app.utils.db_utils import handle_unique_violation
 from app.api.routes.citations import build_bibtex_export
 
@@ -706,47 +705,12 @@ async def _reserve_insight_row(
     kind: str,
     job: JobPayload,
 ) -> CollectionInsight:
-    """Insert-or-lock the ``(collection, kind)`` insight row, mark it as the
-    active generating reservation, and queue its job.
-
-    Uses ``pg_insert ... on_conflict_do_nothing`` then a ``with_for_update()``
-    re-select so concurrent triggers serialize on the row lock. Raises 409 when
-    the same job is already waiting or running. Resets the row's generation
-    fields but does NOT commit — the caller owns the transaction (and any later
-    step, e.g. quota resolution, may still roll it back, job included).
-    """
-    await db.execute(
-        pg_insert(CollectionInsight)
-        .values(
-            collection_id=collection_id,
-            user_id=user_id,
-            kind=kind,
-            status="generating",
-        )
-        .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
-    )
-    row = (
-        await db.execute(
-            select(CollectionInsight)
-            .where(
-                CollectionInsight.collection_id == collection_id,
-                CollectionInsight.kind == kind,
-            )
-            .with_for_update()
-        )
-    ).scalar_one()
-    if await is_active(db, job):
+    row = await insight_service.reserve_insight(db, collection_id, user_id, kind, job)
+    if row is None:
         raise HTTPException(
             status_code=409,
             detail="Insight generation already in progress.",
         )
-
-    row.status = "generating"
-    row.progress_pct = 0
-    row.is_stale = False
-    row.error_message = None
-    row.payload = None
-    await enqueue(db, job)
     return row
 
 
@@ -952,9 +916,6 @@ async def get_collection_recommendations(
     The payload shape is identical to the pre-cache response with ``is_stale``
     and ``generated_at`` surfaced alongside it (the frontend change is additive).
     """
-    from app.core.config import settings
-    from app.services import openalex_client
-
     await _load_owned_collection(db, collection_id, current_user.id)
 
     # 0. Serve a fresh cache without touching OpenAlex.
@@ -975,137 +936,11 @@ async def get_collection_recommendations(
             ),
         }
 
-    # 1. Members with their DOI (Citation.doi, falling back to Pdf.doi when
-    #    citation extraction hasn't been run) and PdfSummary row. One query
-    #    over pdf_collections -> pdfs.
-    rows = (
-        await db.execute(
-            select(Pdf.id, func.coalesce(Citation.doi, Pdf.doi), PdfSummary)
-            .join(PdfCollection, PdfCollection.pdf_id == Pdf.id)
-            .outerjoin(
-                Citation,
-                (Citation.pdf_id == Pdf.id) & (Citation.user_id == current_user.id),
-            )
-            .outerjoin(
-                PdfSummary,
-                (PdfSummary.pdf_id == Pdf.id) & (PdfSummary.user_id == current_user.id),
-            )
-            .where(
-                PdfCollection.collection_id == collection_id,
-                Pdf.user_id == current_user.id,
-            )
-        )
-    ).all()
-
-    paper_count = len(rows)
-    members: list[tuple] = [(r[0], r[1], r[2]) for r in rows]
-    summaries: dict[uuid.UUID, PdfSummary | None] = {pid: s for pid, _, s in members}
-
-    # 2. Backfill unresolved member DOIs (shared helper; batches internally).
-    #    Newly-created stub rows are folded back into `summaries` so their refs
-    #    are counted in this same request.
-    created = await openalex_client.backfill_openalex_refs(
-        db, members, current_user.id, settings.RECOMMENDATIONS_MAX_BACKFILL
+    row = await suggestion_service.refresh_suggestions(
+        db, collection_id, current_user.id
     )
-    summaries.update(created)
-    await db.commit()
-
-    # 3. Frequency map over referenced_works of every member, excluding works
-    #    that are themselves members (by openalex_id or DOI) and below the
-    #    min-citing threshold.
-    member_openalex_ids = {
-        s.openalex_id
-        for s in summaries.values()
-        if s and s.openalex_id and s.openalex_id != openalex_client._OPENALEX_NOT_FOUND
-    }
-    member_dois = {openalex_client.normalize_doi(doi) for _, doi, _ in members if doi}
-
-    counter: Counter = Counter()
-    with_refs_count = 0
-    no_doi_count = 0
-    for pdf_id, doi, _ in members:
-        if not doi:
-            no_doi_count += 1
-            continue
-        summary = summaries.get(pdf_id)
-        refs = (summary.referenced_openalex_ids if summary else None) or []
-        if refs:
-            with_refs_count += 1
-        for ref in refs:
-            if ref in member_openalex_ids:
-                continue
-            counter[ref] += 1
-
-    top = [
-        (wid, k)
-        for wid, k in counter.most_common()
-        if k >= settings.RECOMMENDATIONS_MIN_CITING
-    ][: settings.RECOMMENDATIONS_MAX_RESULTS]
-
-    # 4. Batch-resolve display metadata for the top suggested ids, ordered by
-    #    the counter ranking; drop any that fail to resolve or that match a
-    #    member's DOI.
-    works = await openalex_client.fetch_works_batch([wid for wid, _ in top])
-    works_by_id = {w.openalex_id: w for w in works}
-    ranked: list[tuple] = []
-    for wid, k in top:
-        w = works_by_id.get(wid)
-        if w is None:
-            continue
-        if w.doi and openalex_client.normalize_doi(w.doi) in member_dois:
-            continue
-        ranked.append((w, k))
-
-    # 5. Payload — EXACTLY this shape (frontend types depend on it).
-    payload = {
-        "suggestions": [
-            {
-                "openalex_id": w.openalex_id,
-                "title": w.title,
-                "authors": w.authors,
-                "year": w.year,
-                "doi": w.doi,
-                "cited_by_count": k,
-            }
-            for w, k in ranked
-        ],
-        "papers_total": paper_count,
-        "papers_with_refs": with_refs_count,
-        "papers_without_doi": no_doi_count,
-    }
-
-    # 6. Cache the payload. Insert-or-lock so concurrent recomputes don't trip
-    #    the (collection_id, kind) unique constraint; last writer wins.
-    await db.execute(
-        pg_insert(CollectionInsight)
-        .values(
-            collection_id=collection_id,
-            user_id=current_user.id,
-            kind="recommendations",
-            status="generating",
-        )
-        .on_conflict_do_nothing(index_elements=["collection_id", "kind"])
-    )
-    row = (
-        await db.execute(
-            select(CollectionInsight).where(
-                CollectionInsight.collection_id == collection_id,
-                CollectionInsight.kind == "recommendations",
-            )
-        )
-    ).scalar_one()
-    generated_at = datetime.now(timezone.utc)
-    row.status = "complete"
-    row.progress_pct = 100
-    row.is_stale = False
-    row.error_message = None
-    row.payload = payload
-    row.model = None
-    row.generated_at = generated_at
-    await db.commit()
-
     return {
-        **payload,
+        **(row.payload or {}),
         "is_stale": False,
-        "generated_at": generated_at.isoformat(),
+        "generated_at": row.generated_at.isoformat() if row.generated_at else None,
     }

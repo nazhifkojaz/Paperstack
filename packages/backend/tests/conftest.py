@@ -174,6 +174,7 @@ def job_sessions(concurrent_session_factory, monkeypatch):
         "insight_service",
         "job_access",
         "runtime",
+        "suggestion_service",
         "summary_service",
     ):
         monkeypatch.setattr(

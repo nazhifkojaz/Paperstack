@@ -11,6 +11,7 @@ from app.api import deps
 from app.core.config import settings
 from app.core.http_client import HTTPClientState
 from app.modules.auth import router as sign_in_router
+from app.modules.collections import router as collections_router
 from app.modules.library import router as library_router
 from app.modules.reader import router as reader_router
 from app.modules.files import FileMissingError, FileStorageError
@@ -124,6 +125,12 @@ app.include_router(
 )
 app.include_router(
     reader_router, prefix="/v2", tags=["reader"], dependencies=setup_required
+)
+app.include_router(
+    collections_router,
+    prefix="/v2/collections",
+    tags=["collections"],
+    dependencies=setup_required,
 )
 app.include_router(
     pdfs.router,

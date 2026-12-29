@@ -839,6 +839,56 @@ export type Box = {
 };
 
 /**
+ * Briefing
+ */
+export type Briefing = {
+    /**
+     * State
+     */
+    state: 'none' | 'writing' | 'ready' | 'failed';
+    /**
+     * Error
+     */
+    error: string | null;
+    /**
+     * Is Outdated
+     */
+    is_outdated: boolean;
+    /**
+     * Written At
+     */
+    written_at: string | null;
+    /**
+     * Papers Used
+     */
+    papers_used: number;
+    /**
+     * Papers Over Limit
+     */
+    papers_over_limit: number;
+    /**
+     * Text
+     */
+    text: Array<Array<Piece>>;
+    /**
+     * Themes
+     */
+    themes: Array<Point>;
+    /**
+     * Disagreements
+     */
+    disagreements: Array<Point>;
+    /**
+     * Gaps
+     */
+    gaps: Array<Point>;
+    /**
+     * Lineages
+     */
+    lineages: Array<Point>;
+};
+
+/**
  * BulkExportRequest
  */
 export type BulkExportRequest = {
@@ -993,6 +1043,24 @@ export type CollectionChange = {
      * Remove From
      */
     remove_from?: Array<string>;
+};
+
+/**
+ * CollectionContents
+ */
+export type CollectionContents = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Papers
+     */
+    papers: Array<Paper>;
 };
 
 /**
@@ -1228,6 +1296,36 @@ export type ConnectedAccountsResponse = {
      * Accounts
      */
     accounts: Array<ConnectedAccount>;
+};
+
+/**
+ * Connections
+ */
+export type Connections = {
+    /**
+     * State
+     */
+    state: 'none' | 'working' | 'ready' | 'failed';
+    /**
+     * Is Outdated
+     */
+    is_outdated: boolean;
+    /**
+     * Lines
+     */
+    lines: Array<Line>;
+    /**
+     * Papers Over Limit
+     */
+    papers_over_limit: number;
+    /**
+     * Without References
+     */
+    without_references: Array<string>;
+    /**
+     * Suggestions
+     */
+    suggestions: Array<Suggestion>;
 };
 
 /**
@@ -2217,6 +2315,26 @@ export type Library = {
 };
 
 /**
+ * Line
+ *
+ * From a paper to one that it cites, or between two that are alike.
+ */
+export type Line = {
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Target
+     */
+    target: string;
+    /**
+     * Kind
+     */
+    kind: 'cites' | 'similar';
+};
+
+/**
  * LookupRequest
  */
 export type LookupRequest = {
@@ -2905,6 +3023,22 @@ export type PickedModel = {
 };
 
 /**
+ * Piece
+ *
+ * Some words, or a paper that is named between them.
+ */
+export type Piece = {
+    /**
+     * Text
+     */
+    text?: string;
+    /**
+     * Paper Id
+     */
+    paper_id?: string | null;
+};
+
+/**
  * Place
  */
 export type Place = {
@@ -2912,6 +3046,24 @@ export type Place = {
      * Page
      */
     page: number;
+};
+
+/**
+ * Point
+ */
+export type Point = {
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Text
+     */
+    text: Array<Piece>;
+    /**
+     * Papers
+     */
+    papers: Array<string>;
 };
 
 /**
@@ -3015,6 +3167,44 @@ export type RefreshTokenRequest = {
      * Refresh Token
      */
     refresh_token: string;
+};
+
+/**
+ * Row
+ */
+export type Row = {
+    /**
+     * Paper Id
+     */
+    paper_id: string;
+    /**
+     * State
+     */
+    state: 'empty' | 'writing' | 'ready' | 'failed';
+    /**
+     * Error
+     */
+    error: string | null;
+    /**
+     * Problem
+     */
+    problem?: string | null;
+    /**
+     * Method
+     */
+    method?: string | null;
+    /**
+     * Dataset
+     */
+    dataset?: string | null;
+    /**
+     * Result
+     */
+    result?: string | null;
+    /**
+     * Edited
+     */
+    edited?: Array<'problem' | 'method' | 'dataset' | 'result'>;
 };
 
 /**
@@ -3187,6 +3377,54 @@ export type StorageProviderUpdate = {
      * Storage Provider
      */
     storage_provider: string;
+};
+
+/**
+ * Suggestion
+ */
+export type Suggestion = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Authors
+     */
+    authors: Array<string>;
+    /**
+     * Year
+     */
+    year: number | null;
+    /**
+     * Doi
+     */
+    doi: string | null;
+    /**
+     * Cited By
+     */
+    cited_by: number;
+    /**
+     * Paper Id
+     */
+    paper_id: string | null;
+    /**
+     * Is Here
+     */
+    is_here: boolean;
+};
+
+/**
+ * Table
+ */
+export type Table = {
+    /**
+     * Rows
+     */
+    rows: Array<Row>;
 };
 
 /**
@@ -4489,6 +4727,220 @@ export type AskAboutPassageResponses = {
      */
     200: unknown;
 };
+
+export type GetCollectionContentsData = {
+    body?: never;
+    path: {
+        /**
+         * Collection Id
+         */
+        collection_id: string;
+    };
+    query?: never;
+    url: '/v2/collections/{collection_id}';
+};
+
+export type GetCollectionContentsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetCollectionContentsError = GetCollectionContentsErrors[keyof GetCollectionContentsErrors];
+
+export type GetCollectionContentsResponses = {
+    /**
+     * Successful Response
+     */
+    200: CollectionContents;
+};
+
+export type GetCollectionContentsResponse = GetCollectionContentsResponses[keyof GetCollectionContentsResponses];
+
+export type GetCollectionTableData = {
+    body?: never;
+    path: {
+        /**
+         * Collection Id
+         */
+        collection_id: string;
+    };
+    query?: never;
+    url: '/v2/collections/{collection_id}/table';
+};
+
+export type GetCollectionTableErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetCollectionTableError = GetCollectionTableErrors[keyof GetCollectionTableErrors];
+
+export type GetCollectionTableResponses = {
+    /**
+     * Successful Response
+     */
+    200: Table;
+};
+
+export type GetCollectionTableResponse = GetCollectionTableResponses[keyof GetCollectionTableResponses];
+
+export type GetBriefingData = {
+    body?: never;
+    path: {
+        /**
+         * Collection Id
+         */
+        collection_id: string;
+    };
+    query?: never;
+    url: '/v2/collections/{collection_id}/briefing';
+};
+
+export type GetBriefingErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetBriefingError = GetBriefingErrors[keyof GetBriefingErrors];
+
+export type GetBriefingResponses = {
+    /**
+     * Successful Response
+     */
+    200: Briefing;
+};
+
+export type GetBriefingResponse = GetBriefingResponses[keyof GetBriefingResponses];
+
+export type WriteBriefingData = {
+    body?: never;
+    path: {
+        /**
+         * Collection Id
+         */
+        collection_id: string;
+    };
+    query?: never;
+    url: '/v2/collections/{collection_id}/briefing';
+};
+
+export type WriteBriefingErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type WriteBriefingError = WriteBriefingErrors[keyof WriteBriefingErrors];
+
+export type WriteBriefingResponses = {
+    /**
+     * Successful Response
+     */
+    202: Briefing;
+};
+
+export type WriteBriefingResponse = WriteBriefingResponses[keyof WriteBriefingResponses];
+
+export type GetConnectionsData = {
+    body?: never;
+    path: {
+        /**
+         * Collection Id
+         */
+        collection_id: string;
+    };
+    query?: never;
+    url: '/v2/collections/{collection_id}/connections';
+};
+
+export type GetConnectionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetConnectionsError = GetConnectionsErrors[keyof GetConnectionsErrors];
+
+export type GetConnectionsResponses = {
+    /**
+     * Successful Response
+     */
+    200: Connections;
+};
+
+export type GetConnectionsResponse = GetConnectionsResponses[keyof GetConnectionsResponses];
+
+export type RefreshConnectionsData = {
+    body?: never;
+    path: {
+        /**
+         * Collection Id
+         */
+        collection_id: string;
+    };
+    query?: never;
+    url: '/v2/collections/{collection_id}/connections';
+};
+
+export type RefreshConnectionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RefreshConnectionsError = RefreshConnectionsErrors[keyof RefreshConnectionsErrors];
+
+export type RefreshConnectionsResponses = {
+    /**
+     * Successful Response
+     */
+    202: Connections;
+};
+
+export type RefreshConnectionsResponse = RefreshConnectionsResponses[keyof RefreshConnectionsResponses];
+
+export type AddSuggestedPaperData = {
+    body?: never;
+    path: {
+        /**
+         * Work Id
+         */
+        work_id: string;
+        /**
+         * Collection Id
+         */
+        collection_id: string;
+    };
+    query?: never;
+    url: '/v2/collections/{collection_id}/suggestions/{work_id}';
+};
+
+export type AddSuggestedPaperErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddSuggestedPaperError = AddSuggestedPaperErrors[keyof AddSuggestedPaperErrors];
+
+export type AddSuggestedPaperResponses = {
+    /**
+     * Successful Response
+     */
+    200: AddedPaper;
+};
+
+export type AddSuggestedPaperResponse = AddSuggestedPaperResponses[keyof AddSuggestedPaperResponses];
 
 export type UploadPdfData = {
     body: BodyUploadPdf;

@@ -128,6 +128,11 @@ class TestRunInsight:
         assert theme["name"] == "Theme A"
         assert len(theme["papers"]) == 2
         assert theme["papers"][0]["pdf_id"] == str(pdfs[0].id)
+        # The text calls them [1] and [2].
+        assert fresh.payload["papers"] == [
+            {"pdf_id": str(pdfs[0].id), "title": "Paper 0"},
+            {"pdf_id": str(pdfs[1].id), "title": "Paper 1"},
+        ]
 
     async def test_gaps_complete_resolves_chips(
         self, db_session, test_user, monkeypatch
@@ -197,6 +202,7 @@ class TestRunInsight:
             user_id=test_user.id,
             kind="synthesis",
             status="generating",
+            payload={"synthesis": "What it said before."},
         )
         db_session.add(row)
         await db_session.flush()
@@ -229,7 +235,8 @@ class TestRunInsight:
         fresh = result.scalar_one()
         assert fresh.status == "failed"
         assert fresh.error_message is not None
-        assert "parsing" in fresh.error_message.lower()
+        assert "couldn't be read" in fresh.error_message
+        assert fresh.payload["synthesis"] == "What it said before."
 
     async def test_skipped_over_cap_counted(self, db_session, test_user, monkeypatch):
         # With the bundle cap below the complete-summary count, the capped-off

@@ -1,6 +1,5 @@
 """The new app's library: finding, adding and changing papers."""
 
-import socket
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -16,10 +15,8 @@ from app.db.models import (
     Annotation,
     AnnotationSet,
     Citation,
-    Collection,
     CollectionInsight,
     Pdf,
-    PdfCollection,
     PdfSummary,
     User,
 )
@@ -36,23 +33,9 @@ from app.modules.library.passages import _MIN_SIMILARITY
 from app.services import pdf_files
 from app.services.citation_extractor import find_doi
 from tests.fixtures.pdf import MINIMAL_PDF
-from tests.helpers import queued_jobs
+from tests.helpers import publisher, queued_jobs
 
 RAG = "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
-
-
-@pytest.fixture
-def collection(db_session, test_user):
-    async def _collection(name: str, *papers: Pdf, user: User = test_user) -> str:
-        row = Collection(user_id=user.id, name=name, position=0)
-        db_session.add(row)
-        await db_session.flush()
-        for pdf in papers:
-            db_session.add(PdfCollection(pdf_id=pdf.id, collection_id=row.id))
-        await db_session.commit()
-        return str(row.id)
-
-    return _collection
 
 
 async def _titles(browser: AsyncClient, **params) -> list[str]:
@@ -314,19 +297,6 @@ async def test_passages_by_words_and_by_meaning(
 # --- adding -----------------------------------------------------------------
 
 
-@pytest.fixture
-def internet(monkeypatch, respx_mock):
-    """Every name leads to a public address, and respx answers for it."""
-    real = socket.getaddrinfo
-
-    def resolve(host, *args, **kwargs):
-        numeric = str(host).replace(".", "").isdigit() or host == "localhost"
-        return real(host if numeric else "93.184.215.14", *args, **kwargs)
-
-    monkeypatch.setattr(socket, "getaddrinfo", resolve)
-    return respx_mock
-
-
 async def _add(browser: AsyncClient, data: bytes = MINIMAL_PDF, **form) -> Response:
     file = ("my_paper.pdf", data, "application/pdf")
     return await browser.post("/v2/papers", files={"file": file}, data=form)
@@ -500,17 +470,6 @@ def _pdf_saying(*lines: str) -> bytes:
         return doc.tobytes()
 
 
-def _publisher(respx_mock, doi: str, title: str) -> None:
-    def answer(request):
-        if "bibtex" in request.headers["accept"]:
-            return Response(200, text="@article{their_key}")
-        author = [{"given": "Patrick", "family": "Lewis"}]
-        issued = {"date-parts": [[2020]]}
-        return Response(200, json={"title": title, "author": author, "issued": issued})
-
-    respx_mock.get(f"https://doi.org/{doi}").mock(side_effect=answer)
-
-
 @pytest_asyncio.fixture
 async def new_paper(job_sessions, paper_storage):
     """A paper that was just added. Really committed, for the job's own session."""
@@ -545,7 +504,7 @@ async def new_paper(job_sessions, paper_storage):
 
 
 async def test_a_new_paper_gets_its_details(new_paper, respx_mock):
-    _publisher(respx_mock, "10.48550/arXiv.2005.11401", f"<i>{RAG}</i>")
+    publisher(respx_mock, "10.48550/arXiv.2005.11401", f"<i>{RAG}</i>")
     pdf, citation = await new_paper(_pdf_saying(RAG, "arXiv:2005.11401v4 [cs.CL]"))
     assert (pdf.title, pdf.page_count) == (RAG, 2)
     assert pdf.doi == "10.48550/arXiv.2005.11401"
@@ -554,13 +513,13 @@ async def test_a_new_paper_gets_its_details(new_paper, respx_mock):
 
 
 async def test_a_cited_paper_is_not_mistaken_for_this_one(new_paper, respx_mock):
-    _publisher(respx_mock, "10.1145/3292500", "Attention Is All You Need")
+    publisher(respx_mock, "10.1145/3292500", "Attention Is All You Need")
     pdf, citation = await new_paper(_pdf_saying(RAG, "See doi 10.1145/3292500"))
     assert (pdf.title, pdf.doi, citation) == (RAG, None, None)
 
 
 async def test_what_someone_typed_stays(new_paper, respx_mock):
-    _publisher(respx_mock, "10.1145/3292500", RAG)
+    publisher(respx_mock, "10.1145/3292500", RAG)
     pdf, _ = await new_paper(
         _pdf_saying(RAG), title="My own title", doi="10.1145/3292500"
     )
@@ -591,7 +550,7 @@ async def test_correcting_details(browser, paper, db_session, respx_mock):
     (card,) = (await browser.get("/v2/papers")).json()["papers"]
     assert (card["title"], card["key"], card["doi"]) == ("Right", "lovelace1843", None)
 
-    _publisher(respx_mock, "10.1145/3292500", RAG)
+    publisher(respx_mock, "10.1145/3292500", RAG)
     respx_mock.get("https://doi.org/10.1145/404").respond(404)
     found = await browser.post(f"{url}/look-up", json={"identifier": "10.1145/3292500"})
     assert found.json()["title"] == RAG

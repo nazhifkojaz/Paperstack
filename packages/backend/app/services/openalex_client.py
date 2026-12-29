@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -103,22 +104,24 @@ async def fetch_works_by_dois(dois: list[str]) -> dict[str, OpenAlexWork]:
     return {normalize_doi(work.doi): work for work in works if work.doi}
 
 
-async def find_open_pdfs(doi: str) -> list[str]:
-    """Addresses where a paper can be read for free, the best one first."""
+async def find_open_pdfs(work: str) -> list[str]:
+    """Addresses where a paper can be read for free, the best one first. The paper is
+    given by its DOI, or by its number at OpenAlex, such as W2741809807."""
+    name = work if re.fullmatch(r"W\d+", work) else f"doi:{normalize_doi(work)}"
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.get(
-                f"{_BASE_URL}/works/doi:{normalize_doi(doi)}",
+                f"{_BASE_URL}/works/{name}",
                 params={
                     "mailto": settings.OPENALEX_MAILTO,
                     "select": "best_oa_location,locations",
                 },
             )
             response.raise_for_status()
-            work = response.json()
+            found = response.json()
     except (httpx.HTTPError, ValueError):
         return []
-    places = [work.get("best_oa_location"), *(work.get("locations") or [])]
+    places = [found.get("best_oa_location"), *(found.get("locations") or [])]
     urls = [place["pdf_url"] for place in places if place and place.get("pdf_url")]
     return list(dict.fromkeys(urls))[:4]
 

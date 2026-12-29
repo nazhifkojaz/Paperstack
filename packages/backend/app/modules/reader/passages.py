@@ -11,24 +11,20 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Annotation, ChatConversation, Pdf, User
-from app.services.api_key_service import ApiKeyResolution, api_key_service
 from app.services.chat_orchestrator import ChatOrchestrator
 from app.services.embedding_service import EmbeddingService
 from app.services.exceptions import (
-    ApiKeyNotFoundError,
     EmbeddingError,
     IndexingError,
     IndexInProgressError,
-    ModelUnavailableForUser,
-    QuotaExhaustedError,
 )
 from app.services.explain_service import (
     EXPLAIN_SYSTEM_PROMPT,
     PARAPHRASE_LEVEL_INSTRUCTIONS,
     PARAPHRASE_SYSTEM_PROMPT,
 )
+from app.services.llm_access import resolve_access
 from app.services.llm_service import LLMService
-from app.services.quota_service import quota_service
 
 Task = Literal["explain", "same", "simpler", "plain"]
 
@@ -61,7 +57,8 @@ async def answer(
     embedding_client: httpx.AsyncClient,
 ) -> AsyncIterator[str]:
     """Everything that can be refused is refused here, before the answer starts."""
-    access = await _access(db, user)
+    access = await resolve_access(db, user, "explain_paraphrase")
+    await db.commit()
     orchestrator = ChatOrchestrator(
         embedding_service=EmbeddingService(http_client=embedding_client),
         llm_service=LLMService(http_client=llm_client),
@@ -100,21 +97,6 @@ async def answer(
         feature="explain_paraphrase",
     )
     return _stream(db, events, highlight, question.task)
-
-
-async def _access(db: AsyncSession, user: User) -> ApiKeyResolution:
-    try:
-        access = await api_key_service.resolve_for_feature(
-            user, db, "explain_paraphrase"
-        )
-        if access.is_in_house:
-            await quota_service.check_credits(user.id, db, tier=user.tier)
-    except (QuotaExhaustedError, ApiKeyNotFoundError) as exc:
-        raise HTTPException(status_code=402, detail=str(exc)) from exc
-    except ModelUnavailableForUser as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    await db.commit()
-    return access
 
 
 async def _prompt(

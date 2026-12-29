@@ -30,6 +30,7 @@ from app.services.graph_service import run_graph_build
 from app.services.indexing_service import run_indexing
 from app.services.insight_service import run_insight_job
 from app.services.pdf_files import run_delete_file
+from app.services.suggestion_service import run_suggestions
 from app.services.summary_service import run_summary_job
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,8 @@ def register_handlers(pgq: PgQueuer, llm_client: httpx.AsyncClient) -> None:
 
     async def build_graph(job: BuildGraph) -> None:
         await run_graph_build(job.collection_id, job.user_id)
+        # It needs the same references, which the graph has just looked up.
+        await run_suggestions(job.collection_id, job.user_id)
 
     async def auto_highlight(job: AutoHighlight) -> None:
         await run_auto_highlight_job(job.cache_id, job.user_id, llm_client)

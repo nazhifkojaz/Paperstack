@@ -5,24 +5,37 @@ import hashlib
 import re
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
+from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.external_fetch import open_external
 from app.core.url_safety import UrlSafetyError
-from app.db.models import AnnotationSet, Collection, Pdf, PdfCollection, User
+from app.db.models import (
+    AnnotationSet,
+    Citation,
+    Collection,
+    Pdf,
+    PdfCollection,
+    User,
+)
 from app.modules.jobs import IndexPdf, enqueue
+from app.modules.library.details import save_citation
 from app.modules.library.names import placeholder_title
-from app.services import pdf_files
-from app.services.citation_extractor import find_doi
+from app.services import citation_extractor, pdf_files
+from app.services.citation_extractor import (
+    CitationNotFoundError,
+    build_bibtex,
+    find_doi,
+)
 from app.services.insight_service import mark_collections_stale_for_pdf
 from app.services.openalex_client import find_open_pdfs
 
@@ -35,6 +48,7 @@ _ARXIV = re.compile(
     r"(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?(?=$|[^\w/])",
     re.IGNORECASE,
 )
+_OPENALEX = re.compile(r"https?://openalex\.org/(W\d+)$")
 
 
 def too_large() -> HTTPException:
@@ -61,6 +75,8 @@ async def find_pdf(address: str) -> FoundPdf:
     if arxiv := _ARXIV.search(address):
         doi = f"10.48550/arXiv.{arxiv[1]}"
         urls = [f"https://arxiv.org/pdf/{arxiv[1]}"]
+    elif work := _OPENALEX.match(address):
+        urls = await find_open_pdfs(work[1])
     elif re.match(r"https?://(?!(dx\.)?doi\.org/)", address, re.IGNORECASE):
         urls = [address]
     elif doi:
@@ -188,15 +204,7 @@ async def save_paper(
     try:
         db.add(pdf)
         await db.flush()
-        db.add(
-            AnnotationSet(
-                pdf_id=pdf.id,
-                user_id=user.id,
-                name="My highlights",
-                color="#FFFF00",
-                source="manual",
-            )
-        )
+        db.add(_first_highlights(pdf))
         await _add_to_collection(db, pdf.id, collection_id, user.id)
         await enqueue(db, IndexPdf(user_id=user.id, pdf_id=pdf.id))
         await db.commit()
@@ -204,6 +212,103 @@ async def save_paper(
         await pdf_files.discard(pdf)
         raise
     return pdf.id, True
+
+
+class KnownPaper(BaseModel):
+    """What we know of a paper before we have it."""
+
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    doi: str | None = None
+    page: str  # where to read about it
+
+
+async def add_known_paper(
+    db: AsyncSession, user_id: UUID, known: KnownPaper, collection_id: UUID
+) -> tuple[UUID, bool]:
+    """Add a paper with its file if there is a free copy, or else as a link.
+
+    Returns its id, and False if it was in the library already.
+    """
+    title = known.title[:500]
+    if known.doi and (paper_id := await _find_by_doi(db, user_id, known.doi)):
+        await _add_to_collection(db, paper_id, collection_id, user_id)
+        await db.commit()
+        return paper_id, False
+
+    await db.commit()  # hold no connection while downloading
+    try:
+        found = await find_pdf(known.doi or known.page)
+    except HTTPException:
+        found = None  # there is none, or it is too large
+    if found:
+        return await save_paper(
+            db,
+            await db.get_one(User, user_id),
+            found.data,
+            f"{title[:190]}.pdf",
+            collection_id=collection_id,
+            doi=known.doi,
+            source_url=found.url,
+        )
+
+    details = await _registered(known)
+    pdf = Pdf(
+        id=uuid4(),
+        user_id=user_id,
+        title=title,
+        filename=f"linked/{uuid4()}",
+        doi=known.doi,
+        source_url=known.page,
+    )
+    db.add(pdf)
+    await db.flush()
+    db.add(_first_highlights(pdf))
+    await save_citation(db, pdf, details, replace=False)
+    await _add_to_collection(db, pdf.id, collection_id, user_id)
+    await db.commit()
+    return pdf.id, True
+
+
+async def _find_by_doi(db: AsyncSession, user_id: UUID, doi: str) -> UUID | None:
+    return await db.scalar(
+        select(Pdf.id)
+        .outerjoin(Citation, Citation.pdf_id == Pdf.id)
+        .where(
+            Pdf.user_id == user_id,
+            func.lower(func.coalesce(Citation.doi, Pdf.doi)) == doi.lower(),
+        )
+        .limit(1)
+    )
+
+
+async def _registered(known: KnownPaper) -> dict[str, Any]:
+    """The publisher's own details if there are any, or else what we know."""
+    if known.doi:
+        try:
+            return await citation_extractor.lookup_doi_crossref(known.doi)
+        except (CitationNotFoundError, httpx.HTTPError, ValueError):
+            pass
+    authors = ", ".join(known.authors)
+    return {
+        "title": known.title,
+        "authors": authors or None,
+        "year": known.year,
+        "doi": known.doi,
+        "bibtex": build_bibtex(known.title, authors or None, known.year, known.doi),
+        "source": "auto",
+    }
+
+
+def _first_highlights(pdf: Pdf) -> AnnotationSet:
+    return AnnotationSet(
+        pdf_id=pdf.id,
+        user_id=pdf.user_id,
+        name="My highlights",
+        color="#FFFF00",
+        source="manual",
+    )
 
 
 async def fetch_file(db: AsyncSession, user_id: UUID, paper_id: UUID) -> None:

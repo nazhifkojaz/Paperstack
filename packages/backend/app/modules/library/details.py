@@ -71,7 +71,7 @@ async def find_details(pdf_id: UUID, user_id: UUID) -> None:
             pdf.title = found["title"][:500]
         pdf.doi = pdf.doi or found["doi"]
         if found["authors"]:
-            await _save_citation(db, pdf, found, replace=False)
+            await save_citation(db, pdf, found, replace=False)
         await db.commit()
 
 
@@ -115,7 +115,7 @@ async def save_details(db: AsyncSession, pdf: Pdf, details: PaperDetails) -> Non
     pdf.doi = details.doi
     bibtex = build_bibtex(details.title, details.authors, details.year, details.doi)
     values = {**details.model_dump(), "bibtex": bibtex, "source": "manual"}
-    await _save_citation(db, pdf, values, replace=True)
+    await save_citation(db, pdf, values, replace=True)
 
 
 async def look_up(db: AsyncSession, pdf: Pdf, identifier: str) -> None:
@@ -150,7 +150,7 @@ async def look_up(db: AsyncSession, pdf: Pdf, identifier: str) -> None:
         raise silent from exc
     pdf.title = plain_text(found["title"] or "")[:500] or pdf.title
     pdf.doi = found["doi"]
-    await _save_citation(db, pdf, {**found, "title": pdf.title}, replace=True)
+    await save_citation(db, pdf, {**found, "title": pdf.title}, replace=True)
 
 
 async def export_bibtex(db: AsyncSession, user_id: UUID, ids: list[UUID]) -> str:
@@ -168,7 +168,7 @@ async def export_bibtex(db: AsyncSession, user_id: UUID, ids: list[UUID]) -> str
     return "\n\n".join(entries) + "\n"
 
 
-async def _save_citation(
+async def save_citation(
     db: AsyncSession, pdf: Pdf, found: Mapping[str, Any], *, replace: bool
 ) -> None:
     values = {
