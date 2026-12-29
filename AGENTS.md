@@ -233,6 +233,15 @@ The new sign-in asks GitHub and Google only for name and verified email, and nev
 
 The vector index covers all users' passages, and Postgres filters by user only afterwards. `hnsw.iterative_scan` in `app/db/engine.py` makes it keep looking until it has enough. Never turn it off: people with few papers would get no results.
 
+### Highlights
+
+`app/modules/reader` serves highlights and notes to the new app. They are in the current site's tables (`annotation_sets`, `annotations`), and both sites show them until the switch, so keep what is stored readable for `packages/frontend`:
+
+- **Colours** are stored as the current site's hex values, but `/v2` uses names (`findings`, `methods`…), and the new app has its own shade for each (`--mark-…` in `styles.css`). `app/constants/colors.py` translates.
+- **Boxes** (`rects`) are fractions of the page before it is turned, from the top left.
+- **Automatic highlights arrive without a place**, as a quote and a page. The browser that shows the page finds the words and saves the boxes (`POST /v2/papers/{id}/highlights/places`). Until then `boxes` is empty.
+- Never write `text_range` into an annotation's metadata: the current site then ignores the boxes and works them out again from its own offsets.
+
 ### Paper files
 
 `app/services/pdf_files.py` is the only place that knows where a paper's PDF is: in our own bucket (`storage_key`), in its owner's GitHub repo or Google Drive (older papers), or nowhere (a linked paper). Read, store and delete through it, never through a storage backend or `app/modules/files` directly. The bucket is off until the four `FILES_*` settings are filled in, so both cases have to work. Tests turn it on with the `paper_storage` fixture.

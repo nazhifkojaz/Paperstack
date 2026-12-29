@@ -35,7 +35,7 @@ def _embedding_client(request: Request) -> httpx.AsyncClient:
     return HTTPClientState.get_embedding_client(request.app)
 
 
-async def _own_paper(
+async def own_paper(
     paper_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -82,6 +82,14 @@ async def list_papers(
         offset=offset,
         limit=limit,
     )
+
+
+@router.get("/papers/{paper_id}", response_model=Paper)
+async def get_paper(
+    pdf: Pdf = Depends(own_paper), db: AsyncSession = Depends(get_db)
+) -> Paper:
+    (paper,) = await papers.read_papers(db, pdf.user_id, [pdf.id])
+    return paper
 
 
 @router.get("/passages", response_model=list[Passage])
@@ -157,6 +165,18 @@ async def add_paper_from_address(
     return await _added(db, user, paper_id, is_new)
 
 
+@router.post("/papers/{paper_id}/file", response_model=Paper)
+@rate_limit(settings.RATE_LIMIT_PDF_CHECK_URL)
+async def fetch_paper_file(
+    request: Request, pdf: Pdf = Depends(own_paper), db: AsyncSession = Depends(get_db)
+) -> Paper:
+    """Get a copy of a paper that so far is only a link."""
+    user_id, paper_id = pdf.user_id, pdf.id
+    await adding.fetch_file(db, user_id, paper_id)
+    (paper,) = await papers.read_papers(db, user_id, [paper_id])
+    return paper
+
+
 async def _added(
     db: AsyncSession, user: User, paper_id: UUID, is_new: bool
 ) -> AddedPaper:
@@ -169,7 +189,7 @@ async def _added(
 
 @router.get("/papers/{paper_id}/details", response_model=PaperDetails)
 async def get_paper_details(
-    pdf: Pdf = Depends(_own_paper), db: AsyncSession = Depends(get_db)
+    pdf: Pdf = Depends(own_paper), db: AsyncSession = Depends(get_db)
 ) -> PaperDetails:
     return await details.read_details(db, pdf)
 
@@ -177,7 +197,7 @@ async def get_paper_details(
 @router.put("/papers/{paper_id}/details", response_model=PaperDetails)
 async def save_paper_details(
     data: PaperDetails,
-    pdf: Pdf = Depends(_own_paper),
+    pdf: Pdf = Depends(own_paper),
     db: AsyncSession = Depends(get_db),
 ) -> PaperDetails:
     """Correct a paper's title, authors, year or DOI."""
@@ -195,7 +215,7 @@ class Doi(BaseModel):
 async def look_up_paper_details(
     request: Request,
     data: Doi,
-    pdf: Pdf = Depends(_own_paper),
+    pdf: Pdf = Depends(own_paper),
     db: AsyncSession = Depends(get_db),
 ) -> PaperDetails:
     """Replace a paper's details by what is registered under a DOI."""
@@ -210,7 +230,7 @@ class Place(BaseModel):
 
 @router.put("/papers/{paper_id}/place", status_code=204)
 async def save_place(
-    data: Place, pdf: Pdf = Depends(_own_paper), db: AsyncSession = Depends(get_db)
+    data: Place, pdf: Pdf = Depends(own_paper), db: AsyncSession = Depends(get_db)
 ) -> None:
     """Remember how far someone has read."""
     await db.execute(

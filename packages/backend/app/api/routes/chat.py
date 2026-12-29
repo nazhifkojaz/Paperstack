@@ -2,7 +2,6 @@
 
 import json
 import logging
-import re
 import uuid
 
 import httpx
@@ -38,6 +37,7 @@ from app.services.exceptions import (
     LLMRateLimitError,
 )
 from app.services.explain_service import ExplainService
+from app.services.legacy_notes import split_note
 from app.services.llm_service import LLMService, default_model_for
 from app.services.provider_errors import own_key_error_message
 from app.services.quota_service import quota_service
@@ -59,19 +59,6 @@ from app.schemas.chat import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-LEGACY_AI_NOTE_BLOCK_RE = re.compile(
-    r"(?:^|\n{2,})\[AI Explanation\s*[—-]\s*([^\]]+)\]\s*"
-    r"([\s\S]*?)(?=\n{2,}\[AI Explanation\s*[—-]|\s*$)"
-)
-
-
-def _strip_legacy_ai_note_blocks(note_content: str | None) -> str | None:
-    if not note_content:
-        return None
-    user_note = LEGACY_AI_NOTE_BLOCK_RE.sub("", note_content).strip()
-    return user_note or None
 
 
 async def _get_owned_pdf(
@@ -557,7 +544,7 @@ async def explain_annotation(
     except (EmbeddingError, IndexingError) as exc:
         raise HTTPException(status_code=502, detail=f"Explanation failed: {exc}")
 
-    user_note = _strip_legacy_ai_note_blocks(existing_note_content)
+    user_note, _ = split_note(existing_note_content)
     metadata = dict(annotation.ann_metadata or {})
     metadata["ai_explanation"] = {
         "content": result.explanation,
@@ -635,7 +622,7 @@ async def paraphrase_annotation(
             raise
         raise HTTPException(status_code=502, detail=own_key)
 
-    user_note = _strip_legacy_ai_note_blocks(existing_note_content)
+    user_note, _ = split_note(existing_note_content)
     metadata = dict(annotation.ann_metadata or {})
     metadata["ai_paraphrase"] = {
         "content": result.paraphrase,

@@ -549,6 +549,57 @@
         }
       }
     },
+    "/v2/papers/{paper_id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get Paper",
+        "operationId": "get_paper",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paper"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v2/passages": {
       "get": {
         "tags": [
@@ -671,6 +722,58 @@
             "APIKeyCookie": []
           }
         ]
+      }
+    },
+    "/v2/papers/{paper_id}/file": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Fetch Paper File",
+        "description": "Get a copy of a paper that so far is only a link.",
+        "operationId": "fetch_paper_file",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paper"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v2/papers/{paper_id}/details": {
@@ -1042,6 +1145,576 @@
             "APIKeyCookie": []
           }
         ]
+      }
+    },
+    "/v2/papers/{paper_id}/sections": {
+      "get": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "List Sections",
+        "description": "The paper's headings, for PDFs that have no outline of their own.",
+        "operationId": "list_sections",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Section"
+                  },
+                  "title": "Response List Sections"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/papers/{paper_id}/highlights": {
+      "get": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "List Highlights",
+        "operationId": "list_highlights",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighlightList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Add Highlight",
+        "operationId": "add_highlight",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHighlight"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Highlight"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/papers/{paper_id}/highlights/places": {
+      "post": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Save Highlight Places",
+        "description": "Save where on the page automatic highlights are.",
+        "operationId": "save_highlight_places",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FoundPlace"
+                },
+                "minItems": 1,
+                "maxItems": 1000,
+                "title": "Data"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/highlights/{highlight_id}": {
+      "patch": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Change Highlight",
+        "operationId": "change_highlight",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "highlight_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Highlight Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HighlightChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Highlight"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Delete Highlight",
+        "operationId": "delete_highlight",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "highlight_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Highlight Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/papers/{paper_id}/highlight-sets": {
+      "post": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Add Highlight Set",
+        "operationId": "add_highlight_set",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "paper_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Paper Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighlightSet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/highlight-sets/{set_id}": {
+      "patch": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Rename Highlight Set",
+        "operationId": "rename_highlight_set",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighlightSet"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Delete Highlight Set",
+        "description": "Delete a set with all its highlights.",
+        "operationId": "delete_highlight_set",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/highlight-colors/{color}": {
+      "put": {
+        "tags": [
+          "reader"
+        ],
+        "summary": "Rename Highlight Color",
+        "description": "Give a colour another name, in all papers.",
+        "operationId": "rename_highlight_color",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "color",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "findings",
+                "methods",
+                "definitions",
+                "limitations",
+                "background",
+                "highlights",
+                "important",
+                "follow_up"
+              ],
+              "type": "string",
+              "title": "Color"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ColorLabel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HighlightColor"
+                  },
+                  "title": "Response Rename Highlight Color"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/pdfs/upload": {
@@ -8100,6 +8773,43 @@
         ],
         "title": "Body_upload_pdf"
       },
+      "Box": {
+        "properties": {
+          "x": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Y"
+          },
+          "w": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "W"
+          },
+          "h": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "H"
+          }
+        },
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "Box",
+        "description": "Part of a page: fractions of its width and height, from the top left, before\nthe page is turned."
+      },
       "BulkExportRequest": {
         "properties": {
           "pdf_ids": {
@@ -8644,6 +9354,21 @@
         },
         "type": "object",
         "title": "CollectionUpdate"
+      },
+      "ColorLabel": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "title": "ColorLabel"
       },
       "ColorLabelsResponse": {
         "properties": {
@@ -10121,6 +10846,49 @@
         "title": "FileCopyStatus",
         "description": "Counts only: an admin has no business seeing whose papers they are."
       },
+      "FoundPlace": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "boxes": {
+            "items": {
+              "$ref": "#/components/schemas/Box"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Boxes"
+          },
+          "before": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Before",
+            "default": ""
+          },
+          "after": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "After",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "page",
+          "boxes"
+        ],
+        "title": "FoundPlace"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -10134,10 +10902,262 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "Highlight": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Set Id"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "area",
+              "pin"
+            ],
+            "title": "Kind"
+          },
+          "boxes": {
+            "items": {
+              "$ref": "#/components/schemas/Box"
+            },
+            "type": "array",
+            "title": "Boxes"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "findings",
+              "methods",
+              "definitions",
+              "limitations",
+              "background",
+              "highlights",
+              "important",
+              "follow_up"
+            ],
+            "title": "Color"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
+          "paraphrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paraphrase"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "set_id",
+          "page",
+          "kind",
+          "boxes",
+          "text",
+          "color",
+          "note",
+          "explanation",
+          "paraphrase"
+        ],
+        "title": "Highlight"
+      },
+      "HighlightChange": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "findings",
+                  "methods",
+                  "definitions",
+                  "limitations",
+                  "background",
+                  "highlights",
+                  "important",
+                  "follow_up"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Id"
+          }
+        },
+        "type": "object",
+        "title": "HighlightChange",
+        "description": "What to change. Anything left out stays as it is."
+      },
+      "HighlightColor": {
+        "properties": {
+          "color": {
+            "type": "string",
+            "enum": [
+              "findings",
+              "methods",
+              "definitions",
+              "limitations",
+              "background",
+              "highlights",
+              "important",
+              "follow_up"
+            ],
+            "title": "Color"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "color",
+          "label"
+        ],
+        "title": "HighlightColor"
+      },
+      "HighlightList": {
+        "properties": {
+          "colors": {
+            "items": {
+              "$ref": "#/components/schemas/HighlightColor"
+            },
+            "type": "array",
+            "title": "Colors"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/HighlightSet"
+            },
+            "type": "array",
+            "title": "Sets"
+          },
+          "highlights": {
+            "items": {
+              "$ref": "#/components/schemas/Highlight"
+            },
+            "type": "array",
+            "title": "Highlights"
+          }
+        },
+        "type": "object",
+        "required": [
+          "colors",
+          "sets",
+          "highlights"
+        ],
+        "title": "HighlightList"
+      },
+      "HighlightSet": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "is_auto": {
+            "type": "boolean",
+            "title": "Is Auto"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_auto"
+        ],
+        "title": "HighlightSet"
+      },
       "Highlights": {
         "properties": {
           "color": {
             "type": "string",
+            "enum": [
+              "findings",
+              "methods",
+              "definitions",
+              "limitations",
+              "background",
+              "highlights",
+              "important",
+              "follow_up"
+            ],
             "title": "Color"
           },
           "count": {
@@ -10463,6 +11483,82 @@
           "sources"
         ],
         "title": "ModelSourcesResponse"
+      },
+      "NewHighlight": {
+        "properties": {
+          "page": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "boxes": {
+            "items": {
+              "$ref": "#/components/schemas/Box"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Boxes"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "before": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Before",
+            "default": ""
+          },
+          "after": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "After",
+            "default": ""
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "findings",
+              "methods",
+              "definitions",
+              "limitations",
+              "background",
+              "highlights",
+              "important",
+              "follow_up"
+            ],
+            "title": "Color"
+          },
+          "set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "page",
+          "boxes",
+          "color"
+        ],
+        "title": "NewHighlight"
       },
       "Paper": {
         "properties": {
@@ -11678,6 +12774,29 @@
         ],
         "title": "RefreshTokenRequest"
       },
+      "Section": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "level": {
+            "type": "integer",
+            "title": "Level"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "level",
+          "page"
+        ],
+        "title": "Section"
+      },
       "SemanticSearchRequest": {
         "properties": {
           "query": {
@@ -11781,6 +12900,21 @@
           "current"
         ],
         "title": "SessionInfo"
+      },
+      "SetName": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SetName"
       },
       "SourceGroup": {
         "properties": {

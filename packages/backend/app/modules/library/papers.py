@@ -1,6 +1,6 @@
 """The papers of a library, with everything their cards show."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal
@@ -11,6 +11,7 @@ from sqlalchemy import ColumnElement, Select, String, and_, cast, exists, func, 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.colors import ColorName, color_name
 from app.db.models import (
     Annotation,
     AnnotationSet,
@@ -32,7 +33,7 @@ _NAMES_SHOWN = 3
 
 
 class Highlights(BaseModel):
-    color: str
+    color: ColorName
     count: int
 
 
@@ -216,16 +217,16 @@ async def _read(db: AsyncSession, user_id: UUID, query: Select[Any]) -> list[Pap
     if not ids:
         return []
 
-    highlights: dict[UUID, list[Highlights]] = defaultdict(list)
-    color = func.upper(func.coalesce(Annotation.color, AnnotationSet.color))
-    for pdf_id, name, count in await db.execute(
+    highlights: dict[UUID, Counter[ColorName]] = defaultdict(Counter)
+    color = func.coalesce(Annotation.color, AnnotationSet.color)
+    for pdf_id, stored, count in await db.execute(
         select(AnnotationSet.pdf_id, color, func.count())
         .join(Annotation, Annotation.set_id == AnnotationSet.id)
         .where(AnnotationSet.pdf_id.in_(ids), Annotation.type == "highlight")
         .group_by(AnnotationSet.pdf_id, color)
-        .order_by(func.count().desc(), color)
+        .order_by(color)
     ):
-        highlights[pdf_id].append(Highlights(color=name, count=count))
+        highlights[pdf_id][color_name(stored)] += count
 
     collections: dict[UUID, list[UUID]] = defaultdict(list)
     for pdf_id, collection_id in await db.execute(
@@ -245,7 +246,7 @@ async def _read(db: AsyncSession, user_id: UUID, query: Select[Any]) -> list[Pap
 
 def _paper(
     row: tuple[Any, ...],
-    highlights: list[Highlights],
+    highlights: Counter[ColorName],
     collections: list[UUID],
     *,
     working: bool,
@@ -291,7 +292,10 @@ def _paper(
         has_file=pdf.has_file,
         pages=pdf.page_count,
         last_page=pdf.last_page,
-        highlights=highlights,
+        highlights=[
+            Highlights(color=color, count=count)
+            for color, count in highlights.most_common()
+        ],
         collections=collections,
         added_at=pdf.uploaded_at,
     )

@@ -21,6 +21,17 @@
   --hit: #f5e26b;
   --lift: 0 1px 0 rgb(35 32 27 / 0.16), 0 6px 14px -10px rgb(20 26 30 / 0.5);
   color-scheme: light;
+
+  /* The highlighters, by their names in the API. A paper's pages are white in the
+     dark theme too, so these don't change. */
+  --mark-findings: #7cc78d;
+  --mark-methods: #86b6e6;
+  --mark-definitions: #bfa0e6;
+  --mark-limitations: #f2a85c;
+  --mark-background: #b4babd;
+  --mark-highlights: #ecd64f;
+  --mark-important: #ee93bb;
+  --mark-follow_up: #5fc6c1;
 }
 
 :root[data-theme='dark'] {

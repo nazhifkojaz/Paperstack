@@ -33,7 +33,7 @@ export function HighlightMarks({ highlights }: Pick<Paper, 'highlights'>) {
         <span
           key={color}
           className="h-2.5"
-          style={{ width: Math.min(4 + count * 4, 48), background: color }}
+          style={{ width: Math.min(4 + count * 4, 48), background: `var(--mark-${color})` }}
         />
       ))}
     </span>

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict, get_args
 
 
 class UnifiedColor(TypedDict):
@@ -66,6 +66,33 @@ CATEGORY_COLORS: dict[str, str] = {
     for c in UNIFIED_COLORS
     if c["is_category"] and c["category"] is not None
 }
+
+# What the new app calls them. The database keeps the hex values above, which the
+# current site shows as they are; the new app has its own shades for each name.
+ColorName = Literal[
+    "findings",
+    "methods",
+    "definitions",
+    "limitations",
+    "background",
+    "highlights",
+    "important",
+    "follow_up",
+]
+COLOR_NAMES: tuple[ColorName, ...] = get_args(ColorName)
+COLOR_HEX: dict[ColorName, str] = {
+    name: color["hex"] for name, color in zip(COLOR_NAMES, UNIFIED_COLORS, strict=True)
+}
+_NAMES: dict[str, ColorName] = {
+    **{value.upper(): name for name, value in COLOR_HEX.items()},
+    "#FF0000": "important",  # boxes drawn on the current site
+}
+
+
+def color_name(stored: str | None) -> ColorName:
+    """The name for a colour from the database."""
+    return _NAMES.get((stored or "").upper(), "highlights")
+
 
 VALID_ANNOTATION_COLORS: set[str] = {c["hex"] for c in UNIFIED_COLORS}
 
