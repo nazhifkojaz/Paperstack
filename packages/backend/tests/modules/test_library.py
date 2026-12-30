@@ -29,6 +29,7 @@ from app.modules.library.names import (
     mentions,
     placeholder_title,
     plain_text,
+    readable,
 )
 from app.modules.library.passages import _MIN_SIMILARITY
 from app.services import pdf_files
@@ -72,6 +73,14 @@ def test_other_names():
     assert plain_text("<jats:p>A &amp; <i>B</i></jats:p>") == "A & B"
 
 
+def test_text_of_a_pdf_without_its_marks():
+    assert readable("**Deep** _z_ from _p(y|x)_ in _snake_case_") == (
+        "Deep z from p(y|x) in snake_case"
+    )
+    table = "|Model|**BLEU**|\n|---|:--|\n|~~A~~<br>B|41.5|\nTable 1"
+    assert readable(table).split() == ["Model", "BLEU", "A", "B", "41.5", "Table", "1"]
+
+
 def test_hostile_text_takes_no_time():
     started = time.perf_counter()
     assert plain_text("<" * 300_000)
@@ -110,7 +119,7 @@ async def test_a_card_has_everything_it_shows(browser, paper, collection, db_ses
         ("#22c55e", "highlight"),
         ("#22C55E", "highlight"),
         (None, "highlight"),
-        ("#22c55e", "note"),
+        ("#22c55e", "rect"),
     ):
         db_session.add(
             Annotation(set_id=marks.id, page_number=1, type=kind, rects=[], color=color)
@@ -139,7 +148,7 @@ async def test_a_card_has_everything_it_shows(browser, paper, collection, db_ses
         "pages": 10,
         "last_page": 6,
         "highlights": [
-            {"color": "findings", "count": 2},
+            {"color": "findings", "count": 3},
             {"color": "highlights", "count": 1},
         ],
         "collections": [mine],
@@ -177,6 +186,8 @@ async def test_the_order_of_collections(browser, db_session, test_user, test_use
 async def test_a_card_says_how_far_indexing_is(browser, paper, db_session):
     scan = "PDF has no extractable text (may be image-only)."
     await paper("scan", index="failed", problem=scan)
+    locked = "This PDF is locked with a password."
+    await paper("locked", index="failed", problem=locked)
     await paper("broken", index="failed", problem="OpenCode returned 402")
     await paper("never", index=None)
     await paper("stuck", index="indexing")
@@ -188,6 +199,7 @@ async def test_a_card_says_how_far_indexing_is(browser, paper, db_session):
     cards = (await browser.get("/v2/papers")).json()["papers"]
     assert {c["title"]: (c["state"], c["problem"]) for c in cards} == {
         "scan": ("failed", "no_text"),
+        "locked": ("failed", "locked"),
         "broken": ("failed", "other"),
         "never": ("none", None),
         "stuck": ("none", None),
@@ -274,7 +286,7 @@ async def test_passages_by_words_and_by_meaning(
         RAG,
         citation={"authors": "P Lewis", "year": 2020},
         chunks=(
-            (4, "RAG models  generate more\nfactual language.", close),
+            (4, "**RAG** models  _generate_ more\nfactual language.", close),
             (5, "Language again.", far),
             (6, "Language, a third time.", far),
         ),
@@ -672,13 +684,26 @@ async def test_deleting_many(browser, paper, db_session, monkeypatch, test_user_
 
 
 async def test_exporting_bibtex(browser, paper, test_user_2):
-    known = await paper("Known", citation={"bibtex": "@article{k,\n}", "authors": "A"})
+    known = await paper(
+        "Known",
+        citation={
+            "bibtex": "@article{https://doi.org/10.1/K_1,\n}",
+            "authors": "Kaiming He",
+            "csl_json": {"author": [{"given": "Kaiming", "family": "He"}]},
+            "year": 2016,
+        },
+    )
+    again = await paper(
+        "Again",
+        citation={"bibtex": "@misc{x,}", "authors": "He, K.; Sun, J.", "year": 2016},
+    )
     bare = await paper("Bare", doi="10.1/b")
     theirs = await paper("Theirs", user=test_user_2)
-    ids = [str(pdf.id) for pdf in (bare, known, theirs)]
+    ids = [str(pdf.id) for pdf in (bare, known, again, theirs)]
     exported = await browser.post("/v2/papers/bibtex", json={"paper_ids": ids})
     assert exported.json()["bibtex"] == (
-        "@article{k,\n}\n\n"
+        "@misc{he2016,}\n\n"
+        "@article{he2016b,\n}\n\n"
         "@article{unknown,\n  title  = {Bare},\n  doi    = {10.1/b},\n}\n"
     )
 

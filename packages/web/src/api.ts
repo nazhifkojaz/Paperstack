@@ -7,7 +7,8 @@ export class ApiError extends Error {
   readonly status: number | null
 
   constructor(status: number | null, message: string) {
-    super(message)
+    // The server writes them with the apostrophe of a typewriter.
+    super(message.replace(/(?<=\w)'(?=\w)/g, '’'))
     this.name = 'ApiError'
     this.status = status
   }
@@ -45,6 +46,12 @@ function messageFor(status: number, error: unknown): string {
   if (status === 422) return "Something in what you entered isn't allowed."
   if (status === 429) return 'That was a lot at once. Wait a minute, then try again.'
   return 'Something went wrong on our side. Try again in a minute.'
+}
+
+/** Whether something doesn't exist, or belongs to someone else. An address that was
+ *  cut off or mistyped is refused with a 422. */
+export function isMissing(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 422)
 }
 
 export function messageOf(error: unknown): string {

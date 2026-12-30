@@ -291,7 +291,7 @@ async function signedInUser(queryClient: QueryClient) {
 
 function ErrorPage({ error, reset }: ErrorComponentProps) {
   return (
-    <Message title="This page didn't load">
+    <Message title="This page didn’t load">
       <p>{messageOf(error)}</p>
       <Button look="solid" onClick={reset}>
         Try again

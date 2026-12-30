@@ -562,6 +562,15 @@ def _tidy(value: Optional[str], length: int) -> Optional[str]:
     return re.sub(r"[\x00-\x1f\x7f]+", " ", value or "")[:length].strip() or None
 
 
+def needs_password(pdf_bytes: bytes) -> bool:
+    """Whether a PDF can't be opened without a password."""
+    try:
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
+            return bool(document.needs_pass)
+    except (RuntimeError, ValueError):
+        return False  # broken, which reading it will tell
+
+
 def read_hints_and_length(pdf_bytes: bytes) -> PdfHints:
     """The same, with the number of pages and the text of the first one."""
     reader = PdfReader(BytesIO(pdf_bytes))

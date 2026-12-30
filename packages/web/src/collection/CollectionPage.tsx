@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import type { CollectionInfo, Paper } from 'api-client'
 import { type ReactNode, useEffect, useState } from 'react'
-import { messageOf } from '@/api'
+import { isMissing, messageOf } from '@/api'
 import { Chat } from '@/chat/Chat'
 import { ChatPanel } from '@/chat/ChatPanel'
 import { CompareTab } from '@/collection/CompareTab'
@@ -17,10 +17,12 @@ import { countOf } from '@/library/papers'
 import { lookOf } from '@/library/search'
 import { libraryQuery } from '@/queries'
 import { collectionRoute } from '@/router'
+import { Message } from '@/ui/Message'
 import { setTheme, useTheme } from '@/theme'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 import { ThemeIcon } from '@/ui/icons'
+import { useIsWide } from '@/ui/screen'
 import { SidePanel } from '@/ui/SidePanel'
 
 const TAB_NAMES: Record<Tab, string> = {
@@ -45,6 +47,7 @@ function Collection({ id }: { id: string }) {
   const tab = search.tab ?? 'papers'
   const name = info?.name ?? contents.data?.name ?? 'Collection'
   const papers = contents.data?.papers
+  const isWide = useIsWide()
 
   const [chat] = useState(() => new Chat({ kind: 'collection', id }, queryClient))
   useEffect(() => () => chat.stop(), [chat])
@@ -58,6 +61,13 @@ function Collection({ id }: { id: string }) {
       true, // or Back would go through every paper that was looked at
     )
 
+  if (isMissing(contents.error)) {
+    return (
+      <Message title="There is nothing here">
+        This collection doesn’t exist, or it isn’t yours.
+      </Message>
+    )
+  }
   return (
     <div className="flex h-dvh flex-col">
       <title>{`${name} | Paperstack`}</title>
@@ -67,7 +77,9 @@ function Collection({ id }: { id: string }) {
         tab={tab}
         isChatOpen={isChatOpen === true}
         onTab={(next) => {
-          const { tab: old, ...others } = search
+          const { tab: old, chat, ...same } = search
+          // On a narrow screen, the chat lies over what the tab shows.
+          const others = isWide && chat ? { ...same, chat } : same
           change(next === 'papers' ? others : { ...others, tab: next })
         }}
         onChat={() => {

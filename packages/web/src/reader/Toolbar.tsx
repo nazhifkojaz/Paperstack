@@ -4,7 +4,7 @@ import type { Marker } from '@/reader/Desk'
 import { markColor } from '@/reader/highlights'
 import type { PaperView } from '@/reader/pdf/PaperView'
 import { useView } from '@/reader/view'
-import { BackIcon, MinusIcon, PlusIcon, TurnIcon } from '@/ui/icons'
+import { BackIcon, MinusIcon, OutlineIcon, PlusIcon, TurnIcon } from '@/ui/icons'
 
 type Props = {
   paper: Paper
@@ -12,9 +12,11 @@ type Props = {
   colors: HighlightColor[]
   marker: Marker
   onMarker: (marker: Marker) => void
+  /** Null if the paper has none, or it is on the screen already. */
+  outline: { isOpen: boolean; onToggle: () => void } | null
 }
 
-export function Toolbar({ paper, view, colors, marker, onMarker }: Props) {
+export function Toolbar({ paper, view, colors, marker, onMarker, outline }: Props) {
   return (
     <>
       <div
@@ -24,6 +26,16 @@ export function Toolbar({ paper, view, colors, marker, onMarker }: Props) {
       >
         {view && (
           <>
+            {outline && (
+              <Tool
+                aria-label="Outline"
+                title="Outline"
+                aria-expanded={outline.isOpen}
+                onClick={outline.onToggle}
+              >
+                <OutlineIcon />
+              </Tool>
+            )}
             <PageField view={view} />
             <ZoomButtons view={view} />
             <Tool
@@ -40,7 +52,6 @@ export function Toolbar({ paper, view, colors, marker, onMarker }: Props) {
               <Swatch color={marker.color} className="size-3.5" />
               Marker
             </Tool>
-            <FindField view={view} />
             <a
               href={`/v1/pdfs/${paper.id}/export-annotated`}
               download={`${paper.key ?? 'paper'}.pdf`}
@@ -49,6 +60,8 @@ export function Toolbar({ paper, view, colors, marker, onMarker }: Props) {
             >
               Export
             </a>
+            {/* Last, so that it gets a line of its own where there isn't enough room. */}
+            <FindField view={view} />
           </>
         )}
       </div>
@@ -58,7 +71,7 @@ export function Toolbar({ paper, view, colors, marker, onMarker }: Props) {
 }
 
 const toolClass =
-  'inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-card px-2.5 font-medium hover:bg-stock-raised aria-pressed:bg-ink aria-pressed:text-stock'
+  'inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-card px-2.5 font-medium hover:bg-stock-raised aria-pressed:bg-ink aria-pressed:text-stock aria-expanded:bg-ink aria-expanded:text-stock'
 
 function Tool(props: ComponentProps<'button'>) {
   return <button type="button" className={toolClass} {...props} />
@@ -216,7 +229,7 @@ function FindStep({ label, onClick, children }: FindStepProps) {
   )
 }
 
-function MarkerBar({ colors, marker, onMarker }: Omit<Props, 'paper' | 'view'>) {
+function MarkerBar({ colors, marker, onMarker }: Omit<Props, 'paper' | 'view' | 'outline'>) {
   const label = colors.find(({ color }) => color === marker.color)?.label
   const isBox = marker.draws === 'box'
   return (

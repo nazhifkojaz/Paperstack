@@ -11,19 +11,24 @@ const ModelDialog = lazy(() =>
  *  pick another model without leaving the page. */
 export function ModelLine({ kind }: { kind: PickKind }) {
   const model = useModel(kind)
-  const [isPicking, setIsPicking] = useState(false)
   return (
     <div className="min-h-5 text-[0.8125rem] text-soft">
-      {modelLine(model)}{' '}
-      {model.model && (
-        <button
-          type="button"
-          onClick={() => setIsPicking(true)}
-          className="-my-3 py-3 whitespace-nowrap underline underline-offset-3 hover:no-underline"
-        >
-          Change model
-        </button>
-      )}
+      {modelLine(model)} {model.model && <ChangeModel kind={kind} />}
+    </div>
+  )
+}
+
+export function ChangeModel({ kind }: { kind: PickKind }) {
+  const [isPicking, setIsPicking] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setIsPicking(true)}
+        className="-my-3 py-3 whitespace-nowrap underline underline-offset-3 hover:no-underline"
+      >
+        Change model
+      </button>
       {isPicking &&
         // Outside of the form that this line may be in, or Enter would send that.
         createPortal(
@@ -32,6 +37,6 @@ export function ModelLine({ kind }: { kind: PickKind }) {
           </Suspense>,
           document.body,
         )}
-    </div>
+    </>
   )
 }

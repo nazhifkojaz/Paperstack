@@ -184,7 +184,7 @@ test('uses a model that is missing from the list, and says when that fails', asy
   await user.type(dialog.getByLabelText('Find a model'), 'lab-9')
   await user.click(dialog.getByRole('button', { name: /^Use “lab-9”/ }))
 
-  expect(await dialog.findByRole('alert')).toHaveTextContent("lab-9 can't be used here yet.")
+  expect(await dialog.findByRole('alert')).toHaveTextContent('lab-9 can’t be used here yet.')
   expect(app.callsTo('PATCH /v1/settings/llm-preferences')[0]?.body).toEqual({
     analysis: { source: 'opencode-go', model: 'lab-9' },
   })

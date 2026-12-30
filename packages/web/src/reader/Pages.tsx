@@ -1,5 +1,5 @@
 import type { Box, Highlight, HighlightColor, NewHighlight } from 'api-client'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Marker } from '@/reader/Desk'
 import type { Evidence } from '@/reader/evidence'
@@ -23,7 +23,7 @@ type Props = {
   problem: string | undefined
 } & Pick<
   LayerProps,
-  'highlights' | 'colors' | 'marker' | 'chosen' | 'flash' | 'onChoose' | 'onAsk'
+  'highlights' | 'colors' | 'marker' | 'chosen' | 'flash' | 'onFlashed' | 'onChoose' | 'onAsk'
 >
 
 export function Pages({ pdf, start, view, onView, onAdd, problem, ...layer }: Props) {
@@ -93,7 +93,8 @@ type LayerProps = {
   marker: Marker
   chosen: string | null
   /** What an answer refers to, for a moment. */
-  flash: Evidence | null
+  flash: (Evidence & { since: number }) | null
+  onFlashed: () => void
   onAdd: Props['onAdd']
   onAsk: (how: Task | 'ask', passage: Passage) => void
   onChoose: (id: string | null) => void
@@ -101,7 +102,7 @@ type LayerProps = {
 
 /** What is on top of the pages: the highlights, and what is selected. */
 function Layer({ view, highlights, colors, marker, chosen, flash, ...actions }: LayerProps) {
-  const { onAdd, onAsk, onChoose } = actions
+  const { onAdd, onAsk, onChoose, onFlashed } = actions
   const drawn = useView(view, (state) => state.drawn)
   const [selected, setSelected] = useState<SelectedText | null>(null)
 
@@ -142,7 +143,9 @@ function Layer({ view, highlights, colors, marker, chosen, flash, ...actions }: 
         createPortal(
           <>
             <Marks page={page} highlights={highlights} chosen={chosen} />
-            {flash?.page === page.page && <Flash page={page} boxes={flash.boxes} />}
+            {flash?.page === page.page && (
+              <Flash key={flash.since} page={page} boxes={flash.boxes} onEnd={onFlashed} />
+            )}
           </>,
           page.layer,
           String(page.page),
@@ -202,7 +205,17 @@ function Marks({ page: { page, turned }, highlights, chosen }: MarksProps) {
     )
 }
 
-function Flash({ page: { turned }, boxes }: { page: DrawnPage; boxes: Box[] }) {
+const FLASH_MS = 2400
+
+type FlashProps = { page: DrawnPage; boxes: Box[]; onEnd: () => void }
+
+/** Its time starts when the page is drawn, which can take a while. */
+function Flash({ page: { turned }, boxes, onEnd }: FlashProps) {
+  const end = useEffectEvent(onEnd)
+  useEffect(() => {
+    const timer = setTimeout(() => end(), FLASH_MS)
+    return () => clearTimeout(timer)
+  }, [])
   return boxes.map((box, index) => (
     <span key={index} className="flash" style={placed(turnBox(box, turned))} />
   ))

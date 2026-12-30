@@ -16,12 +16,18 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.services.citation_extractor import PdfHints, read_hints_and_length
+from app.services.citation_extractor import (
+    PdfHints,
+    needs_password,
+    read_hints_and_length,
+)
 from app.services.exceptions import TextExtractionError
 from app.services.extractors.base import ExtractedDocument
 
 TIMEOUT_SECONDS = 300
 _HINTS = "hints"
+# How the process says that it can't open a file without its password.
+_LOCKED = 3
 
 # One PDF at a time: two long papers together don't fit in the worker's memory.
 _one_at_a_time = asyncio.Lock()
@@ -67,6 +73,8 @@ async def _run[Result: BaseModel](
             raise TextExtractionError(
                 "This PDF is too large or complex to read (out of memory)."
             )
+        if exit_code == _LOCKED:
+            raise TextExtractionError("This PDF is locked with a password.")
         if exit_code != 0:
             raise TextExtractionError("This PDF could not be read.")
         return result_type.model_validate_json(result_path.read_bytes())
@@ -81,6 +89,8 @@ def _main(task: str, pdf_path: str, result_path: str) -> None:
         oom_score.write_text("1000")
 
     pdf = Path(pdf_path).read_bytes()
+    if needs_password(pdf):
+        sys.exit(_LOCKED)
     result: BaseModel = (
         read_hints_and_length(pdf)
         if task == _HINTS

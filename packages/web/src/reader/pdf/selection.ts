@@ -34,7 +34,8 @@ export function readSelection(view: PaperView): SelectedText | null {
   const lines: Line[] = []
   for (const { page, element } of view.textLayers()) {
     if (!range.intersectsNode(element)) continue
-    const { text, before, after, rects } = readPart(element, range)
+    const goesOn = !element.contains(range.endContainer)
+    const { text, before, after, rects } = readPart(element, range, goesOn)
     const found = joinLines(rects)
     if (!text || found.length === 0) continue
     parts.push({
@@ -53,17 +54,17 @@ export function readSelection(view: PaperView): SelectedText | null {
   return { parts, text: parts.map(({ text }) => text).join(' '), first, last }
 }
 
-function readPart(page: HTMLElement, range: Range) {
-  let text = ''
+/** `goesOn` says that the selection ends on a later page. */
+function readPart(page: HTMLElement, range: Range, goesOn: boolean) {
+  const pieces: { text: string; rects: DOMRect[] }[] = []
   let before = ''
   let after = ''
-  const rects: DOMRect[] = []
   const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   while (walker.nextNode()) {
     const node = walker.currentNode
     if (node instanceof HTMLBRElement) {
       if (after) after += '\n'
-      else if (text) text += '\n'
+      else if (pieces.length > 0) pieces.push({ text: '\n', rects: [] })
       else before += '\n'
     }
     if (!(node instanceof Text)) continue
@@ -73,21 +74,30 @@ function readPart(page: HTMLElement, range: Range) {
     const to = !isIn ? 0 : node === range.endContainer ? range.endOffset : node.length
     if (from < to) {
       before += node.data.slice(0, from)
-      text += node.data.slice(from, to)
       after += node.data.slice(to)
       const piece = document.createRange()
       piece.setStart(node, from)
       piece.setEnd(node, to)
-      rects.push(...piece.getClientRects())
-    } else if (text) after += node.data
+      pieces.push({ text: node.data.slice(from, to), rects: [...piece.getClientRects()] })
+    } else if (pieces.length > 0) after += node.data
     else before += node.data
   }
+  const wanted = goesOn ? withoutPageNumber(pieces) : pieces
   return {
-    text: readable(text),
+    text: readable(wanted.map(({ text }) => text).join('')),
     before: readable(before).slice(-CONTEXT_LENGTH),
     after: readable(after).slice(0, CONTEXT_LENGTH),
-    rects,
+    rects: wanted.flatMap(({ rects }) => rects),
   }
+}
+
+/** Text that goes on on the next page has the number of its page in between, on a line
+ *  of its own. */
+export function withoutPageNumber<T extends { text: string }>(pieces: T[]): T[] {
+  const last = pieces.findLastIndex(({ text }) => text.trim())
+  const isNumber = /^\s*\d{1,4}\s*$/.test(pieces[last]?.text ?? '')
+  const isAlone = pieces[last - 1]?.text.endsWith('\n') ?? false
+  return isNumber && isAlone ? pieces.slice(0, last) : pieces
 }
 
 /** Text from a PDF as someone would type it: without line breaks, words that were

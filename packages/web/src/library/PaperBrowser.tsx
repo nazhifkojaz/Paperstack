@@ -1,12 +1,12 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { messageOf } from '@/api'
 import { AddedItems, AddPanel, DropAnywhere } from '@/library/AddPanel'
 import { type Adding, useAdding } from '@/library/adding'
 import { LoadingCards, PaperCards } from '@/library/PaperCards'
 import { PaperTable } from '@/library/PaperTable'
 import { isChanging, PAGE_SIZE, papersQuery } from '@/library/papers'
-import { Passages } from '@/library/Passages'
+import { Passages, ToPassages } from '@/library/Passages'
 import { SearchBox } from '@/library/SearchBox'
 import type { PaperSearch } from '@/library/search'
 import { SelectionBar } from '@/library/SelectionBar'
@@ -41,6 +41,17 @@ export function PaperBrowser({ search, onSearch, collection, heading, actions }:
   const papers = result.data?.pages.flatMap((page) => page.papers) ?? []
   const total = result.data?.pages.at(-1)?.total ?? 0
   const isEmptyLibrary = library?.papers === 0 && papers.length === 0
+
+  // The button for more papers goes away with the last ones. The first new one gets
+  // its focus.
+  const shownBefore = useRef<number | null>(null)
+  useEffect(() => {
+    const at = shownBefore.current
+    if (at === null || papers.length <= at) return
+    shownBefore.current = null
+    const links = document.querySelectorAll<HTMLElement>('main [data-paper]')
+    links[at]?.focus({ preventScroll: true })
+  }, [papers.length])
 
   // Summaries cost credits, and are written in the background.
   const isBusy = papers.some(isChanging)
@@ -87,9 +98,13 @@ export function PaperBrowser({ search, onSearch, collection, heading, actions }:
             search={search}
             total={result.data ? total : null}
             isLibrary={!collection}
+            toPassages={
+              search.q && papers.length > 0 ? (
+                <ToPassages q={search.q} collection={collection?.id} />
+              ) : null
+            }
             onSearch={onSearch}
           />
-          {search.q && <Passages q={search.q} collection={collection?.id} />}
 
           {result.isPending && <LoadingCards />}
           {result.isError && (
@@ -116,11 +131,16 @@ export function PaperBrowser({ search, onSearch, collection, heading, actions }:
             <Button
               className="self-center"
               disabled={result.isFetchingNextPage}
-              onClick={() => void result.fetchNextPage()}
+              onClick={() => {
+                shownBefore.current = papers.length
+                void result.fetchNextPage()
+              }}
             >
               Show the next {Math.min(PAGE_SIZE, total - papers.length)} of {total}
             </Button>
           )}
+          {/* Below the papers: who types a title wants that paper. */}
+          {search.q && <Passages q={search.q} collection={collection?.id} />}
         </>
       )}
       {/* Only there while something is selected, so that no dialog stays open. */}
@@ -151,9 +171,12 @@ type HeadingProps = Pick<Props, 'heading' | 'actions' | 'search' | 'onSearch'> &
   /** Null while we don't know it. */
   total: number | null
   isLibrary: boolean
+  /** Leads past the papers, which can be many. */
+  toPassages: ReactNode
 }
 
-function Heading({ heading, actions, search, total, isLibrary, onSearch }: HeadingProps) {
+function Heading(props: HeadingProps) {
+  const { heading, actions, search, total, isLibrary, toPassages, onSearch } = props
   const { q, show, sort } = search
   const count = total !== null && (q ? `${total} by title or author` : total)
   const filters = show !== 'unfiled' && (
@@ -183,6 +206,7 @@ function Heading({ heading, actions, search, total, isLibrary, onSearch }: Headi
             <span role="status" className="font-mono text-[0.9375rem]">
               {count}
             </span>
+            {toPassages}
           </div>
         ) : (
           filters
@@ -211,9 +235,12 @@ function Heading({ heading, actions, search, total, isLibrary, onSearch }: Headi
       </div>
       {heading && filters}
       {!isLibrary && (q ?? show) && (
-        <p role="status" className="font-mono text-[0.9375rem]">
-          {count}
-        </p>
+        <div className="flex min-h-11 flex-wrap items-center gap-x-3.5">
+          <p role="status" className="font-mono text-[0.9375rem]">
+            {count}
+          </p>
+          {toPassages}
+        </div>
       )}
     </div>
   )

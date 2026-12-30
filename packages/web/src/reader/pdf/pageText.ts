@@ -7,6 +7,8 @@ export type TextItem = {
   str: string
   width: number
   height: number
+  /** A font like the one it is written in, as CSS names it. */
+  font?: string | undefined
   /** Font size, slant and place, in PDF units from the bottom left. */
   transform: number[]
 }

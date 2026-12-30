@@ -159,10 +159,10 @@ export function DeleteCollectionDialog({ collection, onClose, onDeleted }: Delet
   return (
     <Dialog title={`Delete “${collection.name}”?`} onClose={onClose}>
       <p>
-        Its papers stay in your library. Its chats and insights are deleted
+        Its papers stay in your library
         {inner > 0 &&
-          `, and so ${inner === 1 ? 'is the collection' : `are the ${inner} collections`} inside it`}
-        .
+          `, and so ${inner === 1 ? 'does the collection' : `do the ${inner} collections`} inside it`}
+        . Its chats and insights are deleted.
       </p>
       {remove.isError && <Problem>{messageOf(remove.error)}</Problem>}
       <DialogButtons>

@@ -49,7 +49,7 @@ class Paper(BaseModel):
     summary: Literal["none", "writing", "ready", "failed"]
     # Being prepared for search and chat, ready for it, or not.
     state: Literal["working", "ready", "failed", "none"]
-    problem: Literal["no_text", "other"] | None
+    problem: Literal["no_text", "locked", "other"] | None
     source_url: str | None
     has_file: bool
     pages: int | None  # None until we have read the file
@@ -97,7 +97,6 @@ _SHOWN: dict[Show, ColumnElement[bool] | None] = {
     "highlighted": exists().where(
         AnnotationSet.pdf_id == Pdf.id,
         Annotation.set_id == AnnotationSet.id,
-        Annotation.type == "highlight",
     ),
     "attention": PdfIndexStatus.status == "failed",
     "unfiled": _UNFILED,
@@ -240,7 +239,7 @@ async def _read(db: AsyncSession, user_id: UUID, query: Select[Any]) -> list[Pap
     for pdf_id, stored, count in await db.execute(
         select(AnnotationSet.pdf_id, color, func.count())
         .join(Annotation, Annotation.set_id == AnnotationSet.id)
-        .where(AnnotationSet.pdf_id.in_(ids), Annotation.type == "highlight")
+        .where(AnnotationSet.pdf_id.in_(ids))
         .group_by(AnnotationSet.pdf_id, color)
         .order_by(color)
     ):
@@ -278,10 +277,7 @@ def _paper(
     index: str | None = row[9]
     problem: str = row[10] or ""
 
-    # The publisher's list says which part is the family name. After an edit by
-    # hand it no longer applies.
-    names = [] if row[4] == "manual" else _published_names(row[5])
-    names = names or family_names(authors)
+    names = author_names(authors, row[5], source=row[4])
     about = tldr or (plain_text(abstract) if abstract else None)
     failed = index == "failed" and not working
     return Paper(
@@ -305,6 +301,8 @@ def _paper(
         if not failed
         else "no_text"
         if "no extractable text" in problem or "quality too low" in problem
+        else "locked"
+        if "locked with a password" in problem
         else "other",
         source_url=pdf.source_url,
         has_file=pdf.has_file,
@@ -332,6 +330,14 @@ class _Person(BaseModel):
 
 
 _PEOPLE: TypeAdapter[list[_Person] | None] = TypeAdapter(list[_Person] | None)
+
+
+def author_names(authors: str | None, published: Any, source: str | None) -> list[str]:
+    """The family names of a paper's authors, from what its citation says."""
+    # The publisher's list says which part is the family name. After an edit by
+    # hand it no longer applies.
+    names = [] if source == "manual" else _published_names(published)
+    return names or family_names(authors)
 
 
 def _published_names(authors: Any) -> list[str]:

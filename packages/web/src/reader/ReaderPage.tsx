@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
 import { fetchPaperFile, getPaper, type Paper, uploadPaperFile } from 'api-client'
-import { type ReactNode, useEffect } from 'react'
-import { ask, messageOf } from '@/api'
+import { useEffect } from 'react'
+import { ask, isMissing, messageOf } from '@/api'
 import { Desk } from '@/reader/Desk'
 import { paperRoute } from '@/router'
 import { buttonClass } from '@/ui/Button'
 import { ChooseFiles } from '@/ui/ChooseFiles'
+import { Message } from '@/ui/Message'
 
 export function ReaderPage() {
   const { paperId } = paperRoute.useParams()
@@ -31,6 +31,13 @@ function Reader({ paperId }: { paperId: string }) {
 
   if (paper.data?.has_file) return <Desk paper={paper.data} />
   if (paper.data) return <LinkedPaper paper={paper.data} />
+  if (isMissing(paper.error)) {
+    return (
+      <Message title="There is nothing here">
+        This paper doesn’t exist, or it isn’t in your library.
+      </Message>
+    )
+  }
   if (paper.isError) {
     return <Message title="This paper can’t be opened">{messageOf(paper.error)}</Message>
   }
@@ -91,29 +98,5 @@ function LinkedPaper({ paper }: { paper: Paper }) {
     >
       {messageOf(upload.error ?? download.error)}
     </Message>
-  )
-}
-
-type MessageProps = { title?: string; action?: ReactNode; children: ReactNode }
-
-export function Message({ title, action, children }: MessageProps) {
-  return (
-    <main className="grid min-h-dvh place-items-center p-4">
-      <title>Paperstack</title>
-      {title ? (
-        <div className="card flex w-full max-w-lg flex-col items-start gap-4 p-8">
-          <h1 className="page-title">{title}</h1>
-          <p>{children}</p>
-          <div className="flex flex-wrap gap-2">
-            {action}
-            <Link to="/" className={buttonClass('quiet')}>
-              Go to your library
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <p role="status">{children}</p>
-      )}
-    </main>
   )
 }

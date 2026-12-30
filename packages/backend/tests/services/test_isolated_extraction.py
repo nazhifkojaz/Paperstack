@@ -57,6 +57,17 @@ async def test_a_broken_file_fails_with_a_readable_message(tmp_path):
         await isolated.extract_in_own_process(path)
 
 
+async def test_a_locked_file_says_so(pdf_path, tmp_path):
+    locked = tmp_path / "locked.pdf"
+    with pymupdf.open(pdf_path) as document:
+        document.save(
+            locked, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="a", owner_pw="b"
+        )
+
+    with pytest.raises(TextExtractionError, match="locked with a password"):
+        await isolated.extract_in_own_process(locked)
+
+
 async def test_a_killed_reader_fails_only_that_pdf(pdf_path, child):
     child("import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
 

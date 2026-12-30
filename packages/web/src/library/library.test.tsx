@@ -79,6 +79,20 @@ test('shows papers as cards, and what is wrong with them', async () => {
   expect(await screen.findByText('62 of 100 left')).toBeVisible()
 })
 
+test.each(['/', '/?view=list'])('says why a paper can’t be searched (%s)', async (address) => {
+  const app = openApp(address, {
+    'GET /v2/papers': page(
+      paper({ id: '2', title: 'Bank letter', state: 'failed', problem: 'locked' }),
+      paper({ id: '3', title: 'Broken', state: 'failed', problem: 'other' }),
+    ),
+    'POST /v1/pdfs/3/reindex': {},
+  })
+  expect(await screen.findByText(/locked with a password/)).toBeVisible()
+  expect(screen.getByText('Reading it for search didn’t work.')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' })) // only for one
+  expect(app.callsTo('POST /v1/pdfs/3/reindex')).toHaveLength(1)
+})
+
 test('filters, sorting and the view live in the address', async () => {
   const user = userEvent.setup()
   const app = openApp('/', { 'GET /v2/library': library({ collections }), ...rag })
@@ -112,7 +126,7 @@ test('shows more papers on request', async () => {
     }),
   })
   await user.click(await screen.findByRole('button', { name: 'Show the next 1 of 2' }))
-  expect(await screen.findByText('Self-RAG')).toBeVisible()
+  expect(await screen.findByRole('link', { name: 'Self-RAG' })).toHaveFocus()
   expect(app.callsTo('GET /v2/papers').at(-1)?.query.get('offset')).toBe('1')
   expect(screen.queryByRole('button', { name: /Show the next/ })).toBeNull()
 })
@@ -142,10 +156,28 @@ test('searches in titles and inside papers, after a pause in typing', async () =
   expect(app.address()).toBe('/?q=language')
   expect(app.callsTo('GET /v2/passages')).toHaveLength(1)
   expect(await screen.findByText(/No title or author matches that/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Passages in the text' })).toBeNull()
 
   app.history.back()
   await waitFor(() => expect(screen.getByRole('searchbox')).toHaveValue(''))
   expect(await screen.findByText('Retrieval-Augmented Generation')).toBeVisible()
+})
+
+test('shows papers that match before the passages, and leads past them', async () => {
+  const user = userEvent.setup()
+  const parts = [{ text: 'retrieval', match: true }]
+  openApp('/?q=retrieval', {
+    'GET /v2/papers': page(paper()),
+    'GET /v2/passages': [
+      { paper_id: other.id, key: 'asai2023', title: 'Self-RAG', page: 4, parts },
+    ],
+  })
+  const passages = await screen.findByRole('heading', { name: 'Inside your papers' })
+  const title = screen.getByRole('link', { name: 'Retrieval-Augmented Generation' })
+  expect(title.compareDocumentPosition(passages)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+
+  await user.click(screen.getByRole('button', { name: 'Passages in the text' }))
+  expect(passages).toHaveFocus()
 })
 
 test('says when papers could not be loaded', async () => {
@@ -222,14 +254,22 @@ test('drops files one after the other, and says what became of each', async () =
   fireEvent.drop(document.body, { dataTransfer })
   expect(screen.queryByText('Drop to add to your library')).toBeNull()
 
-  await screen.findByText('Finished adding')
+  await screen.findByText('Finished, but 2 of 4 weren’t added')
   const list = within(screen.getByRole('region', { name: 'Papers being added' }))
   expect(list.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-    'Firstadded',
     'notes.txtThis file isn’t a PDF.',
-    'Secondwas in your library already',
     'broken.pdfThis file isn’t a PDF.',
+    'Firstadded',
+    'Secondwas in your library already',
   ])
+})
+
+test('the browser doesn’t open a file that is dropped where nothing takes it', async () => {
+  openApp('/papers/x', { 'GET /v2/papers/x': new Refusal(422) })
+  await screen.findByRole('heading', { name: 'There is nothing here' })
+  // False means that the browser was told not to do what it does with files.
+  expect(fireEvent.drop(document.body, { dataTransfer: { types: ['Files'] } })).toBe(false)
+  expect(fireEvent.drop(document.body, { dataTransfer: { types: ['text/plain'] } })).toBe(true)
 })
 
 test('goes on adding while someone opens a paper', async () => {
@@ -245,10 +285,10 @@ test('goes on adding while someone opens a paper', async () => {
   const dataTransfer = { types: ['Files'], files: [pdf('1.pdf'), pdf('2.pdf'), pdf('3.pdf')] }
   fireEvent.drop(document.body, { dataTransfer })
   await user.click(screen.getByRole('link', { name: 'Retrieval-Augmented Generation' }))
-  await screen.findByRole('heading', { name: 'This paper can’t be opened' })
+  await screen.findByRole('heading', { name: 'There is nothing here' })
   await waitFor(() => expect(app.callsTo('POST /v2/papers')).toHaveLength(3))
 
-  await user.click(screen.getByRole('link', { name: 'Go to your library' }))
+  await user.click(screen.getByRole('button', { name: 'Go back' }))
   expect(await screen.findByText('Finished adding')).toBeVisible()
   expect(screen.getAllByText('Dropped')).toHaveLength(3)
 })
@@ -310,6 +350,7 @@ test('deletes only after asking', async () => {
     expect(screen.queryByRole('region', { name: 'Selected papers' })).toBeNull(),
   )
   expect(app.callsTo('POST /v2/papers/delete')[0]?.body).toEqual({ paper_ids: [paper().id] })
+  expect(screen.getByRole('main')).toHaveFocus()
 
   // The next paper someone picks must not be asked about right away.
   await user.click(await select('Retrieval-Augmented Generation'))
@@ -421,7 +462,7 @@ test('makes, moves and deletes collections', async () => {
 
   await user.click(screen.getByRole('button', { name: 'Delete collection' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Delete “RAG”?' }))
-  expect(dialog.getByText(/so is the collection inside it/)).toBeVisible()
+  expect(dialog.getByText(/library, and so does the collection inside it/)).toBeVisible()
   await user.click(dialog.getByRole('button', { name: 'Delete collection' }))
   await waitFor(() => expect(app.address()).toBe('/'))
 })

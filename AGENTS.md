@@ -244,7 +244,7 @@ The new app shows it at `/privacy` and `/terms` (`packages/web/src/about`), whic
 
 ### Library
 
-`app/modules/library` serves the new app's library under `/v2`: one call returns everything a card shows. A paper added there starts with the name of its file as its title. The worker then reads its details (title, authors, year, DOI, page count) before indexing it, because the title is part of what gets indexed. `pages: null` means that hasn't happened yet.
+`app/modules/library` serves the new app's library under `/v2`: one call returns everything a card shows. A paper added there starts with the name of its file as its title. The worker then reads its details (title, authors, year, DOI, page count) before indexing it, because the title is part of what gets indexed. `pages: null` means that hasn't happened yet. A card and its BibTeX entry have the same key (`cite_key`), whatever key the publisher's entry had.
 
 There is no reranker. `vector_search_service` adds up similarity and matching words, and a search in a collection gives one paper at most half of the places while others have something to say (`_spread`).
 
@@ -298,6 +298,8 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 - **Colours and fonts** come from the theme in `src/styles.css`, which has a light and a dark value for each colour. Never write a colour in a component: it would be wrong in one of the two.
 - **Dialogs** use `src/ui/Dialog.tsx`, which is the browser's own `<dialog>`. Render one only while it is open.
 - **No inline scripts or styles**, no `style` attribute in HTML, and nothing loaded from another site, fonts included: the content security policy in `packages/web/nginx.conf` blocks them, and only there, not in `pnpm dev`. React's `style` prop is fine.
+- **Something that isn't there** (`isMissing` in `src/api.ts`: a 404, or a 422 for a broken address) gets the whole page, with `src/ui/Message.tsx`. An empty page would invite people to add to it.
+- **The focus** must not get lost when something is deleted: `focusNeighbour` and `focusPage` in `src/ui/focus.ts`.
 - **Tests** open the whole app at an address with a fake API (`openApp` in `src/test/app.tsx`) and find things by role and name, as a user does.
 
 ### The reader
@@ -305,6 +307,8 @@ A client function is named after the Python route function (`list_pdfs` becomes 
 `src/reader` shows a paper. Only `src/reader/pdf` knows pdf.js, and it knows nothing of React. The rest uses its `Pdf` (the file: its text and outline) and `PaperView` (the pages on the screen).
 
 - pdf.js's own viewer draws the pages, scrolls, zooms and finds words. Components read what is on the screen with `useView(view, …)`, and draw highlights into a layer that `PaperView` adds to each page.
+- **Links inside a paper** are followed by `PaperView` itself (`Links`). pdf.js's own way gives the focus to the page it leads to, which can be minutes later, while someone is typing a note.
+- **Our layer is inside pdf.js's `.canvasWrapper`**, which is all it keeps when it draws a page again. Next to it, highlights would disappear for a moment with every zoom.
 - **Places on a page** are always stored for the page as it is in the file. `turnBox` and `boxOnPage` in `boxes.ts` translate when it is turned.
 - **Changes to highlights show at once** and are taken back if saving fails (`highlights.ts`). Use the hooks there, so that a new kind of change does the same.
 - **Tests** replace `PaperView` and `openPdf`, because jsdom has no layout. Selecting text, marking with a finger and anything else that depends on where things are has to be tried in a browser.

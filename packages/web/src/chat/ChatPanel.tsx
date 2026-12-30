@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { deleteConversation, type MessageResponse, type Paper } from 'api-client'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ask, messageOf } from '@/api'
 import { Answer } from '@/chat/Answer'
 import {
@@ -17,6 +17,7 @@ import { paperFinder } from '@/chat/names'
 import { QuestionForm } from '@/chat/QuestionForm'
 import { splitQuote } from '@/chat/quote'
 import { currentStep, describeSteps } from '@/chat/steps'
+import { useModel } from '@/credits'
 import { Button } from '@/ui/Button'
 import { Problem } from '@/ui/Field'
 import { PlusIcon } from '@/ui/icons'
@@ -133,6 +134,7 @@ function Thread({ chat, conversation, onCite, papers }: ThreadProps) {
   const running = useChat(chat, ({ running }) =>
     (running?.conversation ?? conversation) === conversation ? running : null,
   )
+  const isBusy = running !== null && !running.ended
   const ref = useRef<HTMLDivElement>(null)
   useFollowing(
     ref,
@@ -142,7 +144,6 @@ function Thread({ chat, conversation, onCite, papers }: ThreadProps) {
   const shown = (messages.data ?? []).filter(
     (_, index, all) => !isRepeated(all, index, running?.question.content),
   )
-  const last = shown.at(-1)
   return (
     <div
       ref={ref}
@@ -156,15 +157,17 @@ function Thread({ chat, conversation, onCite, papers }: ThreadProps) {
       {shown.length === 0 && !running && !messages.isLoading && !messages.isError && (
         <Suggestions chat={chat} />
       )}
-      {shown.map((message) => (
-        <Message key={message.id} message={message} onCite={onCite} papers={papers} />
+      {shown.map((message, index) => (
+        <Fragment key={message.id}>
+          <Message message={message} onCite={onCite} papers={papers} />
+          {message.role === 'user' && shown[index + 1]?.role !== 'assistant' && (
+            <Unfinished
+              text="This wasn’t answered."
+              onAgain={isBusy ? undefined : () => void chat.ask({ content: message.content })}
+            />
+          )}
+        </Fragment>
       ))}
-      {last?.role === 'user' && !running && (
-        <Unfinished
-          text="This wasn’t answered."
-          onAgain={() => void chat.ask({ content: last.content })}
-        />
-      )}
       {running && <Answering chat={chat} running={running} onCite={onCite} papers={papers} />}
     </div>
   )
@@ -208,10 +211,11 @@ const SUGGESTIONS = {
 
 function Suggestions({ chat }: { chat: Chat }) {
   const { title, questions } = SUGGESTIONS[chat.subject.kind]
+  const { isOut } = useModel('conversation')
   return (
     <div className="mt-auto flex flex-col gap-2">
       <h2 className="mb-1 font-serif text-2xl leading-tight font-medium">{title}</h2>
-      {questions.map((question) => (
+      {(isOut ? [] : questions).map((question) => (
         <button
           key={question}
           type="button"
@@ -323,15 +327,21 @@ function Answering({ chat, running, onCite, papers }: AnsweringProps) {
   )
 }
 
-type UnfinishedProps = { text: ReactNode; isProblem?: boolean; onAgain: () => void }
+type UnfinishedProps = {
+  text: ReactNode
+  isProblem?: boolean
+  onAgain: (() => void) | undefined
+}
 
 function Unfinished({ text, isProblem, onAgain }: UnfinishedProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3">
       {isProblem ? <Problem>{text}</Problem> : <p className="text-soft">{text}</p>}
-      <Button look="link" onClick={onAgain}>
-        Ask again
-      </Button>
+      {onAgain && (
+        <Button look="link" onClick={onAgain}>
+          Ask again
+        </Button>
+      )}
     </div>
   )
 }

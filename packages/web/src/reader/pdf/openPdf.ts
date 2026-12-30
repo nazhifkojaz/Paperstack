@@ -45,7 +45,7 @@ export class Pdf {
 
   async boxesOf(page: number, start: number, end: number): Promise<Box[]> {
     const { text, size } = await this.#read(page)
-    return boxesOfText(text, start, end, size).flatMap(onPage)
+    return boxesOfText(text, start, end, size, widthOf).flatMap(onPage)
   }
 
   #read(number: number) {
@@ -68,7 +68,8 @@ export class Pdf {
       if (!('str' in item) || !item.str) return []
       const [a = 0, b = 0, c = 0, d = 0, x = 0, y = 0] = item.transform as number[]
       // Some pages don't start at zero.
-      return [{ ...item, transform: [a, b, c, d, x - left, y - bottom] }]
+      const font = content.styles[item.fontName]?.fontFamily
+      return [{ ...item, font, transform: [a, b, c, d, x - left, y - bottom] }]
     })
     return { text: readPageText(items), size: { width: right - left, height: top - bottom } }
   }
@@ -78,8 +79,10 @@ export class Pdf {
     const headings: Heading[] = []
     const add = async (items: OutlineItem[] | null, level: number) => {
       for (const { title, dest, items: inner } of items ?? []) {
-        const place = await this.#placeOf(dest)
-        if (place && title.trim()) headings.push({ title: title.trim(), level, ...place })
+        const place = await this.placeOf(dest)
+        if (place && title.trim()) {
+          headings.push({ title: title.trim(), level, page: place.page, y: place.y })
+        }
         await add(inner, level + 1)
       }
     }
@@ -87,7 +90,8 @@ export class Pdf {
     return headings
   }
 
-  async #placeOf(dest: string | unknown[] | null) {
+  /** Where a link or a heading leads to. `x` and `y` are fractions of the page. */
+  async placeOf(dest: string | unknown[] | null) {
     const target = typeof dest === 'string' ? await this.file.getDestination(dest) : dest
     if (!target) return null
     const [ref, kind, ...rest] = target as [
@@ -105,11 +109,30 @@ export class Pdf {
       return null // it points at a page that isn't there
     }
     if (index < 0 || index >= this.pageCount) return null
-    const [, bottom = 0, , top = 0] = (await this.file.getPage(index + 1)).view
-    const height = kind?.name === 'XYZ' ? rest[1] : kind?.name === 'FitH' ? rest[0] : null
-    const y = typeof height === 'number' ? (top - height) / (top - bottom) : 0
-    return { page: index + 1, y: Math.min(1, Math.max(0, y)) }
+    const [left = 0, bottom = 0, right = 0, top = 0] = (await this.file.getPage(index + 1)).view
+    const isPoint = kind?.name === 'XYZ'
+    const across = isPoint ? rest[0] : null
+    const height = isPoint ? rest[1] : kind?.name === 'FitH' ? rest[0] : null
+    return {
+      page: index + 1,
+      x: typeof across === 'number' ? share(across - left, right - left) : 0,
+      y: typeof height === 'number' ? share(top - height, top - bottom) : 0,
+    }
   }
+}
+
+const share = (part: number, whole: number) => Math.min(1, Math.max(0, part / whole || 0))
+
+let canvas: CanvasRenderingContext2D | null | undefined
+
+/** How wide a text is, compared to another one in the same font. The font of the paper
+ *  itself is only there once the page is drawn, but this one has narrow and wide letters
+ *  as well. */
+function widthOf(text: string, font = 'sans-serif'): number {
+  canvas ??= document.createElement('canvas').getContext('2d')
+  if (!canvas) return text.length
+  canvas.font = `100px ${font}`
+  return canvas.measureText(text).width
 }
 
 /** What sticks out of the page is cut off, and specks are left out. */

@@ -91,6 +91,14 @@ describe('boxes', () => {
     expect(box?.h).toBeCloseTo(12 / 792)
   })
 
+  test('follow the letters, which aren’t equally wide', () => {
+    const page = readPageText([item('iiiiiWWWWW', 100, 692, 60)])
+    const widthOf = (text: string) => text.replaceAll('W', '     ').length
+    const [box] = boxesOfText(page, 5, 10, LETTER, widthOf)
+    expect(box?.x).toBeCloseTo(110 / 612)
+    expect(box?.w).toBeCloseTo(50 / 612)
+  })
+
   test('are joined on a line, and leave out the spaces around it', () => {
     const words = [item(' one', 72, 700), item('two ', 100, 700), item('three', 72, 686)]
     const page = readPageText(words)

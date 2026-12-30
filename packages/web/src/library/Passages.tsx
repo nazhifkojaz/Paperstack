@@ -1,8 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { MIN_PASSAGE_SEARCH, passagesQuery } from '@/library/papers'
+import { Button } from '@/ui/Button'
 
 type Props = { q: string; collection: string | undefined }
+
+/** Leads to the passages below, if there are any. */
+export function ToPassages({ q, collection }: Props) {
+  const { data } = useQuery(passagesQuery(q, collection))
+  if (!data?.length) return null
+  return (
+    <Button look="link" onClick={() => document.getElementById('passages')?.focus()}>
+      Passages in the text
+    </Button>
+  )
+}
 
 /** Where the words, or something close in meaning, appear inside papers. */
 export function Passages({ q, collection }: Props) {
@@ -16,7 +28,7 @@ export function Passages({ q, collection }: Props) {
 
   return (
     <section aria-labelledby="passages">
-      <h2 id="passages" className="mb-2 text-[0.9375rem] font-semibold">
+      <h2 id="passages" tabIndex={-1} className="mb-2 text-[0.9375rem] font-semibold">
         Inside your papers
       </h2>
       <ul>

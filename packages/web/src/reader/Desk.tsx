@@ -26,13 +26,15 @@ import { useKeepPlace } from '@/reader/place'
 import { usePlacing } from '@/reader/placing'
 import type { Pdf } from '@/reader/pdf/openPdf'
 import type { PaperView } from '@/reader/pdf/PaperView'
-import { useIsWide, usePanel } from '@/reader/panel'
-import { Message } from '@/reader/ReaderPage'
+import { usePanel } from '@/reader/panel'
+import { useSections } from '@/reader/sections'
 import { SummaryPanel } from '@/reader/SummaryPanel'
 import { Toolbar } from '@/reader/Toolbar'
 import { usePdf } from '@/reader/usePdf'
 import { paperRoute } from '@/router'
 import { buttonClass } from '@/ui/Button'
+import { Message } from '@/ui/Message'
+import { useIsVeryWide, useIsWide } from '@/ui/screen'
 import { PanelBody, SidePanel } from '@/ui/SidePanel'
 
 /** The marker: with it on, whatever is selected gets its colour at once. */
@@ -77,7 +79,6 @@ export function Desk({ paper }: { paper: Paper }) {
 }
 
 const NO_HIGHLIGHTS: Highlight[] = []
-const FLASH_MS = 2400
 const PANEL_NAMES = {
   notes: 'Notes',
   chat: 'Chat',
@@ -113,12 +114,12 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
   const [chat] = useState(() => new Chat({ kind: 'paper', id: paper.id }, queryClient))
   useEffect(() => () => chat.stop(), [chat])
   const auto = useAutoHighlighting(paper.id)
-  const [flash, setFlash] = useState<Evidence | null>(null)
-  useEffect(() => {
-    if (!flash) return
-    const timer = setTimeout(() => setFlash(null), FLASH_MS)
-    return () => clearTimeout(timer)
-  }, [flash])
+  const [flash, setFlash] = useState<(Evidence & { since: number }) | null>(null)
+
+  const sections = useSections(paper.id, pdf)
+  const isOutlineBeside = useIsVeryWide()
+  const [isOutlineOpen, setIsOutlineOpen] = useState(false)
+  const hasOutline = view !== null && sections.length > 1
 
   const adding = useAddHighlight(paper.id, setChosen)
   const changing = useChangeHighlight(paper.id)
@@ -153,7 +154,7 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
     const [box] = found?.boxes ?? []
     if (found && box) view.show(view.placeOf(found.page, box), 'middle')
     else view.show({ page: citation.first })
-    setFlash(found)
+    setFlash(found && { ...found, since: Date.now() })
   }
   const onCite = (citation: Citation) => void showCited(citation)
 
@@ -173,7 +174,9 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
     <div className="flex h-dvh flex-col">
       <Header paper={paper} notes={query.data && highlights.length} auto={auto} />
       <div className="relative flex min-h-0 flex-1">
-        {view && <Outline paperId={paper.id} pdf={pdf} view={view} highlights={shown} />}
+        {hasOutline && isOutlineBeside && (
+          <Outline sections={sections} view={view} highlights={shown} />
+        )}
         <main id="main" aria-label="Paper" className="flex min-w-0 flex-1 flex-col">
           <Toolbar
             paper={paper}
@@ -181,25 +184,41 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
             colors={query.data?.colors ?? []}
             marker={marker}
             onMarker={setMarker}
+            outline={
+              hasOutline && !isOutlineBeside
+                ? { isOpen: isOutlineOpen, onToggle: () => setIsOutlineOpen(!isOutlineOpen) }
+                : null
+            }
           />
-          <Pages
-            pdf={pdf}
-            start={start}
-            view={view}
-            onView={setView}
-            highlights={shown}
-            colors={query.data?.colors ?? []}
-            marker={marker}
-            chosen={chosen}
-            flash={flash}
-            onAdd={add}
-            onAsk={askAbout}
-            onChoose={(id) => {
-              setChosen(id)
-              if (id) setPanel('notes')
-            }}
-            problem={failed && messageOf(failed.error)}
-          />
+          <div className="relative flex min-h-0 flex-1">
+            {hasOutline && !isOutlineBeside && isOutlineOpen && (
+              <Outline
+                sections={sections}
+                view={view}
+                highlights={shown}
+                onClose={() => setIsOutlineOpen(false)}
+              />
+            )}
+            <Pages
+              pdf={pdf}
+              start={start}
+              view={view}
+              onView={setView}
+              highlights={shown}
+              colors={query.data?.colors ?? []}
+              marker={marker}
+              chosen={chosen}
+              flash={flash}
+              onFlashed={() => setFlash(null)}
+              onAdd={add}
+              onAsk={askAbout}
+              onChoose={(id) => {
+                setChosen(id)
+                if (id) setPanel('notes')
+              }}
+              problem={failed && messageOf(failed.error)}
+            />
+          </div>
           {view && <KeepPlace paper={paper} view={view} />}
         </main>
         {panel !== 'none' && (
@@ -212,6 +231,7 @@ function OpenDesk({ paper, pdf }: { paper: Paper; pdf: Pdf }) {
                 lost={lost}
                 chosen={chosen}
                 onChoose={(highlight) => {
+                  if (highlight.id === chosen) return setChosen(null)
                   setChosen(highlight.id)
                   const [box] = highlight.boxes
                   view?.show(box ? view.placeOf(highlight.page, box) : highlight, 'middle')

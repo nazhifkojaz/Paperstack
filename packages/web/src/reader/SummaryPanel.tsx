@@ -39,6 +39,8 @@ function useSummary(paperId: string) {
       }
     },
     refetchInterval: ({ state }) => (isWriting(state.data) ? POLL_MS : false),
+    // It may be finished by the time someone comes back to it.
+    refetchOnMount: ({ state }) => (isWriting(state.data) ? 'always' : true),
   })
 }
 

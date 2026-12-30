@@ -95,7 +95,10 @@ function Rail() {
   const [isNaming, setIsNaming] = useState(false)
 
   return (
-    <nav aria-label="Library" className="flex h-full flex-col gap-6 overflow-y-auto px-4 py-6">
+    <nav
+      aria-label="Library"
+      className="flex h-full scheme-dark flex-col gap-6 overflow-y-auto px-4 py-6 [scrollbar-width:thin]"
+    >
       <div className="px-3">
         <Wordmark />
       </div>
@@ -209,7 +212,7 @@ function Credits() {
 
 function RailLine({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <p className="flex justify-between gap-3 text-[0.8125rem]">
+    <p className="flex justify-between gap-2 text-[0.8125rem] whitespace-nowrap">
       <span>{label}</span>
       <span className="font-mono">{children}</span>
     </p>

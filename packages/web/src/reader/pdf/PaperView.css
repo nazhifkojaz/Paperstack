@@ -19,9 +19,13 @@
   pointer-events: none;
 }
 
+/* Words that were found are marked in the text layer, which lies over the words. */
+.pdfViewer .textLayer {
+  mix-blend-mode: multiply;
+}
 .pdfViewer .textLayer .highlight {
-  --highlight-bg-color: rgb(255 200 0 / 0.45);
-  --highlight-selected-bg-color: rgb(255 110 0 / 0.6);
+  --highlight-bg-color: rgb(255 214 0 / 0.6);
+  --highlight-selected-bg-color: rgb(255 140 0 / 0.8);
   border-radius: 0;
 }
 

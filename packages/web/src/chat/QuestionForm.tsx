@@ -2,7 +2,7 @@ import { type SubmitEvent, useEffect, useRef } from 'react'
 import { type Chat, useChat } from '@/chat/Chat'
 import { LONGEST_QUESTION, withQuote } from '@/chat/quote'
 import { useModel } from '@/credits'
-import { ModelLine } from '@/settings/ModelLine'
+import { ChangeModel, ModelLine } from '@/settings/ModelLine'
 import { Button } from '@/ui/Button'
 import { CloseIcon } from '@/ui/icons'
 
@@ -27,9 +27,10 @@ export function QuestionForm({ chat }: { chat: Chat }) {
 
   if (model.isOut && !isBusy) {
     return (
-      <p role="status" className="border-t border-rule px-5 py-4 text-[0.9375rem]">
+      <p className="border-t border-rule px-5 py-4 text-[0.9375rem]">
         <strong className="font-semibold">You’ve used today’s credits.</strong> They refill at
-        midnight UTC. Reading, highlighting and search still work.
+        midnight UTC. Reading, highlighting and search still work.{' '}
+        <ChangeModel kind="conversation" />
       </p>
     )
   }
