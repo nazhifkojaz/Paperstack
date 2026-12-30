@@ -156,10 +156,28 @@ test('searches in titles and inside papers, after a pause in typing', async () =
   expect(app.address()).toBe('/?q=language')
   expect(app.callsTo('GET /v2/passages')).toHaveLength(1)
   expect(await screen.findByText(/No title or author matches that/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Passages in the text' })).toBeNull()
 
   app.history.back()
   await waitFor(() => expect(screen.getByRole('searchbox')).toHaveValue(''))
   expect(await screen.findByText('Retrieval-Augmented Generation')).toBeVisible()
+})
+
+test('shows papers that match before the passages, and leads past them', async () => {
+  const user = userEvent.setup()
+  const parts = [{ text: 'retrieval', match: true }]
+  openApp('/?q=retrieval', {
+    'GET /v2/papers': page(paper()),
+    'GET /v2/passages': [
+      { paper_id: other.id, key: 'asai2023', title: 'Self-RAG', page: 4, parts },
+    ],
+  })
+  const passages = await screen.findByRole('heading', { name: 'Inside your papers' })
+  const title = screen.getByRole('link', { name: 'Retrieval-Augmented Generation' })
+  expect(title.compareDocumentPosition(passages)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+
+  await user.click(screen.getByRole('button', { name: 'Passages in the text' }))
+  expect(passages).toHaveFocus()
 })
 
 test('says when papers could not be loaded', async () => {
