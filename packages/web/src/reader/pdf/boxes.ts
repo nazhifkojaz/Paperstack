@@ -18,8 +18,17 @@ export function turnBox({ x, y, w, h }: Box, degrees: number): Box {
 
 export type PageSize = { width: number; height: number }
 
-/** Where on the page a part of its text is, one box for each line. */
-export function boxesOfText(page: PageText, start: number, end: number, size: PageSize): Box[] {
+const byLength = (text: string) => text.length
+
+/** Where on the page a part of its text is, one box for each line. The file only says
+ *  how wide a whole piece of text is, so `widthOf` tells how much of it a part takes. */
+export function boxesOfText(
+  page: PageText,
+  start: number,
+  end: number,
+  size: PageSize,
+  widthOf: (text: string, font?: string) => number = byLength,
+): Box[] {
   if (size.width <= 0 || size.height <= 0) return []
   const boxes: Box[] = []
   for (const { item, start: from, end: to } of page.items) {
@@ -32,11 +41,13 @@ export function boxesOfText(page: PageText, start: number, end: number, size: Pa
     const up = Math.hypot(c, d)
     if (first >= last || across === 0 || up === 0) continue
 
-    const width = ((last - first) / str.length) * item.width
+    const upTo = (letter: number) =>
+      (widthOf(str.slice(0, letter), item.font) / widthOf(str, item.font)) * item.width
+    const width = upTo(last) - upTo(first)
     const height = item.height || up
-    if (width <= 0) continue
+    if (!(width > 0)) continue
     boxes.push({
-      x: (left + (first / str.length) * item.width * (a / across)) / size.width,
+      x: (left + upTo(first) * (a / across)) / size.width,
       y: (size.height - baseline - height) / size.height,
       w: width / size.width,
       h: height / size.height,

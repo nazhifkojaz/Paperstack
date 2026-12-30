@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { messageOf } from '@/api'
 import { AddedItems, AddPanel, DropAnywhere } from '@/library/AddPanel'
 import { type Adding, useAdding } from '@/library/adding'
@@ -41,6 +41,17 @@ export function PaperBrowser({ search, onSearch, collection, heading, actions }:
   const papers = result.data?.pages.flatMap((page) => page.papers) ?? []
   const total = result.data?.pages.at(-1)?.total ?? 0
   const isEmptyLibrary = library?.papers === 0 && papers.length === 0
+
+  // The button for more papers goes away with the last ones. The first new one gets
+  // its focus.
+  const shownBefore = useRef<number | null>(null)
+  useEffect(() => {
+    const at = shownBefore.current
+    if (at === null || papers.length <= at) return
+    shownBefore.current = null
+    const links = document.querySelectorAll<HTMLElement>('main [data-paper]')
+    links[at]?.focus({ preventScroll: true })
+  }, [papers.length])
 
   // Summaries cost credits, and are written in the background.
   const isBusy = papers.some(isChanging)
@@ -116,7 +127,10 @@ export function PaperBrowser({ search, onSearch, collection, heading, actions }:
             <Button
               className="self-center"
               disabled={result.isFetchingNextPage}
-              onClick={() => void result.fetchNextPage()}
+              onClick={() => {
+                shownBefore.current = papers.length
+                void result.fetchNextPage()
+              }}
             >
               Show the next {Math.min(PAGE_SIZE, total - papers.length)} of {total}
             </Button>

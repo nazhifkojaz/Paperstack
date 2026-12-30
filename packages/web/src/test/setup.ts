@@ -12,6 +12,13 @@ afterEach(() => {
 
 // jsdom has no layout, and only knows part of <dialog>.
 window.scrollTo = () => undefined
+Element.prototype.scrollIntoView = () => undefined
+// As on a desktop, in the light theme.
+window.matchMedia = (query) =>
+  Object.assign(new EventTarget(), {
+    media: query,
+    matches: query.includes('min-width'),
+  }) as MediaQueryList
 Object.assign(HTMLDialogElement.prototype, {
   showModal(this: HTMLDialogElement) {
     this.open = true

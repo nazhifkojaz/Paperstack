@@ -66,6 +66,12 @@ export const CloseIcon = () => (
   </Icon>
 )
 
+export const OutlineIcon = () => (
+  <Icon size={18}>
+    <path d="M2 4h12M5 8h9M5 12h9" />
+  </Icon>
+)
+
 export const MenuIcon = () => (
   <Icon size={18}>
     <path d="M2 4h12M2 8h12M2 12h12" />

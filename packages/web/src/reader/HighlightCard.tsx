@@ -7,6 +7,7 @@ import type { Task } from '@/reader/passage'
 import { PassageActions } from '@/reader/PassageActions'
 import { ColorButton, Swatch } from '@/reader/Toolbar'
 import { Button } from '@/ui/Button'
+import { focusNeighbour } from '@/ui/focus'
 
 type Props = {
   highlight: Highlight
@@ -25,7 +26,8 @@ type Props = {
 
 /** One highlight in the notes. The chosen one opens up, to write a note or change
  *  its colour. */
-export function HighlightCard({ highlight, isLost, isChosen, onChoose, ...edit }: Props) {
+export function HighlightCard(props: Props) {
+  const { highlight, isLost, isChosen, onChoose, onDelete, ...edit } = props
   const { color, text, note, kind } = highlight
   const ref = useRef<HTMLLIElement>(null)
 
@@ -34,7 +36,7 @@ export function HighlightCard({ highlight, isLost, isChosen, onChoose, ...edit }
   }, [isChosen])
 
   return (
-    <li ref={ref} className="border-b border-rule">
+    <li ref={ref} data-highlight className="border-b border-rule">
       <button
         type="button"
         aria-expanded={isChosen}
@@ -50,7 +52,17 @@ export function HighlightCard({ highlight, isLost, isChosen, onChoose, ...edit }
           <span className="col-start-2 wrap-break-word whitespace-pre-line">{note}</span>
         )}
       </button>
-      {isChosen && <Details key={highlight.id} highlight={highlight} {...edit} />}
+      {isChosen && (
+        <Details
+          key={highlight.id}
+          highlight={highlight}
+          onDelete={() => {
+            focusNeighbour(ref.current, '[data-highlight] > button')
+            onDelete()
+          }}
+          {...edit}
+        />
+      )}
     </li>
   )
 }

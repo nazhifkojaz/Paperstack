@@ -239,9 +239,11 @@ test('shows its papers, and the other views by address', async () => {
   expect(app.address()).toBe(`/collections/${ID}`)
 })
 
-test('says so when the collection is gone', async () => {
-  openCollection('?tab=map', { [`GET ${at}`]: new Refusal(404, 'Collection not found') })
-  expect(await screen.findByRole('alert')).toHaveTextContent('Collection not found')
+test.each([404, 422])('says so when there is no such collection (%i)', async (status) => {
+  openCollection('', { [`GET ${at}`]: new Refusal(status, 'Collection not found') })
+  expect(await screen.findByRole('heading', { name: 'There is nothing here' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Go to your library' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Add a paper' })).toBeNull()
 })
 
 const isScreen = (isWide: boolean) => {
@@ -251,6 +253,15 @@ const isScreen = (isWide: boolean) => {
     removeEventListener: () => undefined,
   }))
 }
+
+test('on a phone, another view closes the chat that lies over it', async () => {
+  isScreen(false)
+  const app = openCollection('?chat=true', { 'GET /v1/chat/conversations': [] })
+  expect(await screen.findByRole('complementary')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Map' }))
+  expect(app.address()).toBe(`/collections/${ID}?tab=map`)
+  expect(screen.queryByRole('complementary')).toBeNull()
+})
 
 test('a phone shows a list instead of the map', async () => {
   isScreen(false)

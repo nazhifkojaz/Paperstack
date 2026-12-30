@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { generateSummary, type Paper, reindexPdf } from 'api-client'
 import { ask, messageOf } from '@/api'
 import { countOf, refreshPapers } from '@/library/papers'
-import { Button } from '@/ui/Button'
+import { Button, type ButtonLook } from '@/ui/Button'
 
 export function PaperLink({ paper }: { paper: Paper }) {
   return (
@@ -11,6 +11,7 @@ export function PaperLink({ paper }: { paper: Paper }) {
       to="/papers/$paperId"
       params={{ paperId: paper.id }}
       search={paper.last_page === null ? {} : { page: paper.last_page }}
+      data-paper={paper.id}
       className="wrap-break-word underline-offset-3 hover:underline"
     >
       {paper.title}
@@ -42,7 +43,7 @@ export function HighlightMarks({ highlights }: Pick<Paper, 'highlights'>) {
 
 /** What the paper is about, or what is still going on with it. */
 export function PaperAbout({ paper }: { paper: Paper }) {
-  const { state, problem, summary, about } = paper
+  const { state, summary, about } = paper
   if (state === 'working') {
     return (
       <div role="status" className="flex flex-col gap-2">
@@ -55,15 +56,7 @@ export function PaperAbout({ paper }: { paper: Paper }) {
       </div>
     )
   }
-  if (state === 'failed' && problem === 'no_text') {
-    return <p>This scan has no text in it, so it can’t be searched.</p>
-  }
-  if (state === 'failed') {
-    return <Retry paper={paper} text="Reading it for search didn’t work." action="Try again" />
-  }
-  if (state === 'none') {
-    return <Retry paper={paper} text="It isn’t searchable yet." action="Make it searchable" />
-  }
+  if (state !== 'ready') return <NotSearchable paper={paper} />
   if (summary === 'writing') {
     return (
       <div role="status" className="flex flex-col gap-2">
@@ -76,16 +69,56 @@ export function PaperAbout({ paper }: { paper: Paper }) {
   return <Summarize paper={paper} />
 }
 
-function Retry({ paper, text, action }: { paper: Paper; text: string; action: string }) {
+type NotSearchableProps = { paper: Paper; look?: ButtonLook }
+
+/** Why a paper can't be searched, and what can be done about it. */
+export function NotSearchable({ paper, look }: NotSearchableProps) {
+  if (paper.problem === 'no_text') {
+    return <p>This scan has no text in it, so it can’t be searched.</p>
+  }
+  if (paper.problem === 'locked') {
+    return <p>This PDF is locked with a password. Add a copy without one to read it here.</p>
+  }
+  return paper.state === 'failed' ? (
+    <Retry
+      paper={paper}
+      text="Reading it for search didn’t work."
+      action="Try again"
+      look={look}
+    />
+  ) : (
+    <Retry
+      paper={paper}
+      text="It isn’t searchable yet."
+      action="Make it searchable"
+      look={look}
+    />
+  )
+}
+
+type RetryProps = {
+  paper: Paper
+  text: string
+  action: string
+  look: ButtonLook | undefined
+}
+
+function Retry({ paper, text, action, look }: RetryProps) {
   const queryClient = useQueryClient()
   const retry = useMutation({
     mutationFn: () => ask(reindexPdf({ path: { pdf_id: paper.id } })),
     onSuccess: () => refreshPapers(queryClient),
   })
   return (
-    <div className="flex flex-col items-start gap-2">
+    <div
+      className={
+        look === 'link'
+          ? '-my-2 flex flex-wrap items-center gap-x-2'
+          : 'flex flex-col items-start gap-2'
+      }
+    >
       <p>{retry.isError ? messageOf(retry.error) : text}</p>
-      <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+      <Button look={look} disabled={retry.isPending} onClick={() => retry.mutate()}>
         {action}
       </Button>
     </div>

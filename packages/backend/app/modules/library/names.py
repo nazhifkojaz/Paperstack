@@ -44,6 +44,37 @@ def cite_key(names: Sequence[str], year: int | None) -> str | None:
     return f"{key[:24]}{year or ''}" or None
 
 
+def with_key(entry: str, key: str | None, used: set[str]) -> str:
+    """A BibTeX entry under this key, or under its own without one. LaTeX refuses a
+    file that has a key twice, so the second one gets a letter, as in "lee2020b"."""
+    start = re.match(r"(@\w+\s*\{)([^,\s{}]*)", entry)
+    if start is None:
+        return entry
+    wanted = key or start[2] or "unknown"
+    letters = ("", *"bcdefghijklmnopqrstuvwxyz")
+    free = (name for x in letters if (name := wanted + x) not in used)
+    name = next(free, f"{wanted}-{len(used)}")
+    used.add(name)
+    return start[1] + name + entry[start.end() :]
+
+
+def readable(markdown: str) -> str:
+    """Text from a PDF as someone reads it, without the marks for bold and tables."""
+    text = re.sub(r"<br\s*/?>", " ", markdown)
+    text = re.sub(r"\*\*|~~|`", "", text)
+    text = "\n".join(_cells(line) for line in text.split("\n"))
+    # Italics, but not the lines inside a word_like_this.
+    return re.sub(r"(?<![^\W_])_+|_+(?![^\W_])", "", text)
+
+
+def _cells(line: str) -> str:
+    """One row of a table. A single bar can be a formula, such as p(y|x)."""
+    row = line.strip()
+    if not (row.startswith("|") or row.endswith("|") or row.count("|") > 2):
+        return line
+    return " ".join(cell for cell in row.split("|") if cell.strip(" -:"))
+
+
 def mentions(page: str, title: str) -> bool:
     """Whether a page says this title, however its text was broken up."""
     text = _letters(page)

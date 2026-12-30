@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { exportPapers, type Paper } from 'api-client'
 import { type ReactNode, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ask, messageOf } from '@/api'
 import { DeletePapersDialog } from '@/library/DeletePapersDialog'
 import { DetailsDialog } from '@/library/DetailsDialog'
@@ -8,6 +9,7 @@ import { PaperCollectionsDialog } from '@/library/PaperCollectionsDialog'
 import { countOf, refreshPapers } from '@/library/papers'
 import type { Selection } from '@/library/selection'
 import { Button } from '@/ui/Button'
+import { focusPage } from '@/ui/focus'
 import { saveAs } from '@/ui/saveAs'
 
 type Props = {
@@ -61,7 +63,9 @@ export function SelectionBar({ selection, shown }: Props) {
           papers={papers}
           onClose={close}
           onDeleted={() => {
-            selection.clear()
+            // The dialog has to be gone before anything else can have the focus.
+            flushSync(selection.clear)
+            focusPage()
             void refreshPapers(queryClient)
           }}
         />

@@ -5,7 +5,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import type { Heading } from '@/reader/pdf/openPdf'
 import { readPageText } from '@/reader/pdf/pageText'
 import type { ViewState } from '@/reader/pdf/PaperView'
-import { readable, type SelectedText } from '@/reader/pdf/selection'
+import { readable, type SelectedText, withoutPageNumber } from '@/reader/pdf/selection'
 import { answering, type Call, openApp, page, paper, Refusal } from '@/test/app'
 
 // jsdom can't draw or lay out a page. These stand in for pdf.js: the paper has three
@@ -240,6 +240,28 @@ test('shows the outline, with the colours used in each section', async () => {
   expect(fake.view?.shown.at(-1)).toEqual([{ title: 'Training', level: 1, page: 2, y: 0.5 }])
 })
 
+test('opens the outline over the page where it doesn’t fit next to it', async () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+  fake.outline = [
+    { title: 'Introduction', level: 1, page: 1, y: 0.1 },
+    { title: 'Training', level: 1, page: 2, y: 0.5 },
+  ]
+  openPaper([], {}, '?page=1')
+  const button = await screen.findByRole('button', { name: 'Outline' })
+  act(() => fake.view?.set({ page: 2, top: { page: 2, y: 0.6 } }))
+  expect(screen.queryByRole('navigation', { name: 'Outline' })).toBeNull()
+  await userEvent.click(button)
+  expect(screen.getByRole('button', { name: /^Training/ })).toHaveFocus()
+  await userEvent.click(screen.getByRole('button', { name: /^Introduction/ }))
+  expect(fake.view?.shown.at(-1)).toMatchObject([{ page: 1, y: 0.1 }])
+  expect(screen.queryByRole('navigation', { name: 'Outline' })).toBeNull()
+  expect(screen.getByRole('region', { name: 'Pages' })).toHaveFocus()
+})
+
 test('uses the headings we found when the file has no outline', async () => {
   openPaper([], {
     [`GET ${API}/sections`]: [
@@ -346,6 +368,19 @@ test('a click on a highlight opens its note, which saves itself', async () => {
   await waitFor(() => expect(app.callsTo('PATCH /v2/highlights/one')).toHaveLength(1))
   expect(app.callsTo('PATCH /v2/highlights/one')[0]?.body).toEqual({ note: 'Important!' })
   expect(fake.view?.shown.at(-1)).toEqual([{ page: 3, y: 0.2 }, 'middle'])
+
+  await userEvent.click(panel.getByRole('button', { name: 'A score' }))
+  expect(panel.queryByRole('textbox', { name: 'Note' })).toBeNull()
+})
+
+test('after deleting a highlight, the next one has the focus', async () => {
+  openPaper([highlight(), highlight({ id: 'two', page: 3, text: 'A score' })], {
+    'DELETE /v2/highlights/one': undefined,
+  })
+  const panel = await notes()
+  await userEvent.click(await panel.findByRole('button', { name: /We introduce/ }))
+  await userEvent.click(panel.getByRole('button', { name: 'Delete' }))
+  expect(panel.getByRole('button', { name: 'A score' })).toHaveFocus()
 })
 
 test('changes the colour, and asks before deleting a note', async () => {
@@ -376,6 +411,7 @@ test('hides a set, and shows it again when something is added to it', async () =
   await userEvent.click(await panel.findByRole('checkbox', { name: /My highlights/ }))
   expect(panel.queryByRole('button', { name: /We introduce/ })).toBeNull()
   expect(screen.getByTestId('marks').children).toHaveLength(0)
+  expect(panel.getByText(/^All sets are hidden/)).toBeVisible()
 
   select('less time')
   await userEvent.click(await screen.findByRole('button', { name: 'Highlight as Findings' }))
@@ -436,6 +472,15 @@ test('the library shows the new place after reading', async () => {
   await userEvent.click(screen.getByRole('link', { name: 'Back to library' }))
   await screen.findByRole('heading', { name: 'All papers' })
   expect(app.callsTo('GET /v2/papers')).not.toHaveLength(0)
+})
+
+test('text over the end of a page leaves out the page number', () => {
+  const pieces = (...texts: string[]) => texts.map((text) => ({ text }))
+  const page = pieces('It goes', '\n', ' ', '\n', '14')
+  expect(withoutPageNumber(page)).toEqual(page.slice(0, 4))
+  for (const other of [pieces('in', '\n', 'May 1998'), pieces('of ', '14'), []]) {
+    expect(withoutPageNumber(other)).toEqual(other)
+  }
 })
 
 test('selected text reads like it was typed', () => {
@@ -616,6 +661,25 @@ test('says what went wrong, and asks the same again', async () => {
   )
 })
 
+test('says which questions were never answered', async () => {
+  const at = { created_at: '' }
+  openPaper(
+    [],
+    {
+      [`GET ${CHAT}`]: [conversation],
+      [`GET ${CHAT}/talk/messages`]: [
+        { id: '1', role: 'user', content: 'Is it?', ...at },
+        { id: '2', role: 'user', content: 'What is it?', ...at },
+        { id: '3', role: 'assistant', content: 'A model.', ...at },
+      ],
+    },
+    '?panel=chat',
+  )
+  const chat = await chatPanel()
+  expect(await chat.findByText('A model.')).toBeVisible()
+  expect(chat.getAllByText('This wasn’t answered.')).toHaveLength(1)
+})
+
 test('a paper without text says why it can’t be asked', async () => {
   const scan = paper({ state: 'failed', problem: 'no_text' })
   openPaper([], { [`GET ${API}`]: scan }, '?panel=chat')
@@ -635,6 +699,9 @@ test('without credits, there is nothing to ask with', async () => {
   const chat = await chatPanel()
   expect(await chat.findByText('You’ve used today’s credits.')).toBeVisible()
   expect(chat.queryByRole('textbox')).toBeNull()
+  expect(chat.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    'Change model',
+  ])
 })
 
 test('explains, paraphrases and asks about what is selected', async () => {

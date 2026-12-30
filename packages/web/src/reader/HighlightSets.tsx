@@ -124,7 +124,9 @@ function SetDialog({ paperId, set, count, onClose }: SetDialogProps) {
         </p>
         {isError && <Problem>{messageOf(error)}</Problem>}
         <DialogButtons>
-          <Button onClick={() => setIsDeleting(false)}>Keep it</Button>
+          <Button autoFocus onClick={() => setIsDeleting(false)}>
+            Keep it
+          </Button>
           <Button look="solid" disabled={isPending} onClick={() => change({ id: set.id })}>
             Delete
           </Button>

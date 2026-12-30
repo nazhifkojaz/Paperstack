@@ -16,7 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.engine import SessionLocal
 from app.db.models import Citation, Pdf, User
 from app.modules.files import FileStorageError
-from app.modules.library.names import mentions, placeholder_title, plain_text
+from app.modules.library.names import (
+    cite_key,
+    mentions,
+    placeholder_title,
+    plain_text,
+    with_key,
+)
+from app.modules.library.papers import author_names
 from app.services import citation_extractor, pdf_files
 from app.services.citation_extractor import (
     CitationNotFoundError,
@@ -154,17 +161,28 @@ async def look_up(db: AsyncSession, pdf: Pdf, identifier: str) -> None:
 
 
 async def export_bibtex(db: AsyncSession, user_id: UUID, ids: list[UUID]) -> str:
-    """One entry per paper. Papers without details get one with only a title."""
+    """One entry per paper, under the key that its card shows. Papers without
+    details get one with only a title."""
     rows = await db.execute(
-        select(Pdf.title, Pdf.doi, Citation.bibtex)
+        select(
+            Pdf.title,
+            Pdf.doi,
+            Citation.bibtex,
+            Citation.authors,
+            Citation.year,
+            Citation.csl_json["author"],
+            Citation.source,
+        )
         .outerjoin(Citation, Citation.pdf_id == Pdf.id)
         .where(Pdf.user_id == user_id, Pdf.id.in_(ids))
-        .order_by(Citation.authors, Citation.year, Pdf.title)
+        .order_by(Citation.authors, Citation.year, Pdf.title, Pdf.id)
     )
-    entries = [
-        (bibtex or build_bibtex(title, None, None, doi)).strip()
-        for title, doi, bibtex in rows
-    ]
+    entries: list[str] = []
+    used: set[str] = set()
+    for title, doi, bibtex, authors, year, published, source in rows:
+        entry = (bibtex or build_bibtex(title, None, None, doi)).strip()
+        key = cite_key(author_names(authors, published, source), year)
+        entries.append(with_key(entry, key, used))
     return "\n\n".join(entries) + "\n"
 
 

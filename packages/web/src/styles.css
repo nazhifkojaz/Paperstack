@@ -101,6 +101,10 @@
     outline: 2px solid var(--stamp);
     outline-offset: 2px;
   }
+  /* Only gets the focus from us, so that the keyboard goes on from there. */
+  main:focus-visible {
+    outline: none;
+  }
   mark {
     background: var(--hit);
     color: inherit;

@@ -2683,7 +2683,7 @@ export type Paper = {
     /**
      * Problem
      */
-    problem: 'no_text' | 'other' | null;
+    problem: 'no_text' | 'locked' | 'other' | null;
     /**
      * Source Url
      */

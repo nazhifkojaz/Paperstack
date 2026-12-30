@@ -98,6 +98,8 @@ function Notes({ list, shown, lost, ...props }: NotesProps) {
           Select text in the paper to highlight it. To mark several passages in a row, turn on
           the marker above the page.
         </p>
+      ) : shown.length === 0 ? (
+        <p>All sets are hidden. Tick one to see its highlights here and in the paper.</p>
       ) : (
         <div role="group" aria-label="Group notes" className="flex gap-1">
           <GroupButton isOn={grouping === 'page'} onClick={() => setGrouping('page')}>

@@ -16,7 +16,7 @@ import type { Pdf } from '@/reader/pdf/openPdf'
 /** A place in the paper. `y` is how far down the page it is, 0 is the top. */
 export type Place = { page: number; y: number }
 
-/** A page that is drawn, and an empty layer below its text to draw on. */
+/** A page that was drawn, and an empty layer below its text to draw on. */
 export type DrawnPage = { page: number; turned: number; layer: HTMLElement }
 
 export type Zoom = 'auto' | 'page-width' | number
@@ -30,8 +30,9 @@ export type ViewState = {
   scale: number
   drawn: ReadonlyMap<number, DrawnPage>
   matches: { current: number; total: number }
-  /** Where someone was before following a link, until they are back on that page. */
-  leftFrom: Place | null
+  /** Where someone was before following a link, until they are back on that page.
+   *  `seen` is the page that was shown as the current one. */
+  leftFrom: (Place & { seen: number }) | null
 }
 
 type PageView = {
@@ -40,12 +41,14 @@ type PageView = {
   viewport: { rotation: number; viewBox: number[] }
 }
 
+/** pdf.js's own way to follow a link gives the focus to the page it leads to, once
+ *  that is drawn. That moves the paper again, and can be minutes later, while someone
+ *  is typing a note. */
 class Links extends PDFLinkService {
-  onFollow: () => void = () => undefined
+  follow: (target: string | unknown[]) => Promise<void> = () => Promise.resolve()
 
-  override async goToDestination(target: string | unknown[]) {
-    this.onFollow()
-    await super.goToDestination(target)
+  override goToDestination(target: string | unknown[]) {
+    return this.follow(target)
   }
 }
 
@@ -84,7 +87,13 @@ export class PaperView {
       externalLinkRel: 'noopener noreferrer nofollow',
       ignoreDestinationZoom: true,
     })
-    links.onFollow = () => this.leave()
+    links.follow = async (target) => {
+      const place = await pdf.placeOf(target)
+      if (!place || this.#listening.signal.aborted) return
+      this.leave()
+      this.show(this.placeOf(place.page, { x: place.x, y: place.y, w: 0, h: 0 }))
+      container.focus({ preventScroll: true })
+    }
     const finder = new PDFFindController({ eventBus: bus, linkService: links })
     this.#viewer = new PDFViewer({
       container,
@@ -104,17 +113,24 @@ export class PaperView {
     bus.on('updateviewarea', () => {
       const page = this.#viewer.currentPageNumber
       const { leftFrom } = this.#state
-      const isBack = page === leftFrom?.page
+      const isBack = page === leftFrom?.seen
       this.#set({ page, top: this.#readTop(), leftFrom: isBack ? null : leftFrom })
     })
     bus.on('scalechanging', ({ scale }: { scale: number }) => this.#set({ scale }))
     bus.on('pagerendered', ({ source }: { source: PageView }) => {
       const { id, div, viewport } = source
       const layer = this.#layerOf(id)
-      div.querySelector('.canvasWrapper')?.after(layer)
+      // Inside, because pdf.js keeps this while it draws the page again in another
+      // size, and takes away what it doesn't know next to it.
+      div.querySelector('.canvasWrapper')?.append(layer)
       const turned = viewport.rotation
       if (this.#state.drawn.get(id)?.turned === turned) return
       this.#set({ drawn: new Map(this.#state.drawn).set(id, { page: id, turned, layer }) })
+    })
+    // A click on the text would give it the focus. Then the arrow keys draw a frame
+    // around the page, and stop working when pdf.js takes that page away.
+    bus.on('textlayerrendered', ({ source }: { source: PageView }) => {
+      source.div.querySelector('.textLayer')?.removeAttribute('tabindex')
     })
     const found = ({ matchesCount: matches }: { matchesCount: ViewState['matches'] }) =>
       this.#set({ matches })
@@ -171,7 +187,7 @@ export class PaperView {
 
   /** Remembers this place, before going to another one. */
   leave() {
-    this.#set({ leftFrom: this.#state.top })
+    this.#set({ leftFrom: { ...this.#state.top, seen: this.#state.page } })
   }
 
   goBack() {
@@ -215,6 +231,11 @@ export class PaperView {
   turn() {
     const { page } = this.#state
     this.#viewer.pagesRotation = (this.#viewer.pagesRotation + 90) % 360
+    const drawn = [...this.#state.drawn].map(([number, page]) => {
+      const turned = this.#page(number)?.viewport.rotation ?? page.turned
+      return [number, { ...page, turned }] as const
+    })
+    this.#set({ drawn: new Map(drawn) })
     this.show({ page })
   }
 
@@ -258,7 +279,7 @@ export class PaperView {
   /** The text on the pages that are drawn, to select from. */
   textLayers(): { page: number; element: HTMLElement }[] {
     return [...this.#layers].flatMap(([page, layer]) => {
-      const element = layer.parentElement?.querySelector<HTMLElement>('.textLayer')
+      const element = layer.closest('.page')?.querySelector<HTMLElement>('.textLayer')
       return element ? [{ page, element }] : []
     })
   }

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.library.names import readable
 from app.modules.library.papers import read_papers
 from app.services.embedding_service import EmbeddingService
 from app.services.exceptions import EmbeddingError
@@ -138,7 +139,8 @@ async def find_passages(
 
 def _parts(headline: str) -> list[TextPart]:
     """Split "a <b> c" into its matching and other pieces."""
-    pieces = re.split(f"[{_START}{_STOP}]", re.sub(r"\s+", " ", headline))
+    shown = re.sub(r"\s+", " ", readable(headline))
+    pieces = re.split(f"[{_START}{_STOP}]", shown)
     return [
         TextPart(text=piece, match=place % 2 == 1)
         for place, piece in enumerate(pieces)

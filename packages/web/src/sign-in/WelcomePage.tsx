@@ -39,6 +39,8 @@ export function WelcomePage() {
     enabled: checked === handle && !problem,
   })
 
+  const isTaken = checked === handle && availability.data?.available === false
+
   const save = useMutation({
     mutationFn: async () => {
       const body = {
@@ -71,13 +73,14 @@ export function WelcomePage() {
     if (!handle) return 'Your name on Paperstack.'
     if (problem) return problem
     if (checked !== handle || availability.isFetching) return 'Checking'
-    if (availability.data) return availability.data.available ? 'Available' : availability.data.reason
+    if (availability.data)
+      return availability.data.available ? 'Available' : availability.data.reason
     return null
   }
 
   function submit(event: SubmitEvent) {
     event.preventDefault()
-    if (!problem) save.mutate()
+    if (!problem && !isTaken) save.mutate()
   }
 
   return (
@@ -129,7 +132,7 @@ export function WelcomePage() {
             look="solid"
             type="submit"
             className="mt-2"
-            disabled={save.isPending || problem !== null}
+            disabled={save.isPending || problem !== null || isTaken}
           >
             Start using Paperstack
           </Button>

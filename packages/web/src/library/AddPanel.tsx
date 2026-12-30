@@ -18,12 +18,11 @@ export function AddPanel({ adding }: { adding: Adding }) {
     <section aria-label="Add a paper" className="card flex flex-wrap gap-5 p-5">
       <div className="grid min-h-28 flex-[1_1_16rem] place-content-center justify-items-center gap-2 rounded-card border border-dashed border-soft p-4 text-center">
         <span>Drop PDFs here, or anywhere on this page</span>
-        <ChooseFiles multiple onFiles={adding.addFiles}>Choose files</ChooseFiles>
+        <ChooseFiles multiple onFiles={adding.addFiles}>
+          Choose files
+        </ChooseFiles>
       </div>
-      <form
-        onSubmit={submit}
-        className="flex flex-[1_1_16rem] flex-col justify-center gap-2"
-      >
+      <form onSubmit={submit} className="flex flex-[1_1_16rem] flex-col justify-center gap-2">
         <label htmlFor={id} className="font-medium">
           Or paste a link, DOI or arXiv number
         </label>
@@ -56,14 +55,24 @@ const states: Record<AddedItem['state'], string> = {
 /** What came of the papers that were just added. */
 export function AddedItems({ adding }: { adding: Adding }) {
   if (adding.items.length === 0) return null
-  const finished = adding.items.filter(({ state }) => state !== 'waiting' && state !== 'sending')
+  const finished = adding.items.filter(
+    ({ state }) => state !== 'waiting' && state !== 'sending',
+  )
+  const isFailed = ({ state }: AddedItem) => state === 'failed'
+  const failed = adding.items.filter(isFailed).length
+  // Once it is done, what went wrong comes first.
+  const shown = adding.isBusy
+    ? adding.items
+    : adding.items.toSorted((one, two) => Number(isFailed(two)) - Number(isFailed(one)))
   return (
     <section aria-label="Papers being added" className="card flex flex-col gap-2 px-5 py-3">
       <div className="flex min-h-11 items-center justify-between gap-4">
         <p role="status" className="font-medium">
           {adding.isBusy
             ? `Adding ${finished.length + 1} of ${adding.items.length}`
-            : 'Finished adding'}
+            : failed > 0
+              ? `Finished, but ${failed} of ${adding.items.length} ${failed === 1 ? 'wasn’t' : 'weren’t'} added`
+              : 'Finished adding'}
         </p>
         {!adding.isBusy && (
           <Button look="quiet" onClick={adding.forget}>
@@ -72,7 +81,7 @@ export function AddedItems({ adding }: { adding: Adding }) {
         )}
       </div>
       <ul className="max-h-60 overflow-y-auto">
-        {adding.items.map(({ id, name, state, problem }) => (
+        {shown.map(({ id, name, state, problem }) => (
           <li
             key={id}
             className="flex flex-wrap justify-between gap-x-4 border-t border-rule py-2"
@@ -89,7 +98,13 @@ export function AddedItems({ adding }: { adding: Adding }) {
 }
 
 /** Lets people drop files anywhere on the page. */
-export function DropAnywhere({ onDrop, target }: { onDrop: (files: File[]) => void; target: string }) {
+export function DropAnywhere({
+  onDrop,
+  target,
+}: {
+  onDrop: (files: File[]) => void
+  target: string
+}) {
   const [isOver, setIsOver] = useState(false)
   const drop = useRef(onDrop)
   useEffect(() => {
@@ -107,7 +122,9 @@ export function DropAnywhere({ onDrop, target }: { onDrop: (files: File[]) => vo
       if (hasFiles(event)) setIsOver(--depth > 0)
     }
     const over = (event: DragEvent) => {
-      if (hasFiles(event)) event.preventDefault()
+      if (!hasFiles(event)) return
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
     }
     const release = (event: DragEvent) => {
       if (!hasFiles(event)) return

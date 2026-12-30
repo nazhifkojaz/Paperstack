@@ -20,7 +20,7 @@ export function Header({ paper, notes, auto }: Props) {
   const otherTheme = useTheme() === 'dark' ? 'light' : 'dark'
   return (
     <header className="focus-on-dark flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 bg-chrome px-3 py-1.5 text-on-chrome">
-      <title>{`${paper.title} – Paperstack`}</title>
+      <title>{`${paper.title} | Paperstack`}</title>
       <Link
         to="/"
         aria-label="Back to library"

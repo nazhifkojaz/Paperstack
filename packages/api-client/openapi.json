@@ -12948,6 +12948,7 @@
                 "type": "string",
                 "enum": [
                   "no_text",
+                  "locked",
                   "other"
                 ]
               },
